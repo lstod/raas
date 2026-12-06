@@ -1,0 +1,128 @@
+name: baseline
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: baseline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: raas
+        ports: ['5435:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d raas"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5435/raas
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.cache/fastembed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: uv sync
+        run: uv sync --locked
+
+      - name: restore embedding caches
+        id: emb
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/fastembed
+            .cache/embeddings.npz
+          key: emb-${{ hashFiles('corpus/**', 'config/deployment.yaml', 'indexer/chunking.py') }}
+          restore-keys: emb-
+
+      - name: corpus.generate --check
+        run: uv run python -m corpus.generate --check
+
+      - name: corpus.generate
+        run: uv run python -m corpus.generate
+
+      - name: app.db migrate
+        run: uv run python -m app.db migrate
+
+      - name: embedding_cache import
+        run: |
+          if [ -f .cache/embeddings.npz ]; then
+            uv run python -m scripts.embedding_cache import
+          fi
+
+      - name: indexer.run
+        run: uv run python -m indexer.run
+
+      - name: embedding_cache export
+        run: |
+          mkdir -p .cache
+          uv run python -m scripts.embedding_cache export
+
+      - name: save embedding caches
+        if: steps.emb.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/fastembed
+            .cache/embeddings.npz
+          key: ${{ steps.emb.outputs.cache-primary-key }}
+
+      - name: per-run app secrets
+        run: |
+          for name in RAAS_TOKEN_SECRET RAAS_SQL_SECRET; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+
+      - name: cost ledger
+        run: |
+          mkdir -p runs
+          touch runs/costs.jsonl
+
+      - name: biz.seed
+        run: |
+          if [ -f biz/seed.py ]; then
+            uv run python -m biz.seed
+          fi
+
+      - name: eval.retrieval
+        run: uv run python -m eval.retrieval
+
+      - name: eval.baseline
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m eval.baseline --runs 3 --max-usd 4.5
+
+      - name: upload baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline
+          path: eval/baseline.json
+          if-no-files-found: warn
+
+      - name: upload costs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: costs
+          path: runs/costs.jsonl
+          if-no-files-found: warn

@@ -1,0 +1,117 @@
+{
+  "n_cases": 70,
+  "human_labels": 0,
+  "pairs": {
+    "judge~labeller_a": {
+      "n": 70,
+      "agree_correct": 1.0,
+      "kappa_correct": 1.0,
+      "agree_faithful": 0.985714,
+      "kappa_faithful": 0.966443
+    },
+    "judge~labeller_b": {
+      "n": 70,
+      "agree_correct": 1.0,
+      "kappa_correct": 1.0,
+      "agree_faithful": 0.985714,
+      "kappa_faithful": 0.966443
+    },
+    "labeller_a~labeller_b": {
+      "n": 70,
+      "agree_correct": 1.0,
+      "kappa_correct": 1.0,
+      "agree_faithful": 1.0,
+      "kappa_faithful": 1.0
+    }
+  },
+  "ties": 0,
+  "ties_by_field": {
+    "correct": 0,
+    "faithful": 0
+  },
+  "judge_accuracy": {
+    "correct": 1.0,
+    "faithful": 0.985714
+  },
+  "judge_recall": {
+    "incorrect": 1.0,
+    "unfaithful": 1.0
+  },
+  "judge_errors": 0,
+  "conditions": {
+    "judge_accuracy_correct": {
+      "value": 1.0,
+      "threshold": 0.85,
+      "ok": true
+    },
+    "judge_accuracy_faithful": {
+      "value": 0.985714,
+      "threshold": 0.8,
+      "ok": true
+    },
+    "judge_recall_incorrect": {
+      "value": 1.0,
+      "threshold": 0.75,
+      "ok": true
+    },
+    "judge_recall_unfaithful": {
+      "value": 1.0,
+      "threshold": 0.75,
+      "ok": true
+    },
+    "kappa_judge_labeller_a_correct": {
+      "value": 1.0,
+      "threshold": 0.6,
+      "ok": true
+    },
+    "kappa_judge_labeller_b_correct": {
+      "value": 1.0,
+      "threshold": 0.6,
+      "ok": true
+    },
+    "kappa_labeller_a_labeller_b_correct": {
+      "value": 1.0,
+      "threshold": 0.6,
+      "ok": true
+    },
+    "ties_rate": {
+      "value": 0.0,
+      "threshold": 0.1,
+      "ok": true
+    },
+    "judge_errors": {
+      "value": 0,
+      "threshold": 0,
+      "ok": true
+    }
+  },
+  "judge_validated": true,
+  "validated_at": "2026-12-06T21:26:12Z",
+  "judge_prompt_sha": "6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242",
+  "iteration": 1,
+  "computed_at": "2026-12-06T21:27:56Z",
+  "iterations": [
+    {
+      "iteration": 1,
+      "judge_prompt_sha": "6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242",
+      "validated_at": "2026-12-06T21:26:12Z",
+      "n_cases": 70,
+      "judge_accuracy": {
+        "correct": 1.0,
+        "faithful": 0.985714
+      },
+      "judge_recall": {
+        "incorrect": 1.0,
+        "unfaithful": 1.0
+      },
+      "judge_errors": 0,
+      "ties": 0,
+      "judge_validated": true,
+      "kappa_correct": {
+        "judge~labeller_a": 1.0,
+        "judge~labeller_b": 1.0
+      },
+      "failed": []
+    }
+  ]
+}

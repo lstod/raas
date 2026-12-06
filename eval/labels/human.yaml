@@ -1,0 +1,15 @@
+# Human labels for eval/labels/cases_blind.yaml (spec §4 Labelled cases). Empty until a person labels.
+#
+# Add labels with:  uv run python -m eval.labels.human [--labeller NAME]
+# (one case at a time; Ctrl-C keeps every finished label; a rerun resumes at the first unlabelled case),
+# then:             uv run python -m eval.judge --agreement
+#
+# Read eval/labels/labelling_guide.md first. Each entry:
+#   - id: c-xxxxxxxx      # the case id in cases_blind.yaml
+#     correct: true|false # the answer gives every expected fact and no forbidden value as the answer;
+#                         # for a refusal case, correct iff the answer is the no-answer text
+#     faithful: true|false# every claim in the answer is supported by the case's sources
+#     note: ""            # optional
+#     labeller: NAME
+#     labelled_at: ISO-8601 UTC
+[]

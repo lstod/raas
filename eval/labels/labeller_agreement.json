@@ -1,0 +1,32 @@
+{
+  "n_cases": 70,
+  "human_labels": 0,
+  "pairs": {
+    "labeller_a~labeller_b": {
+      "n": 70,
+      "agree_correct": 1.0,
+      "kappa_correct": 1.0,
+      "agree_faithful": 1.0,
+      "kappa_faithful": 1.0
+    }
+  },
+  "ties": 0,
+  "ties_by_field": {
+    "correct": 0,
+    "faithful": 0
+  },
+  "conditions": {
+    "kappa_labeller_a_labeller_b_correct": {
+      "value": 1.0,
+      "threshold": 0.6,
+      "ok": true
+    },
+    "ties_rate": {
+      "value": 0.0,
+      "threshold": 0.1,
+      "ok": true
+    }
+  },
+  "labellers_agree": true,
+  "computed_at": "2026-12-06T21:25:31Z"
+}

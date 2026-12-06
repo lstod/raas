@@ -1,0 +1,183 @@
+{
+  "subagent_id": "cdf67b71-4022-4a92-a729-6313f6ee6dbb",
+  "transcript": "/Users/mikaylastewart/.cursor/projects/Users-mikaylastewart-Brain-Liam/agent-transcripts/1f99d2e5-3f9f-4520-b02e-e8717ce54b83/subagents/cdf67b71-4022-4a92-a729-6313f6ee6dbb.jsonl",
+  "transcript_sha256": "34418518759103ba8d6e00c32485559c1501d1ac68eec7ce20bc18542d36668c",
+  "allowed_dir": "/tmp/raas-labeller-b.AbP6Zc",
+  "started_at": "2026-12-06T21:23:00Z",
+  "finished_at": "2026-12-06T21:25:25Z",
+  "tool_calls": [
+    {
+      "index": 0,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/labelling_guide.md",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/labelling_guide.md"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 1,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 2,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 3,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/labeller_prompt.md",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/labeller_prompt.md"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 4,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 5,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 6,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 7,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 8,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 9,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 10,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 11,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 12,
+      "name": "Read",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/cases_blind.yaml"
+        }
+      ],
+      "outside": []
+    },
+    {
+      "index": 13,
+      "name": "Write",
+      "paths": [
+        {
+          "kind": "path",
+          "path": "/tmp/raas-labeller-b.AbP6Zc/labels.yaml",
+          "resolved": "/tmp/raas-labeller-b.AbP6Zc/labels.yaml"
+        }
+      ],
+      "outside": []
+    }
+  ],
+  "paths_outside_allowed": [],
+  "disallowed_tools": [],
+  "prompt_matches": true,
+  "labels_sha256": "9b06ec696a9931d34df5d4acdbbc287ca6646e8f73cc78508da11a6848c40933",
+  "ok": true
+}
