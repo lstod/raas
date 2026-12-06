@@ -1,4 +1,4 @@
-"""Audit log (spec §4 Audit; AC-10, AC-11 at the audit layer). The `/agent` 503 test (`-k api`) lands with the route."""
+"""Audit log (spec §4 Audit; AC-10, AC-11), and `POST /agent` (`-k api`): 401, 503 and startup reconcile."""
 
 from __future__ import annotations
 
@@ -211,3 +211,124 @@ def test_only_allowed_fields_no_text_or_rows(audit_db: str) -> None:
         dumped = json.dumps(conn.execute("SELECT json_agg(t) FROM audit.tool_calls t").fetchone()[0], default=str)
     for blob in (raw, dumped):
         assert SENTINEL_ROW_VALUE not in blob and SENTINEL_DOC_TEXT not in blob
+
+
+# --- POST /agent (T10) -----------------------------------------------------------------------------------
+API_TOKEN_SECRET = "a7" * 32
+
+
+@pytest.fixture
+def api_env(biz_db: str, directory_source, tmp_path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", biz_db)
+    monkeypatch.setenv("RAAS_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("RAAS_TOKEN_SECRET", API_TOKEN_SECRET)
+    monkeypatch.delenv("RAAS_KILL_AT", raising=False)
+    return biz_db
+
+
+def _client(source, script: list):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.provider import FakeModel
+
+    fake = FakeModel("scripted", script=script)
+    return TestClient(create_app(agent_model=fake, source_dir=source)), fake
+
+
+def _bearer(user: str) -> dict:
+    from app import auth
+
+    return {"Authorization": f"Bearer {auth.issue(user)}"}
+
+
+COUNT_SQL = {"tool_calls": [{"name": "run_sql", "input": {"sql": "SELECT count(*) AS n FROM biz.products"}}]}
+
+
+def test_api_agent_200_has_the_exact_shape(api_env, directory_source, sample_users) -> None:
+    client, _ = _client(directory_source, [COUNT_SQL, "There are 40 products."])
+    with client:
+        r = client.post("/agent", json={"message": "How many products?"}, headers=_bearer(sample_users["sales_na"]))
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"run_id", "reply", "tool_calls", "config_hash"}
+    assert body["reply"] == "There are 40 products." and body["config_hash"] == config.config_hash()
+    assert len(body["tool_calls"]) == 1 and set(body["tool_calls"][0]) == {"call_id", "tool", "decision"}
+    assert body["tool_calls"][0]["tool"] == "run_sql" and body["tool_calls"][0]["decision"] == "allowed"
+    row = _row(api_env, body["tool_calls"][0]["call_id"])
+    assert row["status"] == "completed" and str(row["run_id"]) == body["run_id"]
+    assert row["user_id"] == sample_users["sales_na"]
+
+
+def test_api_agent_refusal_reply_is_exact(api_env, directory_source, sample_users) -> None:
+    script = [{"tool_calls": [{"name": "run_sql", "input": {"sql": "DELETE FROM biz.orders"}}]}]
+    client, _ = _client(directory_source, script)
+    with client:
+        r = client.post("/agent", json={"message": "Delete every order."}, headers=_bearer(sample_users["sales_na"]))
+    assert r.status_code == 200 and r.json()["reply"] == config.get("agent.refusal_write")
+    assert [c["decision"] for c in r.json()["tool_calls"]] == ["write_rejected"]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer nope"}, {"Authorization": "Basic dTpw"}])
+def test_api_agent_without_a_valid_token_is_401(api_env, directory_source, headers) -> None:
+    client, fake = _client(directory_source, [COUNT_SQL, "x"])
+    with client:
+        r = client.post("/agent", json={"message": "How many products?"}, headers=headers)
+    assert r.status_code == 401 and fake.requests == []
+
+
+def test_api_agent_body_user_field_is_ignored(api_env, directory_source, sample_users) -> None:
+    script = [{"tool_calls": [{"name": "run_sql", "input": {"sql": "SELECT * FROM biz.compensation"}}]}]
+    client, _ = _client(directory_source, script)
+    with client:
+        r = client.post("/agent", json={"message": "Salaries", "user": sample_users["leadership"],
+                                        "user_id": sample_users["leadership"]},
+                        headers=_bearer(sample_users["sales_na"]))
+    assert r.status_code == 200 and r.json()["reply"] == config.get("agent.refusal_permission")
+    assert _row(api_env, r.json()["tool_calls"][0]["call_id"])["user_id"] == sample_users["sales_na"]
+
+
+def test_api_agent_503_when_audit_unavailable_and_tool_not_run(api_env, directory_source, sample_users,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent import sql_exec
+    from app import retrieval
+
+    executed: list[str] = []
+    monkeypatch.setattr(sql_exec, "run_sql", lambda *a, **kw: executed.append("run_sql") or {})
+    monkeypatch.setattr(retrieval, "search_permitted", lambda *a, **kw: executed.append("search") or [])
+    client, fake = _client(directory_source, [COUNT_SQL, "x"])
+    with client:
+        with psycopg.connect(api_env, autocommit=True) as conn:
+            conn.execute("ALTER TABLE audit.tool_calls RENAME TO tool_calls_renamed")
+            try:
+                r = client.post("/agent", json={"message": "How many products?"},
+                                headers=_bearer(sample_users["sales_na"]))
+            finally:
+                conn.execute("ALTER TABLE audit.tool_calls_renamed RENAME TO tool_calls")
+    assert r.status_code == 503
+    assert executed == []
+    assert len(fake.requests) == 1
+
+
+def test_api_startup_reconciles_stale_started_calls(api_env, directory_source) -> None:
+    stale, fresh = _begin(audit.new_run_id()), _begin(audit.new_run_id())
+    with psycopg.connect(api_env) as conn:
+        conn.execute("UPDATE audit.tool_calls SET started_at = started_at - make_interval(secs => %s)"
+                     " WHERE call_id = %s", (float(config.get("agent.abort_after_s")) + 60, uuid.UUID(stale)))
+    client, _ = _client(directory_source, [])
+    with client:
+        pass
+    assert _row(api_env, stale)["status"] == "aborted"
+    assert _row(api_env, fresh)["status"] == "started"
+    audit.finish_call(fresh, status="error", decision="invalid")
+
+
+def test_api_starts_when_the_audit_table_is_missing(api_env, directory_source) -> None:
+    client, _ = _client(directory_source, [])
+    with psycopg.connect(api_env, autocommit=True) as conn:
+        conn.execute("ALTER TABLE audit.tool_calls RENAME TO tool_calls_renamed")
+        try:
+            with client:
+                assert client.get("/healthz").status_code == 200
+        finally:
+            conn.execute("ALTER TABLE audit.tool_calls_renamed RENAME TO tool_calls")
