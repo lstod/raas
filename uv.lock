@@ -693,10 +693,10 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "pgvector", specifier = ">=0.5" },
     { name = "psutil", specifier = ">=7.0" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "snowballstemmer", specifier = ">=3.0" },
-    { name = "sqlglot", specifier = ">=30.0" },
+    { name = "sqlglot", specifier = "==30.38.0" },
     { name = "uvicorn", specifier = ">=0.38" },
 ]
 

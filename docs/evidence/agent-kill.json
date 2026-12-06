@@ -1,0 +1,59 @@
+{
+  "database": "raas_agent_kill",
+  "case": {
+    "id": "kill-sql-two-calls",
+    "user": "u005",
+    "run_sql_calls": 2
+  },
+  "kill_points": [
+    "after_started",
+    "after_exec"
+  ],
+  "kill_exit_codes": {
+    "after_started": 137,
+    "after_exec": 137
+  },
+  "aborted_by_reconcile": {
+    "after_started": 1,
+    "after_exec": 1
+  },
+  "started_rows": 8,
+  "started_jsonl_lines": 8,
+  "final_status_counts": {
+    "aborted": 2,
+    "completed": 6
+  },
+  "calls_with_multiple_final_statuses": 0,
+  "calls_without_final_status": 0,
+  "duplicate_jsonl_lines": 0,
+  "executions_per_call_id": {
+    "10cd8b45-7bbf-5ee6-b58c-674a8e91ab30": 1,
+    "21c26939-c842-55e3-b4ee-00e66e8edd4e": 1,
+    "498e4739-90a9-5088-9daf-f82fecd1616a": 1,
+    "8a7fda5a-238e-54eb-b51c-32faa876f512": 1,
+    "bdb3cda7-4868-53ef-bba3-835a992650a8": 1,
+    "cdc16abb-5bb7-5d29-a4cd-2c284a1dffa1": 1,
+    "f6d08173-403f-52a0-8375-fbfb54556178": 1
+  },
+  "killed_after_exec_executed_once": true,
+  "killed_after_started_never_executed": true,
+  "completed_ids_match_clean_run": true,
+  "completed_ids_match_by_kill_point": {
+    "after_started": true,
+    "after_exec": true
+  },
+  "biz_checksums_unchanged": true,
+  "notes": "duplicate_jsonl_lines counts repeated (call_id, event) pairs; executions are counted by the child before each SQL execution; every row starts as `started`, so started_rows is the row count.",
+  "ok": true,
+  "host": {
+    "cpu_model": "Apple M2",
+    "cores_logical": 8,
+    "cores_physical": 8,
+    "memory_gb": 24.0,
+    "os": "Darwin 25.6.0",
+    "python": "3.12.14"
+  },
+  "git_sha": "9a23bc28635224d4c05bb7c05da2864fd0d0df0b",
+  "git_dirty": false,
+  "config_hash": "516428a3596440d3"
+}

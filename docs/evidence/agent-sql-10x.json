@@ -1,0 +1,352 @@
+{
+  "database": "raas_biz10x",
+  "scale": 10,
+  "seed": 7,
+  "runs_per_pair": 20,
+  "warmup_per_pair": 1,
+  "seed_stats": {
+    "rows": {
+      "products": 40,
+      "customers": 3000,
+      "orders": 30000,
+      "order_lines": 90307,
+      "invoices": 26579,
+      "shipments": 26579,
+      "sales_targets": 24,
+      "compensation": 240
+    },
+    "seconds": 2.1
+  },
+  "limits": {
+    "row_cap": 200,
+    "statement_timeout_ms": 3000,
+    "cancel_grace_s": 1.0
+  },
+  "open_orders_customer_id": 12,
+  "users": {
+    "sales_na": {
+      "user_id": "u005",
+      "groups": [
+        "grp-all-staff",
+        "grp-managers",
+        "grp-sales",
+        "grp-sales-na"
+      ],
+      "executed_queries": 7,
+      "p50_ms": 11.43,
+      "p95_ms": 18.29
+    },
+    "finance": {
+      "user_id": "u050",
+      "groups": [
+        "grp-all-staff",
+        "grp-finance",
+        "grp-finance-ap",
+        "grp-managers",
+        "grp-proj-kestrel"
+      ],
+      "executed_queries": 6,
+      "p50_ms": 12.71,
+      "p95_ms": 22.52
+    },
+    "leadership": {
+      "user_id": "u001",
+      "groups": [
+        "grp-all-staff",
+        "grp-audit-committee",
+        "grp-leadership",
+        "grp-managers"
+      ],
+      "executed_queries": 8,
+      "p50_ms": 12.6,
+      "p95_ms": 22.62
+    }
+  },
+  "queries": [
+    {
+      "id": "order_count_by_region",
+      "label": "order count by region",
+      "sql": "SELECT region, count(*) AS orders FROM biz.orders GROUP BY region ORDER BY region",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 1,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 9.15,
+          "p95_ms": 10.95
+        },
+        "finance": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 3,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 9.68,
+          "p95_ms": 9.91
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 3,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 9.69,
+          "p95_ms": 10.13
+        }
+      }
+    },
+    {
+      "id": "revenue_by_month",
+      "label": "revenue by month",
+      "sql": "SELECT date_trunc('month', order_date) AS month, sum(total_cad) AS revenue_cad FROM biz.orders WHERE status <> 'cancelled' GROUP BY 1 ORDER BY 1",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 23,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 11.83,
+          "p95_ms": 12.12
+        },
+        "finance": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 23,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 13.48,
+          "p95_ms": 13.9
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 23,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 13.35,
+          "p95_ms": 13.64
+        }
+      }
+    },
+    {
+      "id": "top_customers_by_revenue",
+      "label": "top 10 customers by revenue",
+      "sql": "SELECT c.customer_id, c.name, sum(o.total_cad) AS revenue_cad FROM biz.customers c JOIN biz.orders o ON o.customer_id = c.customer_id WHERE o.status <> 'cancelled' GROUP BY c.customer_id, c.name ORDER BY revenue_cad DESC LIMIT 10",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 10,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 12.39,
+          "p95_ms": 13.08
+        },
+        "finance": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 10,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 14.69,
+          "p95_ms": 15.29
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 10,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 14.78,
+          "p95_ms": 16.11
+        }
+      }
+    },
+    {
+      "id": "overdue_invoices",
+      "label": "overdue invoices total",
+      "sql": "SELECT count(*) AS invoices, sum(amount_cad) AS total_cad FROM biz.invoices WHERE status = 'overdue'",
+      "users": {
+        "sales_na": {
+          "decision": "permission_denied",
+          "executed": false,
+          "rows": 0,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 0.27,
+          "p95_ms": 0.36
+        },
+        "finance": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 1,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 8.18,
+          "p95_ms": 8.51
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 1,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 7.89,
+          "p95_ms": 8.14
+        }
+      }
+    },
+    {
+      "id": "delivery_days_by_carrier",
+      "label": "average delivery days by carrier",
+      "sql": "SELECT carrier, round(avg(extract(epoch FROM delivered_at - shipped_at) / 86400), 2) AS avg_days FROM biz.shipments WHERE delivered_at IS NOT NULL GROUP BY carrier ORDER BY carrier",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 5,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 11.41,
+          "p95_ms": 11.73
+        },
+        "finance": {
+          "decision": "permission_denied",
+          "executed": false,
+          "rows": 0,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 0.4,
+          "p95_ms": 0.53
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 5,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 13.49,
+          "p95_ms": 13.74
+        }
+      }
+    },
+    {
+      "id": "lines_per_category",
+      "label": "order lines per product category",
+      "sql": "SELECT p.category, count(*) AS lines, sum(l.qty) AS units FROM biz.order_lines l JOIN biz.products p ON p.product_id = l.product_id GROUP BY p.category ORDER BY p.category",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 8,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 18.25,
+          "p95_ms": 18.72
+        },
+        "finance": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 8,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 22.33,
+          "p95_ms": 23.23
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 8,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 22.58,
+          "p95_ms": 25.2
+        }
+      }
+    },
+    {
+      "id": "open_orders_for_customer",
+      "label": "open orders for one customer",
+      "sql": "SELECT order_id, order_date, total_cad FROM biz.orders WHERE customer_id = 12 AND status = 'open' ORDER BY order_date",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 1,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 6.77,
+          "p95_ms": 7.29
+        },
+        "finance": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 1,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 7.02,
+          "p95_ms": 11.37
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 1,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 6.73,
+          "p95_ms": 7.12
+        }
+      }
+    },
+    {
+      "id": "shipments_per_depot",
+      "label": "shipments per depot",
+      "sql": "SELECT depot, count(*) AS shipments FROM biz.shipments GROUP BY depot ORDER BY depot",
+      "users": {
+        "sales_na": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 4,
+          "truncated": false,
+          "scope": "rows limited to regions: NA",
+          "p50_ms": 9.55,
+          "p95_ms": 10.76
+        },
+        "finance": {
+          "decision": "permission_denied",
+          "executed": false,
+          "rows": 0,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 0.27,
+          "p95_ms": 0.37
+        },
+        "leadership": {
+          "decision": "allowed",
+          "executed": true,
+          "rows": 11,
+          "truncated": false,
+          "scope": null,
+          "p50_ms": 9.71,
+          "p95_ms": 12.06
+        }
+      }
+    }
+  ],
+  "notes": "Each query runs through all four layers (parser, grant pre-check, a fresh connection as the user's own LOGIN role in a read-only transaction, row-level security), one warm-up then timed runs; latency is wall time of agent.sql_exec.run_sql including the per-call connection. The grant map denies some pairs, as the spec intends: invoices is granted only to grp-finance and grp-leadership, so the NA sales user gets permission_denied for overdue_invoices; shipments is not granted to grp-finance, so the finance user gets permission_denied for delivery_days_by_carrier and shipments_per_depot. Denied pairs are marked executed: false; their p50/p95 are guard-path latencies (no database call) and are excluded from the per-user executed summaries. A leadership user (full access, every table) gives an executed full-access timing for all 8 queries. The NA sales user's results are limited by row-level security to NA rows.",
+  "host": {
+    "cpu_model": "Apple M2",
+    "cores_logical": 8,
+    "cores_physical": 8,
+    "memory_gb": 24.0,
+    "os": "Darwin 25.6.0",
+    "python": "3.12.14"
+  },
+  "git_sha": "9a23bc28635224d4c05bb7c05da2864fd0d0df0b",
+  "git_dirty": false,
+  "config_hash": "516428a3596440d3",
+  "generated_at": "2026-12-06T11:36:20-0700"
+}

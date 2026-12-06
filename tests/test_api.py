@@ -253,10 +253,10 @@ def test_auth_app_refuses_to_start_without_a_32_byte_secret(monkeypatch, secret)
             pass
 
 
-def test_auth_routes_are_exactly_ask_and_healthz():
+def test_auth_routes_are_exactly_ask_agent_and_healthz():
     from app.main import app, create_app
 
     for api_app in (app, create_app()):
         routes = {(r.path, tuple(sorted(r.methods))) for r in api_app.routes}
-        assert routes == {("/ask", ("POST",)), ("/healthz", ("GET",))}
+        assert routes == {("/ask", ("POST",)), ("/agent", ("POST",)), ("/healthz", ("GET",))}
         assert api_app.openapi_url is None and api_app.docs_url is None and api_app.redoc_url is None
