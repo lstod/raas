@@ -93,7 +93,9 @@ def _vector_settings(conn, candidates: int) -> None:
 
     psycopg prepares a query once a connection has run it 5 times, and Postgres may then reuse a generic plan,
     which (query vector, principals and LIMIT unknown) sorts the permitted chunks by exact distance instead of
-    scanning HNSW, so hits would depend on the connection's history.
+    scanning HNSW, so hits would depend on the connection's history. On a non-autocommit connection all three
+    SET LOCALs last until the caller's outer transaction ends, which only forces re-planning of later statements
+    in it.
     """
     conn.execute("SET LOCAL plan_cache_mode = force_custom_plan")
     conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")

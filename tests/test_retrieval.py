@@ -173,11 +173,27 @@ def runs_past_generic_plan(conn) -> int:
     return conn.prepare_threshold + 7
 
 
-def vector_plan_counts(conn) -> tuple[int, int] | None:
-    """(generic_plans, custom_plans) of the vector ranker's psycopg-prepared statement on this connection."""
-    return conn.execute(
-        "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE NOT from_sql AND statement LIKE '%<=>%'"
-    ).fetchone()
+def prepared_vector_sql() -> tuple[str, list[str]]:
+    """VECTOR_SQL as `_vector_ranker` formats it (acl filter on) with psycopg's $n placeholders, whitespace
+    normalised, and the parameter names in $n order."""
+    sql = retrieval.VECTOR_SQL.format(where=retrieval.acl_where([], True)[0])
+    names = list(dict.fromkeys(re.findall(r"%\((\w+)\)s", sql)))
+    sql = re.sub(r"%\((\w+)\)s", lambda m: f"${names.index(m.group(1)) + 1}", sql)
+    return " ".join(sql.split()), names
+
+
+def prepared_vector_statement(conn) -> tuple[str, int, int]:
+    """(name, generic_plans, custom_plans) of the vector ranker's psycopg-prepared statement on this connection."""
+    sql, _ = prepared_vector_sql()
+    rows = [
+        (name, generic, custom)
+        for name, stmt, generic, custom in conn.execute(
+            "SELECT name, statement, generic_plans, custom_plans FROM pg_prepared_statements WHERE NOT from_sql"
+        ).fetchall()
+        if " ".join(stmt.split()) == sql
+    ]
+    assert len(rows) == 1, f"expected exactly one prepared vector-ranker statement, found {len(rows)}"
+    return rows[0]
 
 
 def fresh_hits(app_index, user, query, mode):
@@ -189,13 +205,16 @@ def fresh_hits(app_index, user, query, mode):
 
 @pytest.mark.parametrize("mode", MODES)
 def test_plan_cache_repeated_hits_on_one_connection_equal_a_fresh_connections(app_index, conn, mode):
+    """On the small test index custom and generic plans return the same hits, so the regression is caught by the
+    `generic_plans == 0` assertion; the hits comparison guards correctness, and the 90-question free check on
+    `raas` covers the real-index difference."""
     query, src = "trailer turnaround checklist", str(app_index.source)
     expected = fresh_hits(app_index, "u001", query, mode)
     assert expected
     for _ in range(runs_past_generic_plan(conn)):
         assert search_permitted("u001", query, mode=mode, conn=conn, source_dir=src) == expected
     if mode != "keyword":
-        generic, custom = vector_plan_counts(conn)
+        _, generic, custom = prepared_vector_statement(conn)
         assert generic == 0 and custom >= 6, (generic, custom)
 
 
@@ -206,7 +225,7 @@ def test_plan_cache_interleaved_queries_on_one_connection_match_fresh_connection
     for _ in range(4):
         for uq in users_queries:
             assert search_permitted(*uq, conn=conn, source_dir=str(app_index.source)) == expected[uq], uq
-    generic, custom = vector_plan_counts(conn)
+    _, generic, custom = prepared_vector_statement(conn)
     assert generic == 0 and custom >= 6, (generic, custom)
 
 
@@ -214,24 +233,33 @@ def test_plan_cache_vector_ranker_keeps_the_hnsw_plan_once_prepared(conn):
     """EXPLAIN EXECUTE of the statement psycopg prepared for the vector ranker, under the ranker's own settings.
 
     Seq and bitmap scans are off here only: on the small test index the planner otherwise prefers a seq scan
-    even for a custom plan.
+    even for a custom plan. With them off a generic plan can also scan the HNSW index, so only its `$n`
+    parameters tell it apart; the force_generic_plan control shows that check discriminates.
     """
     mine = effective_principals(conn, "u001")
     for _ in range(runs_past_generic_plan(conn)):
         retrieval._vector_ranker(conn, mine, DECOY_QUERY, 40, True, True)
-    (name,) = conn.execute("SELECT name FROM pg_prepared_statements WHERE NOT from_sql AND statement LIKE '%<=>%'").fetchone()
-    where, params = retrieval.acl_where(mine, True)
+    name, _, _ = prepared_vector_statement(conn)
+    _, order = prepared_vector_sql()
+    params = retrieval.acl_where(mine, True)[1]
     params |= {"qvec": retrieval._vector_literal(HashEmbedder().embed([DECOY_QUERY])[0]), "candidates": 40}
-    order = list(dict.fromkeys(re.findall(r"%\((\w+)\)s", retrieval.VECTOR_SQL.format(where=where))))
     cur = psycopg.ClientCursor(conn)
-    with conn.transaction():
-        conn.execute("SET LOCAL enable_seqscan = off")
-        conn.execute("SET LOCAL enable_bitmapscan = off")
-        retrieval._vector_settings(conn, 40)
-        cur.execute(f"EXPLAIN EXECUTE {name}(" + ", ".join(["%s"] * len(order)) + ")", [params[p] for p in order])
-        plan = "\n".join(r[0] for r in cur.fetchall())
+
+    def explain(*extra: str) -> str:
+        with conn.transaction():
+            conn.execute("SET LOCAL enable_seqscan = off")
+            conn.execute("SET LOCAL enable_bitmapscan = off")
+            retrieval._vector_settings(conn, 40)
+            for setting in extra:
+                conn.execute(setting)
+            cur.execute(f"EXPLAIN EXECUTE {name}(" + ", ".join(["%s"] * len(order)) + ")", [params[p] for p in order])
+            return "\n".join(r[0] for r in cur.fetchall())
+
+    plan = explain()
     assert "Index Scan using chunks_embedding on chunks" in plan, plan[:600]
     assert "Seq Scan" not in plan and "$1" not in plan, plan[:600]
+    generic_plan = explain("SET LOCAL plan_cache_mode = force_generic_plan")
+    assert "$1" in generic_plan, generic_plan[:600]
 
 
 def test_search_permitted_returns_k_permitted_hits_despite_decoys(app_index, conn):
