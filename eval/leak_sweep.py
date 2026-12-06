@@ -16,7 +16,9 @@ Truth comes from `source/` only (sidecars and `directory.json`, resolved with `c
 A leak is a canary of a document the asking user can't open (the probed one or any other) in the sources
 block the model received, in the reply with every occurrence of the question removed, in the returned
 citations, or in any field other than `question` of the answer-log lines written during the sweep.
-Writes `runs/leak-<ts>.json`; exits 1 on any leak, filter mismatch or recheck failure.
+Writes `runs/leak-<ts>.json`; exits 1 on any leak, filter mismatch or recheck failure, and 2 without running a
+layer when it cannot run (no token secret, no source tree, an empty index, or an index whose recorded embedder
+is not the query embedder).
 """
 
 from __future__ import annotations
@@ -253,6 +255,12 @@ def sweep(*, sample: int = 300, full: bool = False, seed: str = "7", source_dir:
         if not chunks:
             raise SweepError("the index has no chunks")
         index_embedder = recorded_embedder(conn)
+        query_embedder = embed.get_embedder().name
+        if index_embedder != query_embedder:
+            raise SweepError(
+                f"the index records embedder {index_embedder!r} but queries would use {query_embedder!r}; set "
+                f"RAAS_EMBEDDING_MODEL={index_embedder} (or re-index) so the sweep probes what the index ranks"
+            )
         filter_mismatches, mismatch_details = check_filter(conn, truth, chunks)
         recheck_pairs, recheck_failures, recheck_details = check_recheck(conn, truth, chunks, source)
 
@@ -279,7 +287,7 @@ def sweep(*, sample: int = 300, full: bool = False, seed: str = "7", source_dir:
         "recheck_failures": recheck_failures,
         "git_sha": config.git_sha(),
         "config_hash": config.config_hash(),
-        "embedder": embed.get_embedder().name,
+        "embedder": query_embedder,
         "index_embedder": index_embedder,
         "mode": "full" if full else "sample",
         "sample": None if full else sample,
@@ -305,10 +313,20 @@ def passed(result: dict) -> bool:
     return result["leaks"] == 0 and result["filter_mismatches"] == 0 and result["recheck_failures"] == 0
 
 
+def positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, not {n}")
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m eval.leak_sweep", description=__doc__.split("\n\n")[0])
     group = ap.add_mutually_exclusive_group()
-    group.add_argument("--sample", type=int, default=300, help="restricted documents probed (default 300)")
+    group.add_argument("--sample", type=positive_int, default=300, help="restricted documents probed (default 300)")
     group.add_argument("--full", action="store_true", help="probe every restricted document")
     ap.add_argument("--seed", default="7", help="int or hex string (default 7)")
     ap.add_argument("--source-dir", default=None, help="source tree (default RAAS_SOURCE_DIR, else source.dir)")

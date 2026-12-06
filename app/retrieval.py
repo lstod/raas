@@ -43,6 +43,8 @@ def _where(principals: Sequence[str], exclude_superseded: bool, acl_filter: bool
     return "(NOT %(excl)s OR NOT chunks.superseded)", {"excl": bool(exclude_superseded)}
 
 
+# The inner ORDER BY must be the bare distance expression for HNSW to serve it (a chunk_id tie-break would turn
+# it into a sort); the outer query tie-breaks on chunk_id.
 VECTOR_SQL = """
 SELECT chunk_id, dist FROM (
     SELECT chunks.chunk_id, chunks.embedding <=> %(qvec)s::vector AS dist
@@ -194,7 +196,7 @@ def search_permitted(
     return kept
 
 
-def search_checked(
+def _search_checked(
     user_id: str,
     query: str,
     k: int | None = None,
@@ -203,6 +205,8 @@ def search_checked(
     exclude_superseded: bool | None = None,
     conn=None,
     source_dir: str | None = None,
-) -> tuple[list[Hit], list[Hit]]:
-    """Like `search_permitted`, also returning the hits the recheck dropped (for `answer()`'s log)."""
-    return _search(user_id, query, k, mode=mode, exclude_superseded=exclude_superseded, conn=conn, source_dir=source_dir)
+) -> tuple[list[Hit], list[str]]:
+    """Like `search_permitted`, also returning the chunk ids (never the text) the recheck dropped, for
+    `answer()`'s log."""
+    kept, dropped = _search(user_id, query, k, mode=mode, exclude_superseded=exclude_superseded, conn=conn, source_dir=source_dir)
+    return kept, [h.chunk_id for h in dropped]

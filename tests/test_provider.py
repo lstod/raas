@@ -7,18 +7,18 @@ import threading
 from types import SimpleNamespace
 
 import anthropic
-import httpx2
 import pytest
 
 from app import config, provider
 from app.provider import AnthropicBackend, FakeModel, ModelResponse
 from scripts import costs
 
-REQ = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+# The SDK's errors only read these attributes, so no HTTP library (an SDK-internal dependency) is imported.
+REQ = SimpleNamespace(method="POST", url="https://api.anthropic.com/v1/messages")
 
 
 def status_error(cls, code: int):
-    return cls(f"status {code}", response=httpx2.Response(code, request=REQ), body=None)
+    return cls(f"status {code}", response=SimpleNamespace(status_code=code, request=REQ, headers={}), body=None)
 
 
 def reply(text="ok", tool_uses=(), input_tokens=1000, output_tokens=200):
@@ -94,6 +94,7 @@ def test_connection_and_5xx_errors_are_transient():
     assert provider.is_transient(anthropic.APIConnectionError(request=REQ))
     assert provider.is_transient(status_error(anthropic.InternalServerError, 500))
     assert provider.is_transient(status_error(anthropic.ServiceUnavailableError, 503))
+    assert provider.is_transient(status_error(anthropic.RequestTimeoutError, 408))
     assert not provider.is_transient(status_error(anthropic.BadRequestError, 400))
     assert not provider.is_transient(status_error(anthropic.AuthenticationError, 401))
     assert not provider.is_transient(ValueError("not an API error"))
@@ -106,6 +107,17 @@ def test_bad_request_not_retried_and_no_ledger_line(ledger):
         ask()
     assert len(client.calls) == 1 and sleeps == []
     assert lines(ledger) == []
+
+
+def test_response_that_fails_to_parse_is_still_billed(ledger):
+    broken = SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="lookup", input={})],   # no id
+                             usage=SimpleNamespace(input_tokens=1000, output_tokens=200))
+    be, _ = backend(StubClient([broken]), ledger)
+    with provider.using(be), pytest.raises(AttributeError):
+        ask()
+    rows = lines(ledger)
+    assert len(rows) == 1 and (rows[0]["input_tokens"], rows[0]["output_tokens"]) == (1000, 200)
+    assert rows[0]["usd"] == pytest.approx((1000 * 0.10 + 200 * 0.50) / 1e6)
 
 
 def test_gives_up_after_max_attempts(ledger):

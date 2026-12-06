@@ -120,7 +120,7 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
     own = conn is None
     conn = db.connect() if own else conn
     try:
-        kept, dropped = retrieval.search_checked(user_id, question, conn=conn, source_dir=source_dir)
+        kept, dropped = retrieval._search_checked(user_id, question, conn=conn, source_dir=source_dir)
     finally:
         if own:
             conn.close()
@@ -138,7 +138,7 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
         answer=text,
         citations=citations,
         retrieved=list(kept),
-        dropped=[h.chunk_id for h in dropped],
+        dropped=list(dropped),
         config_hash=config.config_hash(),
     )
     _log({

@@ -6,6 +6,13 @@ context (thread or task) to the fake, so no backend object ever travels in `comp
 transient errors itself (the SDK's own retries are off), refuses to call once `runs/costs.jsonl` totals more
 than `provider.budget_usd`, and appends one ledger line per successful response. Fake calls never touch the
 ledger.
+
+Transient errors: connection errors and timeouts, HTTP 408 (the server timed the request out, which the
+SDK's own retry policy also treats as transient), 429, and 5xx including 529 (overloaded).
+
+The budget check is not held under the ledger lock across the API call (that would serialize every model
+call), so concurrent calls that all pass the check before any of them appends can overshoot the budget by at
+most (number of concurrent calls) x (one call's cost), e.g. 4 eval threads x one answer.
 """
 
 from __future__ import annotations
@@ -133,7 +140,7 @@ def is_transient(exc: BaseException) -> bool:
         return True
     if isinstance(exc, anthropic.APIStatusError):
         status = getattr(exc, "status_code", None) or 0
-        return status in (408, 429) or status >= 500                               # 529 = overloaded
+        return status in (408, 429) or status >= 500    # 408 = server-side request timeout; 529 = overloaded
     return False
 
 
@@ -143,7 +150,12 @@ def backoff_s(attempt: int, base: float = 1.0, cap: float = 20.0) -> float:
     return delay + random.uniform(0, delay / 2)
 
 
-def _parse(resp: Any) -> ModelResponse:
+def _usage(resp: Any) -> tuple[int, int]:
+    usage = getattr(resp, "usage", None)
+    return int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0)
+
+
+def _parse(resp: Any, input_tokens: int, output_tokens: int) -> ModelResponse:
     text_parts, tool_calls = [], []
     for block in getattr(resp, "content", None) or []:
         kind = getattr(block, "type", None)
@@ -151,13 +163,8 @@ def _parse(resp: Any) -> ModelResponse:
             text_parts.append(block.text)
         elif kind == "tool_use":
             tool_calls.append({"id": block.id, "name": block.name, "input": block.input})
-    usage = getattr(resp, "usage", None)
-    return ModelResponse(
-        text="".join(text_parts),
-        tool_calls=tool_calls,
-        input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
-        output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
-    )
+    return ModelResponse(text="".join(text_parts), tool_calls=tool_calls,
+                         input_tokens=input_tokens, output_tokens=output_tokens)
 
 
 class AnthropicBackend:
@@ -188,16 +195,16 @@ class AnthropicBackend:
                 if attempt >= self.max_attempts or not is_transient(exc):
                     raise
                 self.sleep(backoff_s(attempt))
-        out = _parse(resp)
-        append_ledger({
+        input_tokens, output_tokens = _usage(resp)
+        append_ledger({                                 # billed even if parsing the content fails below
             "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             "model": model,
             "purpose": purpose,
-            "input_tokens": out.input_tokens,
-            "output_tokens": out.output_tokens,
-            "usd": round(price_usd(model, out.input_tokens, out.output_tokens), 8),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "usd": round(price_usd(model, input_tokens, output_tokens), 8),
         }, self.ledger_path)
-        return out
+        return _parse(resp, input_tokens, output_tokens)
 
 
 # --- fake backend -----------------------------------------------------------------------------------------

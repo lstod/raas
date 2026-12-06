@@ -126,3 +126,26 @@ def test_missing_token_secret_fails_fast(sweep_env, monkeypatch):
     monkeypatch.delenv("RAAS_TOKEN_SECRET", raising=False)
     code, result = run("--sample", "3")
     assert code == 2 and result is None
+
+
+def test_embedder_mismatch_exits_2_before_any_layer(sweep_env, monkeypatch, capsys):
+    _, run = sweep_env
+
+    def layer_ran(*args, **kwargs):
+        raise AssertionError("a layer ran despite the embedder mismatch")
+
+    for layer in ("check_filter", "check_recheck", "probe_model_input", "probe_ask"):
+        monkeypatch.setattr(leak_sweep, layer, layer_ran)
+    monkeypatch.setattr(leak_sweep, "recorded_embedder", lambda conn: "fastembed:other-model")
+    code, result = run("--sample", "3")
+    assert code == 2 and result is None
+    err = capsys.readouterr().err
+    assert "fastembed:other-model" in err and "'hash'" in err
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "three"])
+def test_sample_must_be_a_positive_int(value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        leak_sweep.main(["--sample", value])
+    assert exc.value.code == 2
+    assert "--sample" in capsys.readouterr().err

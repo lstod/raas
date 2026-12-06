@@ -26,6 +26,7 @@ import os
 import random
 import shutil
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -152,8 +153,13 @@ def run(args) -> int:
         embed.get_embedder.cache_clear()
     embedder_name = embed.get_embedder().name
 
-    work = Path(ev.copy_source(source))
-    guard(source, work, args.db)
+    work = Path(tempfile.mkdtemp(prefix="raas-timing-")) / "source"
+    try:
+        guard(source, work, args.db)
+    except SystemExit:
+        shutil.rmtree(work.parent, ignore_errors=True)
+        raise
+    ev.copy_source(source, work)
     url = ev.fresh_database(args.db)
     try:
         cache_rows = 0

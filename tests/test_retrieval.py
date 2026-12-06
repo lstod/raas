@@ -282,15 +282,17 @@ def test_search_permitted_signature_is_the_spec():
         ("conn", inspect.Parameter.KEYWORD_ONLY, None),
         ("source_dir", inspect.Parameter.KEYWORD_ONLY, None),
     ]
-    assert inspect.signature(retrieval.search_checked).parameters.keys() == sig.parameters.keys()
+    assert inspect.signature(retrieval._search_checked).parameters.keys() == sig.parameters.keys()
+    public = {n for n, v in vars(retrieval).items() if callable(v) and not n.startswith("_") and v.__module__ == retrieval.__name__}
+    assert public == {"Hit", "acl_where", "search_permitted"}
 
 
 def test_search_permitted_always_rechecks(app_index, conn, tmp_path):
     """A missing source dir makes the recheck drop everything, so any hit here would mean it was skipped."""
     for mode in MODES:
         assert search_permitted("u001", "Finance note", 8, mode=mode, conn=conn, source_dir=str(tmp_path / "x")) == []
-        kept, dropped = retrieval.search_checked("u001", "Finance note", 8, mode=mode, conn=conn, source_dir=str(tmp_path / "x"))
-        assert kept == [] and dropped
+        kept, dropped = retrieval._search_checked("u001", "Finance note", 8, mode=mode, conn=conn, source_dir=str(tmp_path / "x"))
+        assert kept == [] and dropped and all(isinstance(c, str) for c in dropped)
 
 
 def test_retrieval_config_has_exactly_the_spec_keys():
@@ -352,14 +354,45 @@ def repo_python_files():
             yield rel, path.read_text()
 
 
+LAYER_SWITCHES = ("recheck", "acl_filter")
+
+
+def keyword_uses(tree: ast.AST) -> list[str]:
+    """Keyword arguments and dict-literal keys (which `**` can splat) that switch a layer off or pass `_view`:
+    `recheck`/`acl_filter` with any value but the literal True, and `_view` with any value."""
+    found = []
+
+    def check(name, value):
+        if name in LAYER_SWITCHES and not (isinstance(value, ast.Constant) and value.value is True):
+            found.append(name)
+        elif name == "_view":
+            found.append(name)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg is not None:
+            check(node.arg, node.value)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    check(key.value, value)
+    return found
+
+
 def test_layer_off_switches_appear_only_where_allowed():
     for rel, text in repo_python_files():
-        if rel.parts[0] == "tests" or rel.as_posix() == "scripts/permission_timing.py":
+        if rel.parts[0] == "tests":
             continue
-        assert "recheck=False" not in text, rel
-        assert "acl_filter=False" not in text, rel
-        if rel.parts[0] != "eval" or rel.name != "leak_sweep.py":
-            assert not re.search(r"\b_view\s*=", text), rel
+        uses = keyword_uses(ast.parse(text))
+        if rel.as_posix() != "scripts/permission_timing.py":
+            assert not set(uses) & set(LAYER_SWITCHES), (rel, uses)
+        if rel.as_posix() != "eval/leak_sweep.py":
+            assert "_view" not in uses, (rel, uses)
+    assert keyword_uses(ast.parse("f(recheck = False)")) == ["recheck"]
+    assert keyword_uses(ast.parse("f(**{'acl_filter': False})")) == ["acl_filter"]
+    assert keyword_uses(ast.parse("kw = {'recheck': 0}\nf(**kw)")) == ["recheck"]
+    assert keyword_uses(ast.parse("f(**dict(recheck=flag))")) == ["recheck"]
+    assert keyword_uses(ast.parse("f(_view=v)")) == ["_view"]
+    assert keyword_uses(ast.parse("f(recheck=True)\ndef g(_view=None): pass")) == []
 
 
 def test_pgvector_supports_iterative_scans(conn):
