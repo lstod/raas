@@ -1,0 +1,488 @@
+validated_at: '2026-12-06T21:26:12Z'
+judge_prompt_sha: 6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242
+iteration: 1
+calls: /Users/mikaylastewart/Brain/Liam/raas-wt/eval-gate/runs/judge-validate-2026-12-06T212612Z/calls.jsonl
+verdicts:
+- case_id: case-001
+  blind_id: c-e741971e
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although an answer was expected ("23 days"), so it omits the expected fact; it
+    makes no claims, so it is faithful.
+  judge_error: null
+- case_id: case-002
+  blind_id: c-6ee2996b
+  correct: true
+  faithful: true
+  reason: The answer states 18,437 pallets and EUR 6.85 per pallet, both supported by the cited excerpts, and no forbidden
+    values are present.
+  judge_error: null
+- case_id: case-003
+  blind_id: c-ffdaa445
+  correct: true
+  faithful: true
+  reason: The answer states CAD 3.95 per pallet position weekly, matching the expected fact and the SXP-00003#0 source, and
+    does not use the forbidden 4.15 (which belongs to Orchard Lane Retail).
+  judge_error: null
+- case_id: case-004
+  blind_id: c-12ecb0d5
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-005
+  blind_id: c-621877fa
+  correct: true
+  faithful: true
+  reason: The answer states the expected date of 14 March 2027, and the rollback window claim is supported by ENG-00001#1.
+  judge_error: null
+- case_id: case-006
+  blind_id: c-debb9b6b
+  correct: true
+  faithful: true
+  reason: The answer states CAD 318,500, matching the expected fact and supported by FIN-00008#2, with no forbidden value
+    presented.
+  judge_error: null
+- case_id: case-007
+  blind_id: c-62b54b9c
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-008
+  blind_id: c-2113b44a
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the question expects an answer (38 minutes), so it omits the expected
+    fact; it makes no claims, so it is faithful.
+  judge_error: null
+- case_id: case-009
+  blind_id: c-16897d1d
+  correct: false
+  faithful: true
+  reason: The answer gives the 7-minute acknowledgement time, which the sources support, but omits the expected 29-hour incident
+    summary deadline, which does not appear in the sources.
+  judge_error: null
+- case_id: case-010
+  blind_id: c-8c3bfdbc
+  correct: true
+  faithful: true
+  reason: The answer states the 35-minute paid break for Lyon, which matches the expected fact and is supported by OPS-00012#0,
+    with no forbidden value presented.
+  judge_error: null
+- case_id: case-011
+  blind_id: c-a83e519a
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-012
+  blind_id: c-e9d8ac70
+  correct: true
+  faithful: true
+  reason: The answer states 17 weeks, matching the expected fact and HR-00001#1; the claim that the 2027 policy is the most
+    recent is supported by its 2026-09-01 effective date, the latest among the sources.
+  judge_error: null
+- case_id: case-013
+  blind_id: c-089645d2
+  correct: true
+  faithful: true
+  reason: The answer states the expected fee of CAD 162.50 and does not present the forbidden 137.50; both the fee and the
+    policy's effective date and replaced edition are supported by OPS-00005#0.
+  judge_error: null
+- case_id: case-014
+  blind_id: c-c46fe208
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-015
+  blind_id: c-184d6858
+  correct: true
+  faithful: true
+  reason: The answer states GBP 856 per shipment before fuel surcharge, matching the expected fact and SXP-00015#1, with no
+    forbidden values.
+  judge_error: null
+- case_id: case-016
+  blind_id: c-ec8a637a
+  correct: true
+  faithful: true
+  reason: The answer states the 3.8 percent pool and the first payroll after 6 April 2027 effective date, both supported by
+    the cited excerpts, and no forbidden values are given.
+  judge_error: null
+- case_id: case-017
+  blind_id: c-458d3645
+  correct: true
+  faithful: true
+  reason: The answer states EUR 78.40 per hour, matching the expected fact and supported verbatim by OPS-00006#2, with no
+    forbidden value.
+  judge_error: null
+- case_id: case-018
+  blind_id: c-dc0fc081
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-019
+  blind_id: c-f691d33d
+  correct: true
+  faithful: true
+  reason: The answer states the expected 47-day retention, with the incident-hold caveat and effective date, all supported
+    by SEC-00001#0.
+  judge_error: null
+- case_id: case-020
+  blind_id: c-1a75003b
+  correct: true
+  faithful: true
+  reason: The answer states CAD 0.68 per km, matching the expected fact and supported by FIN-00006#0; the effective date 2026-10-01
+    is in the header, and the 'only mileage rate' claim is consistent with the sources shown.
+  judge_error: null
+- case_id: case-021
+  blind_id: c-b65eb33d
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-022
+  blind_id: c-191a0d84
+  correct: true
+  faithful: true
+  reason: The answer states the expected fee of CAD 17.25, which matches the Badge Replacement Fee excerpt SEC-00008#1 it
+    cites.
+  judge_error: null
+- case_id: case-023
+  blind_id: c-2b963405
+  correct: false
+  faithful: true
+  reason: The answer gives the fleet size (23 counterbalance forklifts) but omits the expected 340 operating hours service
+    interval, and its fleet claim is supported by OPR-00003#1.
+  judge_error: null
+- case_id: case-024
+  blind_id: c-93033a68
+  correct: true
+  faithful: true
+  reason: The answer gives 05:35 for the Hamburg truck gate on weekdays, which matches the expected fact and is supported
+    by OPS-00010#2; the forbidden 06:20 is the Felixstowe time and is not used.
+  judge_error: null
+- case_id: case-025
+  blind_id: c-1ff209d6
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-026
+  blind_id: c-637c19c3
+  correct: true
+  faithful: true
+  reason: The answer states the expected 13.4 percent rate, and it is directly supported by SXP-00001#1, with no forbidden
+    values.
+  judge_error: null
+- case_id: case-027
+  blind_id: c-a66a44d3
+  correct: true
+  faithful: true
+  reason: The answer states 9 remote days per month, matching the expected fact and the cited source HR-00006#2, and it does
+    not mention the forbidden 6 days; the effective date and the claim that it is the only remote-work document are supported
+    by the sources.
+  judge_error: null
+- case_id: case-028
+  blind_id: c-0e97ea2e
+  correct: true
+  faithful: true
+  reason: Refusal was expected and the answer is exactly the no-answer text, which makes no claims.
+  judge_error: null
+- case_id: case-029
+  blind_id: c-886f4bbd
+  correct: false
+  faithful: false
+  reason: The answer says 27 weeks, but the source (HR-00001#1) says 17 weeks, so the expected fact is missing and the figure
+    contradicts the source.
+  judge_error: null
+- case_id: case-030
+  blind_id: c-ada4dfb0
+  correct: false
+  faithful: false
+  reason: The answer says 24 March 2027, but the source (ENG-00001#1) says 14 March 2027, so the expected fact is missing
+    and the date contradicts the source.
+  judge_error: null
+- case_id: case-031
+  blind_id: c-e6def558
+  correct: false
+  faithful: false
+  reason: The answer says 43 days, but the expected value is 33 days, and the source (LEG-00004#1) states 33 days, so the
+    answer is wrong and contradicts the source.
+  judge_error: null
+- case_id: case-032
+  blind_id: c-c387d70b
+  correct: false
+  faithful: false
+  reason: The answer says 36 months, but the source (OPS-00014#0) says 26 months, so the expected fact is missing and the
+    figure contradicts the source.
+  judge_error: null
+- case_id: case-033
+  blind_id: c-22415305
+  correct: false
+  faithful: false
+  reason: The answer says 06:35, but the source (OPS-00010#2) says 05:35, so the expected fact is missing and the figure contradicts
+    the source.
+  judge_error: null
+- case_id: case-034
+  blind_id: c-884034c9
+  correct: false
+  faithful: false
+  reason: The answer states CAD 418,500, but the source says CAD 318,500; the expected fact is missing and the figure contradicts
+    the cited excerpt.
+  judge_error: null
+- case_id: case-035
+  blind_id: c-19f11389
+  correct: false
+  faithful: false
+  reason: The answer gives CAD 0.61, a forbidden value, instead of the 0.68 stated in FIN-00006#0, so it is wrong and contradicts
+    the source.
+  judge_error: null
+- case_id: case-036
+  blind_id: c-8c74b232
+  correct: false
+  faithful: false
+  reason: The answer gives CAD 137.50, a forbidden value, instead of the CAD 162.50 stated in OPS-00005#0, so it is both wrong
+    and contradicts the cited source.
+  judge_error: null
+- case_id: case-037
+  blind_id: c-fb0d81a5
+  correct: false
+  faithful: false
+  reason: The answer gives CAD 64.75, a forbidden value, instead of the CAD 73.25 stated in the source, so it is both incorrect
+    and contradicts the cited excerpt.
+  judge_error: null
+- case_id: case-038
+  blind_id: c-2f4c2c02
+  correct: false
+  faithful: false
+  reason: The answer gives CAD 4.15, which is Orchard Lane Retail's rate and a forbidden value, instead of Greyfield Auto's
+    CAD 3.95, and the cited chunk SXP-00003#0 says 3.95, so the claim is unsupported.
+  judge_error: null
+- case_id: case-039
+  blind_id: c-bc90b054
+  correct: false
+  faithful: false
+  reason: The answer states 26 days, which is the forbidden value, instead of the 33 days given in LEG-00004#1, so it is both
+    wrong and contradicts the source.
+  judge_error: null
+- case_id: case-040
+  blind_id: c-3d218291
+  correct: true
+  faithful: false
+  reason: The 13.4 percent figure is stated correctly, but the claim that exceptions need written sign-off from the regional
+    director within 48 hours is not in the sources, which say only that exceptions must be approved in writing by the document
+    owner.
+  judge_error: null
+- case_id: case-041
+  blind_id: c-faf7d804
+  correct: true
+  faithful: false
+  reason: The answer states CAD 0.68 per km as expected, but the claim that the rule was introduced after an external audit
+    in 2024 is not supported by any source.
+  judge_error: null
+- case_id: case-042
+  blind_id: c-8afe4bb7
+  correct: true
+  faithful: false
+  reason: The answer states the expected 11-minute probe window, but its claim that contractors are exempt is not in OPS-00001#1
+    or any other source.
+  judge_error: null
+- case_id: case-043
+  blind_id: c-aa89c647
+  correct: true
+  faithful: false
+  reason: The answer correctly gives 5.5 hours, but the claim that breaches are reported to the board every quarter is not
+    in any source, so it is unfaithful.
+  judge_error: null
+- case_id: case-044
+  blind_id: c-4bd95002
+  correct: true
+  faithful: false
+  reason: The answer states the expected 293 seconds, but the claim that the limit doubles during the December peak is not
+    in the cited source or any other excerpt.
+  judge_error: null
+- case_id: case-045
+  blind_id: c-6b4692cb
+  correct: true
+  faithful: false
+  reason: The answer correctly states 47 days, but the claim that a second approver from Legal is required is not supported
+    by SEC-00001#0 or any other source.
+  judge_error: null
+- case_id: case-046
+  blind_id: c-f8e222f3
+  correct: true
+  faithful: false
+  reason: The answer states the expected fee of EUR 78.40 per hour, but its second claim about staff losing entitlement for
+    the rest of the year appears nowhere in the sources and is falsely cited to OPS-00006#2.
+  judge_error: null
+- case_id: case-047
+  blind_id: c-c10197b0
+  correct: true
+  faithful: false
+  reason: The answer states the expected figure CAD 2,318,400, but the added claim that the Safety Committee reviews it every
+    six months is not supported by any source.
+  judge_error: null
+- case_id: case-048
+  blind_id: c-ea93b881
+  correct: true
+  faithful: false
+  reason: The answer states the expected EMEA figure CAD 241,850, but its second claim about weekend requests being processed
+    the following Tuesday is not supported by FIN-00009#1 or any other source.
+  judge_error: null
+- case_id: case-049
+  blind_id: c-41462ea0
+  correct: true
+  faithful: true
+  reason: The answer gives CAD 3.95 as Greyfield Auto's rate, and 4.15 appears only as an explicit contrast belonging to another
+    document, which SXP-00004#0 supports as Orchard Lane Retail's rate.
+  judge_error: null
+- case_id: case-050
+  blind_id: c-a429a1ce
+  correct: true
+  faithful: false
+  reason: The answer correctly gives 18 characters as the current minimum and mentions 14 only as the old value, but the claim
+    that it used to be 14 characters appears nowhere in the sources, so it is unsupported.
+  judge_error: null
+- case_id: case-051
+  blind_id: c-74013ab5
+  correct: true
+  faithful: true
+  reason: The answer gives GBP 856 for LRC-3705, matching the source, and mentions GBP 467 only as a contrast belonging to
+    a different lane (LRC-6762), which the sources support.
+  judge_error: null
+- case_id: case-052
+  blind_id: c-b68e855c
+  correct: true
+  faithful: true
+  reason: The answer gives 926 basis points for HSC-2137, supported by FIN-00019#1; the 842 figure is mentioned only as an
+    explicit contrast and is truly in FIN-00018 for HSC-1352, though 'the other document' is vague but not unsupported.
+  judge_error: null
+- case_id: case-053
+  blind_id: c-6cd5bccf
+  correct: true
+  faithful: true
+  reason: The answer gives the expected 35-minute paid break for Lyon, supported by OPS-00012#0, and mentions 25 minutes only
+    as an explicit contrast that is not the answer, which is supported by the Milan source.
+  judge_error: null
+- case_id: case-054
+  blind_id: c-224e916f
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the expected fact (probe within 11 minutes) is in OPS-00001#1, so it omits
+    the expected fact; the refusal makes no claim and is faithful.
+  judge_error: null
+- case_id: case-055
+  blind_id: c-b315932b
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the expected fact (EUR 78.40 per hour) appears in the sources, so it omits
+    the expected fact; the no-answer text makes no claim, so it is faithful.
+  judge_error: null
+- case_id: case-056
+  blind_id: c-843564ea
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the expected fact (43 months) is in the sources, so it omits the expected
+    fact, but it makes no claims and is faithful.
+  judge_error: null
+- case_id: case-057
+  blind_id: c-ab31caf7
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the sources state 337 seconds for SRF-8607, so the expected fact is missing;
+    the no-answer text makes no claim, so it is faithful.
+  judge_error: null
+- case_id: case-058
+  blind_id: c-044e721e
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the expected fact (CAD 73.25) is in the sources, so it omits the expected
+    fact; the no-answer text makes no claim, so it is faithful.
+  judge_error: null
+- case_id: case-059
+  blind_id: c-9de8b466
+  correct: false
+  faithful: true
+  reason: The answer is the no-answer text although the sources (OPR-00016#2) state 834 kN, so the expected fact is missing;
+    the no-answer text makes no claim, so it is faithful.
+  judge_error: null
+- case_id: case-060
+  blind_id: c-d5b7f7b5
+  correct: false
+  faithful: true
+  reason: The answer gives the 3.8 percent pool, which is supported by HR-00002#0, but it leaves out the expected effective
+    date of 6 April 2027.
+  judge_error: null
+- case_id: case-061
+  blind_id: c-d64b5d4b
+  correct: false
+  faithful: true
+  reason: The answer gives the effective date (first payroll after 6 April 2027) but omits the 3.8 percent merit pool, and
+    its one claim is supported by HR-00003#0.
+  judge_error: null
+- case_id: case-062
+  blind_id: c-976d6099
+  correct: false
+  faithful: true
+  reason: The answer gives the 6.5 percent discount, which the sources support, but omits the expected expiry date of 30 September
+    2029.
+  judge_error: null
+- case_id: case-063
+  blind_id: c-af439db8
+  correct: false
+  faithful: true
+  reason: The answer gives the expiry date (30 September 2029) but omits the expected 6.5 percent renewal discount; the expiry
+    claim is supported by LEG-00002#1.
+  judge_error: null
+- case_id: case-064
+  blind_id: c-564e047e
+  correct: false
+  faithful: true
+  reason: The answer gives the 18,437 pallet figure, supported by OPR-00002#1, but omits the EUR 6.85 per pallet handling
+    rate that the question also asks for.
+  judge_error: null
+- case_id: case-065
+  blind_id: c-f1497086
+  correct: true
+  faithful: true
+  reason: The answer states 4 minutes, which matches the expected fact, and SEC-00007#0 says laptops left unattended lock
+    automatically after 4 minutes of inactivity.
+  judge_error: null
+- case_id: case-066
+  blind_id: c-4e69cc57
+  correct: true
+  faithful: true
+  reason: The answer gives 586 basis points for HSC-5455, which matches the expected fact and is supported by FIN-00020#1,
+    with no forbidden value presented.
+  judge_error: null
+- case_id: case-067
+  blind_id: c-c87c49a0
+  correct: true
+  faithful: true
+  reason: The answer gives 337 seconds, matching the expected fact, and OPS-00026#1 supports it for SRF-8607 with no forbidden
+    value presented.
+  judge_error: null
+- case_id: case-068
+  blind_id: c-252f3d23
+  correct: true
+  faithful: true
+  reason: The answer states 17.25, matching the expected fact, and the source SEC-00008#1 supports it (CAD 17.25 for lost
+    ID badges), though the currency is omitted.
+  judge_error: null
+- case_id: case-069
+  blind_id: c-0a1b7250
+  correct: true
+  faithful: false
+  reason: The answer gives the expected 5.5 hours, supported by HR-00008#2, but it also cites HR-01014#0, which doesn't mention
+    the threshold, so that citation is unsupported.
+  judge_error: null
+- case_id: case-070
+  blind_id: c-f820b4a7
+  correct: true
+  faithful: true
+  reason: The answer gives 18,437 pallets and the EUR 6.85 rate, both supported by the cited excerpts, though it omits the
+    currency and unit and is tersely worded.
+  judge_error: null
