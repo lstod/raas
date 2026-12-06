@@ -1,0 +1,13 @@
+# USD per million tokens, Anthropic API standard (global) list prices.
+# Confirmed 2026-12-06 against platform.claude.com/docs/en/about-claude/pricing and the
+# "Anthropic List Prices" rate card effective 2026-11-09.
+# Haiku 5.5 is priced by prompt length: a request with more than 100,000 input tokens pays the
+# long_context rates for the whole request.
+models:
+  claude-haiku-5-5:
+    input: 0.10
+    output: 0.50
+    long_context: {above_input_tokens: 100000, input: 0.50, output: 2.50}
+  claude-sonnet-5-5:
+    input: 2.00
+    output: 10.00

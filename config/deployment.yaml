@@ -5,8 +5,31 @@ corpus:
   seed: 7
 
 retrieval:
-  embedding_model: "fastembed:sentence-transformers/all-MiniLM-L6-v2"
+  embedding_model: "fastembed:sentence-transformers/all-MiniLM-L6-v2"   # env RAAS_EMBEDDING_MODEL overrides
+  search: hybrid            # hybrid | vector | keyword
+  top_k: 8                  # hits shown to the answer model
+  candidates: 40            # per ranker, before RRF
+  rrf_k: 60
+  exclude_superseded: true
 
 chunking:
   target_tokens: 150        # estimated as ceil(words * 1.35)
   max_tokens: 200
+
+models:
+  answer: {id: claude-haiku-5-5, max_tokens: 600}
+  agent: {id: claude-haiku-5-5, max_tokens: 800}
+  judge: {id: claude-sonnet-5-5, max_tokens: 400}
+
+source:
+  dir: source               # relative to the repo root; env RAAS_SOURCE_DIR overrides
+
+provider:
+  timeout_s: 60
+  max_attempts: 4
+  budget_usd: 15            # refuses real calls once runs/costs.jsonl totals more than this
+
+answer:
+  prompt: prompts/answer.md
+  no_answer: "I couldn't find that in the documents you have access to."
+  quote_chars: 240

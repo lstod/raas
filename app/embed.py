@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from functools import lru_cache
 from typing import Protocol, Sequence
@@ -57,7 +58,9 @@ class HashEmbedder:
 
 @lru_cache(maxsize=4)
 def get_embedder(name: str | None = None) -> Embedder:
-    name = name or config.get("retrieval.embedding_model")
+    """`name`, else env RAAS_EMBEDDING_MODEL, else `retrieval.embedding_model`. Cached per name, so the env
+    var is read once per process; tests that change it call `get_embedder.cache_clear()`."""
+    name = name or os.environ.get("RAAS_EMBEDDING_MODEL") or config.get("retrieval.embedding_model")
     if name == "hash":
         return HashEmbedder()
     if name.startswith("fastembed:"):
