@@ -26,6 +26,9 @@ def _tree(dest: Path, seed: int = 0) -> None:
 
         template = Path(tempfile.mkdtemp(prefix="raas-10x-template-")) / "source"
         make_source(template, **{**eval_support.MINI_SOURCE, "seed": seed})
+        if seed:                          # the seed changes only bodies; source_sha hashes sidecars and journals
+            side = sorted(template.rglob("*.md.meta.json"))[0]
+            side.write_text(side.read_text().replace('"version": 1,', f'"version": {1 + seed},'))
         _TEMPLATES[seed] = template
     if dest.exists():
         shutil.rmtree(dest)
