@@ -33,3 +33,17 @@ answer:
   prompt: prompts/answer.md
   no_answer: "I couldn't find that in the documents you have access to."
   quote_chars: 240
+
+agent:
+  max_steps: 6
+  prompt: prompts/agent.md
+  search_k: 6
+  abort_after_s: 300        # started tool calls older than this are marked aborted at app start
+  refusal_write: "I can't do that. I only have read-only access, so I can't change any data."
+  refusal_permission: "I can't help with that request because it is outside your access permissions."
+  step_limit_reply: "I couldn't finish this within the allowed number of steps. Please try a narrower question."
+
+sql:
+  row_cap: 200              # rows returned to the model; the database layer reads at most row_cap + 1
+  statement_timeout_ms: 3000
+  cancel_grace_s: 1         # client-side cancel fires at statement_timeout + cancel_grace_s
