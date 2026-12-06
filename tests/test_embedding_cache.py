@@ -47,6 +47,7 @@ def test_export_import_then_full_build_embeds_zero(clean_db, empty_db, tmp_path)
     assert all(np.array_equal(as_array(va), as_array(vb)) for (_, va), (_, vb) in zip(rows_a, rows_b))
 
     second = run(src, empty_db, embedder="hash", runs_dir=tmp_path / "runs")
+    assert second["mode"] == "reconcile"
     assert second["new"] == first["new"]
     assert second["chunks_embedded"] == 0
     assert second["cache_hits"] == first["chunks_embedded"]
@@ -89,7 +90,7 @@ def test_import_records_the_embedder_and_refuses_a_different_one(clean_db, empty
     assert count(empty_db, "SELECT count(*) FROM documents") == 0
 
 
-def test_import_of_an_unnamed_file_warns_and_records_nothing(clean_db, empty_db, tmp_path, capsys):
+def test_unnamed_file_needs_an_explicit_embedder(clean_db, empty_db, tmp_path):
     src = tmp_path / "source"
     make_source(src, n_sharepoint=6, n_gcs=3)
     first = run(src, clean_db, embedder="hash", runs_dir=tmp_path / "runs")
@@ -97,14 +98,36 @@ def test_import_of_an_unnamed_file_warns_and_records_nothing(clean_db, empty_db,
     legacy = relabel(tmp_path / "e.npz", tmp_path / "legacy.npz")
     assert "embedder" not in np.load(legacy).files
 
-    assert import_cache(legacy, empty_db) == first["chunks_embedded"]
-    assert "does not name its embedder" in capsys.readouterr().err
+    for url in (empty_db, clean_db):  # nothing recorded, or 'hash' recorded
+        with pytest.raises(SystemExit, match="does not name its embedder.*--embedder"):
+            import_cache(legacy, url)
+    with pytest.raises(SystemExit, match="'other-test'.*records embedder 'hash'"):
+        import_cache(legacy, clean_db, embedder="other-test")
+    with pytest.raises(SystemExit, match="'hash' vectors, not --embedder 'other-test'"):
+        import_cache(tmp_path / "e.npz", empty_db, embedder="other-test")
+    assert count(empty_db) == 0
     with db.connect(empty_db) as conn:
         assert recorded_embedder(conn) is None
-    second = run(src, empty_db, embedder="hash", runs_dir=tmp_path / "runs")
-    assert second["chunks_embedded"] == 0
+
+    assert import_cache(legacy, empty_db, embedder="hash") == first["chunks_embedded"]
     with db.connect(empty_db) as conn:
         assert recorded_embedder(conn) == "hash"
+    second = run(src, empty_db, embedder="hash", runs_dir=tmp_path / "runs")
+    assert second["mode"] == "reconcile" and second["chunks_embedded"] == 0
+
+
+def test_export_needs_a_recorded_or_explicit_embedder(clean_db, empty_db, tmp_path):
+    with pytest.raises(SystemExit, match="records no embedder.*--embedder"):
+        export_cache(tmp_path / "none.npz", empty_db)
+    assert not (tmp_path / "none.npz").exists()
+    assert export_cache(tmp_path / "named.npz", empty_db, embedder="hash") == 0
+    assert str(np.load(tmp_path / "named.npz")["embedder"]) == "hash"
+
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=4, n_gcs=2)
+    run(src, clean_db, embedder="hash", runs_dir=tmp_path / "runs")
+    with pytest.raises(SystemExit, match="records embedder 'hash', not --embedder 'other-test'"):
+        export_cache(tmp_path / "x.npz", clean_db, embedder="other-test")
 
 
 def test_cli_round_trip(clean_db, tmp_path, monkeypatch):
@@ -118,3 +141,7 @@ def test_cli_round_trip(clean_db, tmp_path, monkeypatch):
     assert embedding_cache.main(["export", "--path", str(path)]) == 0
     assert embedding_cache.main(["import", "--path", str(path)]) == 0
     assert path.exists()
+    legacy = relabel(path, tmp_path / "legacy.npz")
+    with pytest.raises(SystemExit, match="--embedder"):
+        embedding_cache.main(["import", "--path", str(legacy)])
+    assert embedding_cache.main(["import", "--path", str(legacy), "--embedder", "hash"]) == 0

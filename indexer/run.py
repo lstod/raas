@@ -3,16 +3,19 @@
     python -m indexer.run [--mode auto|delta|reconcile] [--source source] [--batch 100] [--full-hash] [--embedder NAME]
                           [--rebuild-embeddings]
 
-`auto` is `reconcile` when `index_cursors` is empty, else `delta`. Each batch (documents, chunks, embedding
+`auto` is `reconcile` when no connector cursor is stored (the reserved `_embedder` row below does not count),
+else `delta`. Each batch (documents, chunks, embedding
 cache rows, superseded recompute and the cursor) commits in one transaction, so a kill leaves either the
 whole batch or none of it; re-running is idempotent because classification compares hashes against the index.
 Only an item whose document or sidecar file is absent is a delete; an item that exists but cannot be read or
 parsed fails the run before its batch commits, so its cursor does not advance and the live document stays.
 The embedding cache is keyed by chunk text only, so every batch also records its embedder's name in the
 reserved `index_cursors` row `_embedder` (not a connector cursor: cursor readers and the fingerprint skip it),
-in the same transaction as its vectors. The run refuses to start when that record (or, on an index built
-before the record existed, the last completed run) names a different embedder, even if the run that wrote
-it was killed; `--rebuild-embeddings` empties the index, the cache and the record for a full rebuild instead.
+in the same transaction as its vectors. The write is a compare-and-set: a batch whose embedder differs from
+the stored name (a concurrent run with another embedder) aborts without committing. The run refuses to start
+when that record (or, on an index built before the record existed, the last completed run) names a different
+embedder, even if the run that wrote it was killed; `--rebuild-embeddings` empties the index and the cache
+and replaces the record with this run's embedder, for a full rebuild instead.
 Env `RAAS_KILL_AT=after_classify|mid_embed|after_upsert_before_cursor` exits with 137 at that point of the
 `RAAS_KILL_BATCH`-th (default first) batch where it applies.
 """
@@ -40,6 +43,7 @@ from connectors.sharepoint import SharePointConnector
 from indexer.chunking import chunk_document, chunk_hash, embedding_input
 from indexer.classify import Item, classify, make_item
 
+MODES = ("auto", "delta", "reconcile")
 KILL_POINTS = ("after_classify", "mid_embed", "after_upsert_before_cursor")
 KINDS = ("new", "changed", "acl_only", "deleted", "unchanged")
 EMBED_BATCH = 64
@@ -90,6 +94,12 @@ ON CONFLICT (connector) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = now
 EMBEDDER_KEY = "_embedder"
 CONNECTOR_CURSORS = f"SELECT connector, cursor FROM index_cursors WHERE connector <> '{EMBEDDER_KEY}' ORDER BY connector"
 
+SET_EMBEDDER = """
+INSERT INTO index_cursors (connector, cursor, updated_at) VALUES (%s, %s, now())
+ON CONFLICT (connector) DO UPDATE SET updated_at = now() WHERE index_cursors.cursor = EXCLUDED.cursor
+RETURNING cursor
+"""
+
 LAST_RUN_EMBEDDER = """
 SELECT stats->>'embedder' FROM index_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, run_id DESC LIMIT 1
 """
@@ -109,8 +119,15 @@ def recorded_embedder(conn: psycopg.Connection) -> str | None:
 
 
 def record_embedder(conn: psycopg.Connection, name: str) -> None:
-    """Upsert the `_embedder` row; the caller commits it together with the vectors it describes."""
-    conn.execute(SET_CURSOR, (EMBEDDER_KEY, name))
+    """Insert the `_embedder` row, or touch it if it already names `name`; the caller commits it together
+    with the vectors it describes. Raises SystemExit (the caller's transaction must roll back) when the row
+    names another embedder, e.g. one a concurrent run committed after this run's start-up check."""
+    if conn.execute(SET_EMBEDDER, (EMBEDDER_KEY, name)).fetchone() is None:
+        stored = conn.execute("SELECT cursor FROM index_cursors WHERE connector = %s", (EMBEDDER_KEY,)).fetchone()
+        raise SystemExit(
+            f"indexer: the index now records embedder {stored[0] if stored else None!r}, not {name!r} (another run "
+            "wrote it concurrently); this batch was not committed"
+        )
 
 
 def check_embedder(conn: psycopg.Connection, current: str, rebuild: bool) -> None:
@@ -386,6 +403,8 @@ def run(
     runs_dir: str | Path | None = None,
     rebuild_embeddings: bool = False,
 ) -> dict:
+    if mode not in MODES:
+        raise SystemExit(f"unknown mode {mode!r}")
     t0 = time.perf_counter()
     started = datetime.now(timezone.utc)
     source = Path(source or config.ROOT / "source")
@@ -400,10 +419,8 @@ def run(
         conn.commit()
         if mode == "reconcile":
             ix.run_reconcile()
-        elif mode == "delta":
-            ix.run_delta()
         else:
-            raise SystemExit(f"unknown mode {mode!r}")
+            ix.run_delta()
         summary = {
             "mode": mode,
             **ix.stats,
@@ -428,7 +445,7 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m indexer.run", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--mode", choices=["auto", "delta", "reconcile"], default="auto")
+    ap.add_argument("--mode", choices=MODES, default="auto")
     ap.add_argument("--source", default=str(config.ROOT / "source"))
     ap.add_argument("--batch", type=int, default=100)
     ap.add_argument("--full-hash", action="store_true", help="reconcile: read and hash every item, ignoring the stat prefilter")

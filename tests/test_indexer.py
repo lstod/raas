@@ -294,6 +294,39 @@ def test_refuses_a_different_embedder_unless_rebuilding(clean_db, tmp_path, inde
     assert again["mode"] == "delta" and [again[k] for k in COUNTS] == [0, 0, 0, 0]
 
 
+def test_concurrent_run_with_another_embedder_aborts_the_batch(clean_db, tmp_path, index, monkeypatch):
+    import indexer.run as runmod
+
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=8, n_gcs=4)
+    check = runmod.check_embedder
+
+    def check_then_other_run_commits(conn, current, rebuild):
+        check(conn, current, rebuild)
+        with db.connect(clean_db) as other:  # another run, with another embedder, commits its first batch now
+            runmod.record_embedder(other, "other-test")
+            other.commit()
+
+    monkeypatch.setattr(runmod, "check_embedder", check_then_other_run_commits)
+    with pytest.raises(SystemExit, match="records embedder 'other-test', not 'hash'.*not committed"):
+        index(src, clean_db)
+    assert q(clean_db, "SELECT count(*) FROM documents")[0][0] == 0
+    assert q(clean_db, "SELECT count(*) FROM embedding_cache")[0][0] == 0
+    assert q(clean_db, "SELECT connector, cursor FROM index_cursors") == [("_embedder", "other-test")]
+
+
+def test_unknown_mode_fails_before_touching_the_index(clean_db, tmp_path, index):
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=4, n_gcs=2)
+    index(src, clean_db)
+    before = fingerprint(clean_db)
+    cached = q(clean_db, "SELECT count(*) FROM embedding_cache")[0][0]
+    with pytest.raises(SystemExit, match="unknown mode 'bogus'"):
+        index(src, clean_db, mode="bogus", rebuild_embeddings=True)
+    assert fingerprint(clean_db) == before
+    assert q(clean_db, "SELECT count(*) FROM embedding_cache")[0][0] == cached > 0
+
+
 def test_index_without_an_embedder_record_falls_back_to_the_last_run(clean_db, tmp_path, index):
     src = tmp_path / "source"
     make_source(src, n_sharepoint=4, n_gcs=2)

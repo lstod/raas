@@ -200,7 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     kw = {"batch": args.batch, "embedder": args.embedder, "extra_env": runs_env}
 
     url = ev.fresh_database(DATABASE)
-    cache_rows = import_cache(args.cache, url) if args.cache and Path(args.cache).exists() else 0
+    embedder = args.embedder or config.get("retrieval.embedding_model")
+    cache_rows = import_cache(args.cache, url, embedder=embedder) if args.cache and Path(args.cache).exists() else 0
     base_result = ev.run_timed_indexer(src, url, **kw)
     base = ev.run_record(base_result, url)
     print(f"base build {base['seconds']}s new={base['new']} embedded={base['chunks_embedded']} (cache rows imported {cache_rows})", flush=True)

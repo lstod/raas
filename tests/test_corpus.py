@@ -505,6 +505,17 @@ def test_identifiers_unique_at_reduced_scale_and_beyond_scale_one(small, ident):
         assert not any(p in text for p in prefixes), (i, rec["doc_id"])
 
 
+def test_filler_rejection_pattern_matches_every_identifier(ident):
+    _, names = gen.planted_strings(7)
+    pattern = gen.FillerContext(7, dirmod.build_directory(7)).forbidden
+    identifiers = [i for dr in ident["draws"] for i in dr.identifiers]
+    assert len(identifiers) == 60
+    for i in identifiers:
+        assert i in names
+        assert pattern.search(f"Filler text citing {i} mid-sentence."), i
+        assert pattern.search(i.lower()), i
+
+
 def _pool_strings(obj) -> list[str]:
     if isinstance(obj, str):
         return [obj]
