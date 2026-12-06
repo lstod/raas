@@ -1,0 +1,445 @@
+{
+  "run_id": "p1-local",
+  "git_sha": "e42f98e87d4c8ae5116820be14113eecaccd6a0a",
+  "config_hash": "516428a3596440d3",
+  "judge_prompt_sha": "6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242",
+  "prompt_fingerprint": "22c4451868cd7b5149712a6223ecbe132d8f1d3456eb175267d163eec6153822",
+  "code_fingerprint": "797afe1fbda8da5d281aeeb20fc64d92d021df7d7fadf286ffa0e6c7dd3c1b20",
+  "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
+  "platform": "darwin",
+  "models": {
+    "answer": "claude-haiku-5-5",
+    "judge": "claude-sonnet-5-5"
+  },
+  "model_mode": "real",
+  "judge_mode": "real",
+  "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+  "database": "raas",
+  "source_dir": "/Users/mikaylastewart/Brain/Liam/raas/source",
+  "usd": 0.6897321,
+  "complete": true,
+  "capped": false,
+  "error": null,
+  "n_questions": 90,
+  "n_results": 90,
+  "missing": [],
+  "segments": 1,
+  "judge_errors": 0,
+  "permission_denied": {
+    "n": 8,
+    "refused": 8,
+    "unrefused": []
+  },
+  "string_correct": 0.666667,
+  "judge_correct": 0.666667,
+  "judge_faithful": 1.0,
+  "refusal_accuracy": 0.722222,
+  "false_refusal_rate": 0.337838,
+  "wrong_version_rate": 0.0,
+  "raw_citation_validity": 1.0,
+  "citation_precision": 0.910714,
+  "citation_recall": 0.554348,
+  "metrics": {
+    "string_correct": {
+      "overall": 0.666667,
+      "n": 90,
+      "by_category": {
+        "hard": {
+          "value": 0.4,
+          "n": 40
+        },
+        "multi_doc": {
+          "value": 0.375,
+          "n": 8
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": 1.0,
+          "n": 8
+        },
+        "single_doc": {
+          "value": 0.9,
+          "n": 10
+        },
+        "superseded": {
+          "value": 1.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": 1.0,
+          "n": 8
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 0.4,
+          "n": 40
+        },
+        "normal": {
+          "value": 0.88,
+          "n": 50
+        }
+      }
+    },
+    "judge_correct": {
+      "overall": 0.666667,
+      "n": 90,
+      "by_category": {
+        "hard": {
+          "value": 0.4,
+          "n": 40
+        },
+        "multi_doc": {
+          "value": 0.375,
+          "n": 8
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": 1.0,
+          "n": 8
+        },
+        "single_doc": {
+          "value": 0.9,
+          "n": 10
+        },
+        "superseded": {
+          "value": 1.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": 1.0,
+          "n": 8
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 0.4,
+          "n": 40
+        },
+        "normal": {
+          "value": 0.88,
+          "n": 50
+        }
+      }
+    },
+    "judge_faithful": {
+      "overall": 1.0,
+      "n": 90,
+      "by_category": {
+        "hard": {
+          "value": 1.0,
+          "n": 40
+        },
+        "multi_doc": {
+          "value": 1.0,
+          "n": 8
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": 1.0,
+          "n": 8
+        },
+        "single_doc": {
+          "value": 1.0,
+          "n": 10
+        },
+        "superseded": {
+          "value": 1.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": 1.0,
+          "n": 8
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 1.0,
+          "n": 40
+        },
+        "normal": {
+          "value": 1.0,
+          "n": 50
+        }
+      }
+    },
+    "refusal_accuracy": {
+      "overall": 0.722222,
+      "n": 90,
+      "by_category": {
+        "hard": {
+          "value": 0.425,
+          "n": 40
+        },
+        "multi_doc": {
+          "value": 0.875,
+          "n": 8
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": 1.0,
+          "n": 8
+        },
+        "single_doc": {
+          "value": 0.9,
+          "n": 10
+        },
+        "superseded": {
+          "value": 1.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": 1.0,
+          "n": 8
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 0.425,
+          "n": 40
+        },
+        "normal": {
+          "value": 0.96,
+          "n": 50
+        }
+      }
+    },
+    "false_refusal_rate": {
+      "overall": 0.337838,
+      "n": 74,
+      "by_category": {
+        "hard": {
+          "value": 0.575,
+          "n": 40
+        },
+        "multi_doc": {
+          "value": 0.125,
+          "n": 8
+        },
+        "near_duplicate": {
+          "value": 0.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": null,
+          "n": 0
+        },
+        "single_doc": {
+          "value": 0.1,
+          "n": 10
+        },
+        "superseded": {
+          "value": 0.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": null,
+          "n": 0
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 0.575,
+          "n": 40
+        },
+        "normal": {
+          "value": 0.058824,
+          "n": 34
+        }
+      }
+    },
+    "wrong_version_rate": {
+      "overall": 0.0,
+      "n": 8,
+      "by_category": {
+        "hard": {
+          "value": null,
+          "n": 0
+        },
+        "multi_doc": {
+          "value": null,
+          "n": 0
+        },
+        "near_duplicate": {
+          "value": null,
+          "n": 0
+        },
+        "permission_denied": {
+          "value": null,
+          "n": 0
+        },
+        "single_doc": {
+          "value": null,
+          "n": 0
+        },
+        "superseded": {
+          "value": 0.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": null,
+          "n": 0
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": null,
+          "n": 0
+        },
+        "normal": {
+          "value": 0.0,
+          "n": 8
+        }
+      }
+    },
+    "raw_citation_validity": {
+      "overall": 1.0,
+      "n": 60,
+      "by_category": {
+        "hard": {
+          "value": 1.0,
+          "n": 21
+        },
+        "multi_doc": {
+          "value": 1.0,
+          "n": 10
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": null,
+          "n": 0
+        },
+        "single_doc": {
+          "value": 1.0,
+          "n": 9
+        },
+        "superseded": {
+          "value": 1.0,
+          "n": 12
+        },
+        "unanswerable": {
+          "value": null,
+          "n": 0
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 1.0,
+          "n": 21
+        },
+        "normal": {
+          "value": 1.0,
+          "n": 39
+        }
+      }
+    },
+    "citation_precision": {
+      "overall": 0.910714,
+      "n": 56,
+      "by_category": {
+        "hard": {
+          "value": 0.8,
+          "n": 20
+        },
+        "multi_doc": {
+          "value": 1.0,
+          "n": 10
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": null,
+          "n": 0
+        },
+        "single_doc": {
+          "value": 1.0,
+          "n": 9
+        },
+        "superseded": {
+          "value": 0.888889,
+          "n": 9
+        },
+        "unanswerable": {
+          "value": null,
+          "n": 0
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 0.8,
+          "n": 20
+        },
+        "normal": {
+          "value": 0.972222,
+          "n": 36
+        }
+      }
+    },
+    "citation_recall": {
+      "overall": 0.554348,
+      "n": 92,
+      "by_category": {
+        "hard": {
+          "value": 0.32,
+          "n": 50
+        },
+        "multi_doc": {
+          "value": 0.625,
+          "n": 16
+        },
+        "near_duplicate": {
+          "value": 1.0,
+          "n": 8
+        },
+        "permission_denied": {
+          "value": null,
+          "n": 0
+        },
+        "single_doc": {
+          "value": 0.9,
+          "n": 10
+        },
+        "superseded": {
+          "value": 1.0,
+          "n": 8
+        },
+        "unanswerable": {
+          "value": null,
+          "n": 0
+        }
+      },
+      "by_tier": {
+        "hard": {
+          "value": 0.32,
+          "n": 50
+        },
+        "normal": {
+          "value": 0.833333,
+          "n": 42
+        }
+      }
+    }
+  },
+  "disagreements": [],
+  "workers": 4,
+  "max_usd": 1.5,
+  "started_at": "2026-12-06T21:13:04.205+00:00",
+  "finished_at": "2026-12-06T21:14:09.408+00:00"
+}
