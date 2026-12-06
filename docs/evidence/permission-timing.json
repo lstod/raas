@@ -1,0 +1,52 @@
+{
+  "group_membership": {
+    "doc_id": "LEG-01117",
+    "user_id": "u016",
+    "group": "grp-legal",
+    "recheck_lag_s": 0.028,
+    "first_answer_excluded": true,
+    "dropped_by_recheck": true,
+    "sql_filter_still_returned_before_reindex": true,
+    "index_lag_s": 0.715,
+    "indexer_seconds": 0.314
+  },
+  "document_acl": {
+    "doc_id": "LEG-01077",
+    "user_id": "u001",
+    "group": "grp-leadership",
+    "recheck_lag_s": 0.046,
+    "first_answer_excluded": true,
+    "dropped_by_recheck": true,
+    "sql_filter_still_returned_before_reindex": true,
+    "index_lag_s": 0.731,
+    "indexer_seconds": 0.314
+  },
+  "model": "FakeModel(echo)",
+  "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_cache_rows_imported": 15699,
+  "index_build": {
+    "seconds": 22.489,
+    "new": 5366,
+    "chunks_embedded": 168,
+    "cache_hits": 15699
+  },
+  "delta_run": {
+    "seconds": 0.314,
+    "acl_only": 1,
+    "changed": 0,
+    "new": 0,
+    "deleted": 0
+  },
+  "generated_at": "2026-12-06T17:51:04Z",
+  "host": {
+    "cpu_model": "Apple M2",
+    "cores_logical": 8,
+    "cores_physical": 8,
+    "memory_gb": 24.0,
+    "os": "Darwin 25.6.0",
+    "python": "3.12.14"
+  },
+  "git_sha": "d6c1c97aab7220352ead3144d5f7b9069a1c1911",
+  "git_dirty": false,
+  "config_hash": "1548f2310513013c"
+}

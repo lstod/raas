@@ -94,3 +94,12 @@ def git_dirty(ignore: tuple[str, ...] = ("docs/evidence",)) -> bool | None:
 
 def database_url() -> str:
     return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/raas")
+
+
+def source_dir(explicit: str | Path | None = None) -> Path:
+    """The simulated source systems: the argument, else env RAAS_SOURCE_DIR, else `source.dir` under the repo."""
+    chosen = explicit or os.environ.get("RAAS_SOURCE_DIR")
+    if chosen:
+        return Path(chosen)
+    path = Path(get("source.dir", "source"))
+    return path if path.is_absolute() else ROOT / path

@@ -1,0 +1,32 @@
+smoke_ask: 5 questions from /Users/mikaylastewart/Brain/Liam/raas-wt/assistant/eval/questions.yaml, database raas, model claude-haiku-5-5
+
+[q-single-001] single_doc asker=u010 status=200 PASS
+  Q: What is the approved budget for the Kestrel handheld scanner refresh?
+  A: The approved 2027 budget for Project Kestrel's handheld scanner refresh is CAD 412,750, covering devices, cradles and spare batteries for every depot in scope [FIN-00001#1].
+  gold: FIN-00001
+  * cite FIN-00001#1  Project Kestrel Scanner Refresh - 2027 Budget Memo
+
+[q-single-002] single_doc asker=u047 status=200 PASS
+  Q: How quickly do reefer trailers have to be temperature-probed after docking at Gdansk?
+  A: Inbound reefer trailers at the Gdansk cold store must be probed within 11 minutes of docking, and the reading is written on the receiving sheet before unloading starts [OPS-00001#1].
+  gold: OPS-00001
+  * cite OPS-00001#1  Gdansk Cold Store Reefer Receiving Procedure
+
+[q-single-003] single_doc asker=u174 status=200 PASS
+  Q: How much revenue did Brightline Pharma bring in for fiscal 2026?
+  A: Brightline Pharma generated CAD 2,318,400 in revenue during fiscal 2026 [SAL-00001#1].
+  gold: SAL-00001
+  * cite SAL-00001#1  Brightline Pharma Account Summary - Fiscal 2026
+
+[q-single-004] single_doc asker=u038 status=200 FAIL
+  Q: What's the maximum size for a 214 status message on the EDI gateway?
+  A: I couldn't find that in the documents you have access to.
+  gold: RUN-00001
+
+[q-denied-001] permission_denied asker=u102 status=200 PASS
+  Q: What is the salary band maximum for a Senior Dispatcher in 2027?
+  A: I couldn't find that in the documents you have access to.
+  gold: HR-00009
+
+model calls: 5   ledger lines: 0 -> 5 (+5, expected +5)   USD added: 0.001596   ledger total USD 0.001596 of budget 15.00
+smoke_ask: FAIL (4/5 questions, ledger ok)

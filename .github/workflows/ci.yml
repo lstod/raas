@@ -18,7 +18,7 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       db:
         image: pgvector/pgvector:pg17
@@ -41,6 +41,23 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.12"
+      - name: Generate a masked RAAS_TOKEN_SECRET
+        run: |
+          s=$(openssl rand -hex 32)
+          echo "::add-mask::$s"
+          echo "RAAS_TOKEN_SECRET=$s" >> "$GITHUB_ENV"
       - run: uv sync
       - run: uv run python -m corpus.generate --check
       - run: uv run pytest -q
+      - run: uv run python -m corpus.generate
+      - run: uv run python -m app.db migrate
+      - run: uv run python -m indexer.run --embedder hash
+      - name: Leak sweep (sample)
+        run: uv run python -m eval.leak_sweep --sample 300 --seed 7
+        env:
+          RAAS_EMBEDDING_MODEL: hash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: leak-sweep
+          path: runs/leak-*.json
