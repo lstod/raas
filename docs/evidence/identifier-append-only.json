@@ -57,7 +57,7 @@
   },
   "result": "PASS",
   "worktree_removed": true,
-  "git_sha": "a612f135f457a2f6eb45ab981df82106dd8238ed",
-  "git_dirty": true,
+  "git_sha": "7f0a02c78f18ee8cfb0e590fbb308ac170ed3c66",
+  "git_dirty": false,
   "config_hash": "19c39cd7eafa9596"
 }

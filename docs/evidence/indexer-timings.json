@@ -16,12 +16,12 @@
   "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
   "batch": 100,
   "cold": {
-    "seconds": 321.46,
-    "indexer_seconds": 321.147,
-    "model_load_seconds": 0.465,
-    "embedding_seconds": 300.512,
-    "db_seconds": 18.521,
-    "other_seconds": 1.649,
+    "seconds": 307.593,
+    "indexer_seconds": 307.257,
+    "model_load_seconds": 0.58,
+    "embedding_seconds": 286.508,
+    "db_seconds": 18.579,
+    "other_seconds": 1.59,
     "mode": "reconcile",
     "new": 5366,
     "changed": 0,
@@ -31,18 +31,18 @@
     "files_hashed": 5366,
     "chunks_embedded": 15867,
     "cache_hits": 0,
-    "peak_rss_mb": 663.9,
+    "peak_rss_mb": 602.8,
     "host_slept_seconds": 0.0,
     "documents": 5366,
     "chunks": 15881
   },
   "warm": {
-    "seconds": 20.099,
-    "indexer_seconds": 19.764,
-    "model_load_seconds": 0.303,
+    "seconds": 19.886,
+    "indexer_seconds": 19.548,
+    "model_load_seconds": 0.323,
     "embedding_seconds": 0.0,
-    "db_seconds": 17.246,
-    "other_seconds": 2.215,
+    "db_seconds": 17.084,
+    "other_seconds": 2.142,
     "mode": "reconcile",
     "new": 5366,
     "changed": 0,
@@ -52,26 +52,26 @@
     "files_hashed": 5366,
     "chunks_embedded": 0,
     "cache_hits": 15867,
-    "peak_rss_mb": 260.5,
+    "peak_rss_mb": 251.6,
     "host_slept_seconds": 0.0,
     "documents": 5366,
     "chunks": 15881,
     "cache_import": {
       "rows": 15867,
-      "seconds": 0.259
+      "seconds": 0.271
     },
     "cache_export": {
       "rows": 15867,
-      "seconds": 1.861
+      "seconds": 1.797
     }
   },
   "incremental": {
-    "seconds": 2.18,
-    "indexer_seconds": 1.875,
-    "model_load_seconds": 0.328,
-    "embedding_seconds": 1.292,
-    "db_seconds": 0.207,
-    "other_seconds": 0.047,
+    "seconds": 2.082,
+    "indexer_seconds": 1.78,
+    "model_load_seconds": 0.319,
+    "embedding_seconds": 1.217,
+    "db_seconds": 0.202,
+    "other_seconds": 0.041,
     "mode": "delta",
     "new": 20,
     "changed": 30,
@@ -81,7 +81,7 @@
     "files_hashed": 140,
     "chunks_embedded": 66,
     "cache_hits": 71,
-    "peak_rss_mb": 395.9,
+    "peak_rss_mb": 395.4,
     "host_slept_seconds": 0.0,
     "documents": 5376,
     "chunks": 15904,
@@ -103,9 +103,9 @@
     "matches_expected": true
   },
   "no_change": {
-    "seconds": 0.481,
-    "indexer_seconds": 0.239,
-    "model_load_seconds": 0.219,
+    "seconds": 0.477,
+    "indexer_seconds": 0.241,
+    "model_load_seconds": 0.221,
     "embedding_seconds": 0.0,
     "db_seconds": 0.006,
     "other_seconds": 0.014,
@@ -124,9 +124,9 @@
     "chunks": 15904,
     "zero_work": true
   },
-  "embedding_chunks_per_second": 52.8,
+  "embedding_chunks_per_second": 55.4,
   "host_slept_seconds": 0.0,
-  "seconds": 351.5,
+  "seconds": 336.9,
   "host": {
     "cpu_model": "Apple M2",
     "cores_logical": 8,
@@ -135,7 +135,7 @@
     "os": "Darwin 25.6.0",
     "python": "3.12.14"
   },
-  "git_sha": "f4dbaae980ad89c5eeb1316247260355b2f8250e",
+  "git_sha": "7f0a02c78f18ee8cfb0e590fbb308ac170ed3c66",
   "git_dirty": false,
   "config_hash": "19c39cd7eafa9596"
 }

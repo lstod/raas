@@ -29,10 +29,10 @@
     "sharepoint"
   ],
   "clean_build_seconds": {
-    "full": 2.2,
-    "delta": 0.368
+    "full": 2.239,
+    "delta": 0.375
   },
-  "process_startup_seconds": 0.179,
+  "process_startup_seconds": 0.183,
   "sigkill_delay_rule": "startup + uniform(0.1, 0.9) * (clean run seconds - startup), seeded",
   "delta_run": {
     "new": 15,
@@ -172,7 +172,7 @@
       "kill_point": "sigkill",
       "exit_code": -9,
       "killed": true,
-      "delay_s": 0.905,
+      "delay_s": 0.921,
       "fingerprint_after_kill": "17016a01329c7c3240a431451da198320cdb677a3ad50eb74175d1c85c08e58b",
       "committed_at_kill": {
         "documents": 200,
@@ -287,7 +287,7 @@
       "kill_point": "sigkill",
       "exit_code": -9,
       "killed": true,
-      "delay_s": 0.221,
+      "delay_s": 0.225,
       "fingerprint_after_kill": "1f4df6134536919cb8d49dbf73d00dd89d3895f6f58f546ff87c62ad5cb6b41e",
       "committed_at_kill": {
         "documents": 600,
@@ -312,7 +312,7 @@
       "equal": true
     }
   ],
-  "seconds": 23.1,
+  "seconds": 25.3,
   "host": {
     "cpu_model": "Apple M2",
     "cores_logical": 8,
@@ -321,7 +321,7 @@
     "os": "Darwin 25.6.0",
     "python": "3.12.14"
   },
-  "git_sha": "f4dbaae980ad89c5eeb1316247260355b2f8250e",
+  "git_sha": "7f0a02c78f18ee8cfb0e590fbb308ac170ed3c66",
   "git_dirty": false,
   "config_hash": "19c39cd7eafa9596"
 }
