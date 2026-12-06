@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app import config, db
 from indexer.fingerprint import index_fingerprint
-from indexer.run import KILL_POINTS
+from indexer.run import KILL_POINTS, connector_cursors
 from scripts import _evidence as ev
 from scripts.mutate_corpus import mutate
 
@@ -38,7 +38,7 @@ def committed_state(url: str) -> dict:
     with db.connect(url) as conn:
         return {
             "documents": conn.execute("SELECT count(*) FROM documents").fetchone()[0],
-            "cursors": dict(conn.execute("SELECT connector, cursor FROM index_cursors ORDER BY connector").fetchall()),
+            "cursors": connector_cursors(conn),
         }
 
 

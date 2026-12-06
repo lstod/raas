@@ -80,8 +80,9 @@ def test_first_run_indexes_every_document(clean_db, tmp_path, index):
     assert n_chunks == q(clean_db, "SELECT count(*) FROM chunks")[0][0] >= s["chunks_embedded"]
     assert ("grp-finance-ap", "u003") in q(clean_db, "SELECT group_id, member_id FROM group_members")
     assert dict(q(clean_db, "SELECT connector, cursor FROM index_cursors")) == {
-        "sharepoint": "sp:10", "gcs": "gcs:6", "directory": "dir:0",
+        "sharepoint": "sp:10", "gcs": "gcs:6", "directory": "dir:0", "_embedder": "hash",
     }
+    assert s["cursors"] == {"sharepoint": "sp:10", "gcs": "gcs:6", "directory": "dir:0"}
     assert set(s) >= {"mode", *COUNTS, "unchanged", "files_hashed", "chunks_embedded", "cache_hits", "seconds", "cursors", "git_sha", "config_hash"}
     assert s["config_hash"] == config.config_hash()
     stats = q(clean_db, "SELECT mode, stats FROM index_runs")
@@ -268,8 +269,9 @@ def test_refuses_a_different_embedder_unless_rebuilding(clean_db, tmp_path, inde
     make_source(src, n_sharepoint=8, n_gcs=4)
     first = index(src, clean_db)
     assert first["embedder"] == "hash"
+    assert q(clean_db, "SELECT cursor FROM index_cursors WHERE connector = '_embedder'") == [("hash",)]
     with db.connect(clean_db) as conn:  # as if the index had been built by another model
-        conn.execute("UPDATE index_runs SET stats = jsonb_set(stats, '{embedder}', '\"fastembed:other-model\"')")
+        conn.execute("UPDATE index_cursors SET cursor = 'fastembed:other-model' WHERE connector = '_embedder'")
         conn.commit()
     before = fingerprint(clean_db)
     with pytest.raises(SystemExit, match="fastembed:other-model.*--rebuild-embeddings"):
@@ -287,8 +289,38 @@ def test_refuses_a_different_embedder_unless_rebuilding(clean_db, tmp_path, inde
     assert rebuilt["cache_hits"] == 0 and rebuilt["chunks_embedded"] == first["chunks_embedded"]
     assert q(clean_db, "SELECT count(*) FROM embedding_cache")[0][0] == first["chunks_embedded"]
     assert fingerprint(clean_db) == before
+    assert q(clean_db, "SELECT cursor FROM index_cursors WHERE connector = '_embedder'") == [("hash",)]
     again = index(src, clean_db)
     assert again["mode"] == "delta" and [again[k] for k in COUNTS] == [0, 0, 0, 0]
+
+
+def test_index_without_an_embedder_record_falls_back_to_the_last_run(clean_db, tmp_path, index):
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=4, n_gcs=2)
+    index(src, clean_db)
+    with db.connect(clean_db) as conn:  # an index built before the `_embedder` row existed
+        conn.execute("DELETE FROM index_cursors WHERE connector = '_embedder'")
+        conn.execute("UPDATE index_runs SET stats = jsonb_set(stats, '{embedder}', '\"fastembed:other-model\"')")
+        conn.commit()
+    with pytest.raises(SystemExit, match="fastembed:other-model"):
+        index(src, clean_db)
+    with db.connect(clean_db) as conn:
+        conn.execute("UPDATE index_runs SET stats = jsonb_set(stats, '{embedder}', '\"hash\"')")
+        conn.commit()
+    assert index(src, clean_db)["mode"] == "delta"
+    assert q(clean_db, "SELECT cursor FROM index_cursors WHERE connector = '_embedder'") == [("hash",)]
+
+
+def test_fresh_database_cli_build_records_the_embedder(clean_db, tmp_path):
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=4, n_gcs=2)
+    env = ev.indexer_env(clean_db, RAAS_RUNS_DIR=str(tmp_path / "runs"))
+    proc = subprocess.run(ev.indexer_cmd(src, embedder="hash"), cwd=config.ROOT, env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    summary = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert summary["mode"] == "reconcile" and summary["new"] == 6
+    assert "_embedder" not in summary["cursors"]
+    assert q(clean_db, "SELECT cursor FROM index_cursors WHERE connector = '_embedder'") == [("hash",)]
 
 
 # --- AC-11 -------------------------------------------------------------------------------------------

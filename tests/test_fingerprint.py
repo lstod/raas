@@ -41,7 +41,9 @@ def test_timestamps_stats_and_runs_are_excluded(built):
     mutate_sql(built, "UPDATE documents SET updated_at = now() - interval '3 days', stat_size = 1, stat_mtime_ns = 2")
     mutate_sql(built, "UPDATE index_cursors SET updated_at = now() - interval '1 day'")
     mutate_sql(built, "DELETE FROM index_runs")
+    mutate_sql(built, "UPDATE index_cursors SET cursor = 'other' WHERE connector = '_embedder'")
     assert fp(built) == before
+    assert before["parts"]["index_cursors"]["rows"] == 3
 
 
 def test_acl_order_does_not_matter(built):

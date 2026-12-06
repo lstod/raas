@@ -1,0 +1,568 @@
+{
+  "seed": 7,
+  "scale": 10,
+  "generated_documents": 52166,
+  "documents_scanned": 52166,
+  "generate_seconds": 122.9,
+  "match_rule": "case-insensitive substring over the document body and its sidecar",
+  "families": {
+    "sorter_fault": [
+      "SRF-3971",
+      "SRF-1141",
+      "SRF-8607",
+      "SRF-6077",
+      "SRF-3004",
+      "SRF-7539",
+      "SRF-6046",
+      "SRF-5044",
+      "SRF-1771",
+      "SRF-7748",
+      "SRF-2248",
+      "SRF-9732"
+    ],
+    "carrier_contract": [
+      "CCN-1327",
+      "CCN-8147",
+      "CCN-7702",
+      "CCN-7413",
+      "CCN-9508",
+      "CCN-9515",
+      "CCN-4509",
+      "CCN-9982",
+      "CCN-5930",
+      "CCN-1508",
+      "CCN-2692",
+      "CCN-3387"
+    ],
+    "hs_tariff": [
+      "HSC-1352",
+      "HSC-2137",
+      "HSC-5455",
+      "HSC-4488",
+      "HSC-4526",
+      "HSC-7429",
+      "HSC-8647",
+      "HSC-2653",
+      "HSC-8364",
+      "HSC-2673",
+      "HSC-9768",
+      "HSC-9024"
+    ],
+    "dock_asset": [
+      "YDT-9053",
+      "YDT-4965",
+      "YDT-4491",
+      "YDT-3714",
+      "YDT-7380",
+      "YDT-2769",
+      "YDT-6652",
+      "YDT-2901",
+      "YDT-3055",
+      "YDT-5198",
+      "YDT-5178",
+      "YDT-9775"
+    ],
+    "lane_rate": [
+      "LRC-6762",
+      "LRC-9883",
+      "LRC-1158",
+      "LRC-4640",
+      "LRC-8672",
+      "LRC-4439",
+      "LRC-5983",
+      "LRC-3907",
+      "LRC-8553",
+      "LRC-6049",
+      "LRC-3705",
+      "LRC-5242"
+    ]
+  },
+  "identifiers": 60,
+  "occurrences": {
+    "CCN-1327": {
+      "expected_doc_id": "LEG-00009",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00009"
+      ],
+      "matches": 3
+    },
+    "CCN-1508": {
+      "expected_doc_id": "LEG-00018",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00018"
+      ],
+      "matches": 3
+    },
+    "CCN-2692": {
+      "expected_doc_id": "LEG-00019",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00019"
+      ],
+      "matches": 3
+    },
+    "CCN-3387": {
+      "expected_doc_id": "LEG-00020",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00020"
+      ],
+      "matches": 3
+    },
+    "CCN-4509": {
+      "expected_doc_id": "LEG-00015",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00015"
+      ],
+      "matches": 3
+    },
+    "CCN-5930": {
+      "expected_doc_id": "LEG-00017",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00017"
+      ],
+      "matches": 3
+    },
+    "CCN-7413": {
+      "expected_doc_id": "LEG-00012",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00012"
+      ],
+      "matches": 3
+    },
+    "CCN-7702": {
+      "expected_doc_id": "LEG-00011",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00011"
+      ],
+      "matches": 3
+    },
+    "CCN-8147": {
+      "expected_doc_id": "LEG-00010",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00010"
+      ],
+      "matches": 3
+    },
+    "CCN-9508": {
+      "expected_doc_id": "LEG-00013",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00013"
+      ],
+      "matches": 3
+    },
+    "CCN-9515": {
+      "expected_doc_id": "LEG-00014",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00014"
+      ],
+      "matches": 3
+    },
+    "CCN-9982": {
+      "expected_doc_id": "LEG-00016",
+      "documents": 1,
+      "doc_ids": [
+        "LEG-00016"
+      ],
+      "matches": 3
+    },
+    "HSC-1352": {
+      "expected_doc_id": "FIN-00018",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00018"
+      ],
+      "matches": 3
+    },
+    "HSC-2137": {
+      "expected_doc_id": "FIN-00019",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00019"
+      ],
+      "matches": 3
+    },
+    "HSC-2653": {
+      "expected_doc_id": "FIN-00025",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00025"
+      ],
+      "matches": 3
+    },
+    "HSC-2673": {
+      "expected_doc_id": "FIN-00027",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00027"
+      ],
+      "matches": 3
+    },
+    "HSC-4488": {
+      "expected_doc_id": "FIN-00021",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00021"
+      ],
+      "matches": 3
+    },
+    "HSC-4526": {
+      "expected_doc_id": "FIN-00022",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00022"
+      ],
+      "matches": 3
+    },
+    "HSC-5455": {
+      "expected_doc_id": "FIN-00020",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00020"
+      ],
+      "matches": 3
+    },
+    "HSC-7429": {
+      "expected_doc_id": "FIN-00023",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00023"
+      ],
+      "matches": 3
+    },
+    "HSC-8364": {
+      "expected_doc_id": "FIN-00026",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00026"
+      ],
+      "matches": 3
+    },
+    "HSC-8647": {
+      "expected_doc_id": "FIN-00024",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00024"
+      ],
+      "matches": 3
+    },
+    "HSC-9024": {
+      "expected_doc_id": "FIN-00029",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00029"
+      ],
+      "matches": 3
+    },
+    "HSC-9768": {
+      "expected_doc_id": "FIN-00028",
+      "documents": 1,
+      "doc_ids": [
+        "FIN-00028"
+      ],
+      "matches": 3
+    },
+    "LRC-1158": {
+      "expected_doc_id": "SXP-00007",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00007"
+      ],
+      "matches": 3
+    },
+    "LRC-3705": {
+      "expected_doc_id": "SXP-00015",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00015"
+      ],
+      "matches": 3
+    },
+    "LRC-3907": {
+      "expected_doc_id": "SXP-00012",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00012"
+      ],
+      "matches": 3
+    },
+    "LRC-4439": {
+      "expected_doc_id": "SXP-00010",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00010"
+      ],
+      "matches": 3
+    },
+    "LRC-4640": {
+      "expected_doc_id": "SXP-00008",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00008"
+      ],
+      "matches": 3
+    },
+    "LRC-5242": {
+      "expected_doc_id": "SXP-00016",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00016"
+      ],
+      "matches": 3
+    },
+    "LRC-5983": {
+      "expected_doc_id": "SXP-00011",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00011"
+      ],
+      "matches": 3
+    },
+    "LRC-6049": {
+      "expected_doc_id": "SXP-00014",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00014"
+      ],
+      "matches": 3
+    },
+    "LRC-6762": {
+      "expected_doc_id": "SXP-00005",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00005"
+      ],
+      "matches": 3
+    },
+    "LRC-8553": {
+      "expected_doc_id": "SXP-00013",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00013"
+      ],
+      "matches": 3
+    },
+    "LRC-8672": {
+      "expected_doc_id": "SXP-00009",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00009"
+      ],
+      "matches": 3
+    },
+    "LRC-9883": {
+      "expected_doc_id": "SXP-00006",
+      "documents": 1,
+      "doc_ids": [
+        "SXP-00006"
+      ],
+      "matches": 3
+    },
+    "SRF-1141": {
+      "expected_doc_id": "OPS-00025",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00025"
+      ],
+      "matches": 3
+    },
+    "SRF-1771": {
+      "expected_doc_id": "OPS-00032",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00032"
+      ],
+      "matches": 3
+    },
+    "SRF-2248": {
+      "expected_doc_id": "OPS-00034",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00034"
+      ],
+      "matches": 3
+    },
+    "SRF-3004": {
+      "expected_doc_id": "OPS-00028",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00028"
+      ],
+      "matches": 3
+    },
+    "SRF-3971": {
+      "expected_doc_id": "OPS-00024",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00024"
+      ],
+      "matches": 3
+    },
+    "SRF-5044": {
+      "expected_doc_id": "OPS-00031",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00031"
+      ],
+      "matches": 3
+    },
+    "SRF-6046": {
+      "expected_doc_id": "OPS-00030",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00030"
+      ],
+      "matches": 3
+    },
+    "SRF-6077": {
+      "expected_doc_id": "OPS-00027",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00027"
+      ],
+      "matches": 3
+    },
+    "SRF-7539": {
+      "expected_doc_id": "OPS-00029",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00029"
+      ],
+      "matches": 3
+    },
+    "SRF-7748": {
+      "expected_doc_id": "OPS-00033",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00033"
+      ],
+      "matches": 3
+    },
+    "SRF-8607": {
+      "expected_doc_id": "OPS-00026",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00026"
+      ],
+      "matches": 3
+    },
+    "SRF-9732": {
+      "expected_doc_id": "OPS-00035",
+      "documents": 1,
+      "doc_ids": [
+        "OPS-00035"
+      ],
+      "matches": 3
+    },
+    "YDT-2769": {
+      "expected_doc_id": "OPR-00012",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00012"
+      ],
+      "matches": 3
+    },
+    "YDT-2901": {
+      "expected_doc_id": "OPR-00014",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00014"
+      ],
+      "matches": 3
+    },
+    "YDT-3055": {
+      "expected_doc_id": "OPR-00015",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00015"
+      ],
+      "matches": 3
+    },
+    "YDT-3714": {
+      "expected_doc_id": "OPR-00010",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00010"
+      ],
+      "matches": 3
+    },
+    "YDT-4491": {
+      "expected_doc_id": "OPR-00009",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00009"
+      ],
+      "matches": 3
+    },
+    "YDT-4965": {
+      "expected_doc_id": "OPR-00008",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00008"
+      ],
+      "matches": 3
+    },
+    "YDT-5178": {
+      "expected_doc_id": "OPR-00017",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00017"
+      ],
+      "matches": 3
+    },
+    "YDT-5198": {
+      "expected_doc_id": "OPR-00016",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00016"
+      ],
+      "matches": 3
+    },
+    "YDT-6652": {
+      "expected_doc_id": "OPR-00013",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00013"
+      ],
+      "matches": 3
+    },
+    "YDT-7380": {
+      "expected_doc_id": "OPR-00011",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00011"
+      ],
+      "matches": 3
+    },
+    "YDT-9053": {
+      "expected_doc_id": "OPR-00007",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00007"
+      ],
+      "matches": 3
+    },
+    "YDT-9775": {
+      "expected_doc_id": "OPR-00018",
+      "documents": 1,
+      "doc_ids": [
+        "OPR-00018"
+      ],
+      "matches": 3
+    }
+  },
+  "all_unique": true,
+  "temp_dir_removed": true,
+  "git_sha": "a612f135f457a2f6eb45ab981df82106dd8238ed",
+  "git_dirty": true,
+  "config_hash": "19c39cd7eafa9596"
+}

@@ -1,0 +1,63 @@
+{
+  "base": "0630374",
+  "base_sha": "063037446fbd92ad1adf7c70f4a7afb639e1e3ab",
+  "seed": 7,
+  "scale": 1,
+  "excluded": [
+    "_canaries.json",
+    "_directory_journal.jsonl",
+    "_plants.json",
+    "gcs/_notifications.jsonl",
+    "sharepoint/_delta.jsonl"
+  ],
+  "documents": {
+    "old": 5306,
+    "new": 5366
+  },
+  "questions": {
+    "old": 80,
+    "new": 90
+  },
+  "files_compared": 10613,
+  "unchanged": 10613,
+  "added": 120,
+  "added_documents_by_folder": {
+    "gcs/corvane-ops-reports/weekly": 12,
+    "gcs/corvane-sales-exports/accounts": 12,
+    "sharepoint/finance/ap": 12,
+    "sharepoint/legal/contracts": 12,
+    "sharepoint/operations/procedures": 12
+  },
+  "added_doc_ids_by_prefix": {
+    "FIN": 12,
+    "LEG": 12,
+    "OPR": 12,
+    "OPS": 12,
+    "SXP": 12
+  },
+  "removed": [],
+  "changed": [],
+  "other_added": [],
+  "canaries_added": 36,
+  "old_questions_bytes": 22826,
+  "new_questions_bytes": 27432,
+  "is_prefix": true,
+  "checks": {
+    "no_files_removed": true,
+    "no_files_changed": true,
+    "only_documents_and_sidecars_added": true,
+    "base_paths_keep_doc_id": true,
+    "added_doc_ids_new": true,
+    "base_canaries_kept": true,
+    "base_planted_docs_kept": true,
+    "base_askers_kept": true,
+    "base_generation_equals_base_questions_file": true,
+    "new_generation_equals_working_tree_questions_file": true,
+    "is_prefix": true
+  },
+  "result": "PASS",
+  "worktree_removed": true,
+  "git_sha": "a612f135f457a2f6eb45ab981df82106dd8238ed",
+  "git_dirty": true,
+  "config_hash": "19c39cd7eafa9596"
+}

@@ -1,9 +1,10 @@
 """Index fingerprint (spec §4): one sha256 over the index's logical state, used by AC-11 and AC-12.
 
 Covers documents (doc_id, connector, path, content_hash, acl_hash, meta_hash, sorted acl, superseded), chunks
-(chunk_id, chunk_hash, sorted acl, superseded), group_members and, optionally, index_cursors, each in sorted
-order. Timestamps, stats and index_runs are excluded. Embeddings are compared separately: every chunk's vector
-must equal the embedding_cache vector for its chunk_hash, and the count of mismatches is part of the hash.
+(chunk_id, chunk_hash, sorted acl, superseded), group_members and, optionally, the connector cursors, each in
+sorted order. Timestamps, stats, index_runs and the reserved `_embedder` row of index_cursors (run metadata,
+like index_runs) are excluded. Embeddings are compared separately: every chunk's vector must equal the
+embedding_cache vector for its chunk_hash, and the count of mismatches is part of the hash.
 """
 
 from __future__ import annotations
@@ -13,11 +14,13 @@ import json
 
 import psycopg
 
+from indexer.run import CONNECTOR_CURSORS
+
 QUERIES = {
     "documents": "SELECT doc_id, connector, path, content_hash, acl_hash, meta_hash, acl, superseded FROM documents ORDER BY doc_id",
     "chunks": "SELECT chunk_id, chunk_hash, acl, superseded FROM chunks ORDER BY chunk_id",
     "group_members": "SELECT group_id, member_id FROM group_members ORDER BY group_id, member_id",
-    "index_cursors": "SELECT connector, cursor FROM index_cursors ORDER BY connector",
+    "index_cursors": CONNECTOR_CURSORS,
 }
 
 EMBEDDING_MISMATCHES = """

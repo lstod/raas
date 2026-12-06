@@ -35,6 +35,7 @@ from connectors.gcs import GCSConnector
 from connectors.sharepoint import SharePointConnector
 from indexer.classify import content_hash
 from indexer.fingerprint import index_fingerprint
+from indexer.run import connector_cursors
 from scripts import _evidence as ev
 from scripts import mutate_corpus
 from scripts.embedding_cache import import_cache
@@ -143,7 +144,7 @@ def verify_applied(url: str, source: Path, out: dict, heads: dict[str, int]) -> 
     connectors = {"sharepoint": SharePointConnector(source), "gcs": GCSConnector(source)}
     missing = {k: 0 for k in ("cursors", "adds", "edits", "deletes", "acl", "membership", "touch")}
     with db.connect(url) as conn:
-        cursors = dict(conn.execute("SELECT connector, cursor FROM index_cursors").fetchall())
+        cursors = connector_cursors(conn)
         expected = {"sharepoint": f"sp:{heads['sharepoint']}", "gcs": f"gcs:{heads['gcs']}", "directory": f"dir:{heads['directory']}"}
         missing["cursors"] = sum(cursors.get(k) != v for k, v in expected.items())
         ids = [m["doc_id"] for kind in ("adds", "edits", "deletes", "acl", "touch") for m in out[kind]]

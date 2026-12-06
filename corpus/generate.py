@@ -63,14 +63,16 @@ def kind_families(container: str, folder: str) -> list[str]:
 
 
 def planted_strings(seed: int) -> tuple[list[str], list[str]]:
-    """(values: answer alternates and stale/decoy values; names: bridge entities, units, planted customers)."""
+    """(values: answer alternates and stale/decoy values; names: bridge entities, units, planted customers and
+    the identifiers of every identifier family)."""
     values: set[str] = set()
     for q in plantmod.all_questions(seed):
         for alts in q.answers:
             values.update(alts)
         if q.category != "unanswerable":
             values.update(q.forbidden)
-    names = plantmod.BRIDGE_ENTITIES + plantmod.INTERMEDIATES + plantmod.PLANTED_NAMES
+    identifiers = [i for d in plantmod.identifier_draws(seed) for i in d.identifiers]
+    names = plantmod.BRIDGE_ENTITIES + plantmod.INTERMEDIATES + plantmod.PLANTED_NAMES + identifiers
     return sorted(values), sorted(names)
 
 

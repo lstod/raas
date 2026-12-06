@@ -8,8 +8,11 @@ cache rows, superseded recompute and the cursor) commits in one transaction, so 
 whole batch or none of it; re-running is idempotent because classification compares hashes against the index.
 Only an item whose document or sidecar file is absent is a delete; an item that exists but cannot be read or
 parsed fails the run before its batch commits, so its cursor does not advance and the live document stays.
-The embedding cache is keyed by chunk text only, so the run refuses to start when the last completed run
-used a different embedder; `--rebuild-embeddings` empties the index and the cache for a full rebuild instead.
+The embedding cache is keyed by chunk text only, so every batch also records its embedder's name in the
+reserved `index_cursors` row `_embedder` (not a connector cursor: cursor readers and the fingerprint skip it),
+in the same transaction as its vectors. The run refuses to start when that record (or, on an index built
+before the record existed, the last completed run) names a different embedder, even if the run that wrote
+it was killed; `--rebuild-embeddings` empties the index, the cache and the record for a full rebuild instead.
 Env `RAAS_KILL_AT=after_classify|mid_embed|after_upsert_before_cursor` exits with 137 at that point of the
 `RAAS_KILL_BATCH`-th (default first) batch where it applies.
 """
@@ -84,24 +87,40 @@ ON CONFLICT (connector) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = now
 """
 
 
-LAST_EMBEDDER = """
+EMBEDDER_KEY = "_embedder"
+CONNECTOR_CURSORS = f"SELECT connector, cursor FROM index_cursors WHERE connector <> '{EMBEDDER_KEY}' ORDER BY connector"
+
+LAST_RUN_EMBEDDER = """
 SELECT stats->>'embedder' FROM index_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, run_id DESC LIMIT 1
 """
 
 
-def last_embedder(conn: psycopg.Connection) -> str | None:
-    """The embedder recorded by the most recent completed run, or None on a fresh index."""
-    row = conn.execute(LAST_EMBEDDER).fetchone()
+def connector_cursors(conn: psycopg.Connection) -> dict[str, str]:
+    return dict(conn.execute(CONNECTOR_CURSORS).fetchall())
+
+
+def recorded_embedder(conn: psycopg.Connection) -> str | None:
+    """The embedder whose vectors the index and cache hold, or None on a fresh index: the `_embedder` row,
+    else (an index built before that row existed) the most recent completed run."""
+    row = conn.execute("SELECT cursor FROM index_cursors WHERE connector = %s", (EMBEDDER_KEY,)).fetchone()
+    if row is None:
+        row = conn.execute(LAST_RUN_EMBEDDER).fetchone()
     return row[0] if row else None
+
+
+def record_embedder(conn: psycopg.Connection, name: str) -> None:
+    """Upsert the `_embedder` row; the caller commits it together with the vectors it describes."""
+    conn.execute(SET_CURSOR, (EMBEDDER_KEY, name))
 
 
 def check_embedder(conn: psycopg.Connection, current: str, rebuild: bool) -> None:
     """Refuse to mix embedders; with `rebuild`, empty the index and the embedding cache so every chunk re-embeds."""
     if rebuild:
         conn.execute("TRUNCATE chunks, documents, index_cursors, embedding_cache")
+        record_embedder(conn, current)
         conn.commit()
         return
-    previous = last_embedder(conn)
+    previous = recorded_embedder(conn)
     conn.commit()
     if previous is not None and previous != current:
         raise SystemExit(
@@ -146,7 +165,7 @@ class Indexer:
 
     # --- helpers -----------------------------------------------------------------------------------
     def stored_cursors(self) -> dict[str, str]:
-        return dict(self.conn.execute("SELECT connector, cursor FROM index_cursors ORDER BY connector").fetchall())
+        return connector_cursors(self.conn)
 
     def _rows(self, where: str, params: tuple) -> list[dict]:
         with self.conn.cursor(row_factory=dict_row) as cur:
@@ -268,6 +287,7 @@ class Indexer:
                 if kind == "unchanged":
                     self.stats["unchanged"] -= 1
         cur.execute(SYNC_CHUNK_SUPERSEDED, (ids,))
+        record_embedder(self.conn, self.embedder.name)
         self.killer.check("after_upsert_before_cursor")
         if cursors:
             self._set_cursors(cursors)
@@ -398,6 +418,7 @@ def run(
             "INSERT INTO index_runs (started_at, finished_at, mode, stats) VALUES (%s, now(), %s, %s)",
             (started, mode, Jsonb(summary)),
         )
+        record_embedder(conn, emb.name)
         conn.commit()
     out_dir = Path(runs_dir or os.environ.get("RAAS_RUNS_DIR") or config.ROOT / "runs")
     out_dir.mkdir(parents=True, exist_ok=True)
