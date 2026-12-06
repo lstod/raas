@@ -1,0 +1,33 @@
+[project]
+name = "raas"
+version = "0.1.0"
+description = "Permission-aware document assistant, release gate and guarded agent over a synthetic company"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic>=2.17",
+    "fastapi>=0.165",
+    "fastembed>=0.9",
+    "httpx>=0.28",
+    "numpy>=2.0",
+    "pgvector>=0.5",
+    "psutil>=7.0",
+    "psycopg[binary]>=3.3",
+    "pyyaml>=6.0",
+    "snowballstemmer>=3.0",
+    "sqlglot>=30.0",
+    "uvicorn>=0.38",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "agent/tests"]
+pythonpath = ["."]
+addopts = "-ra"
+markers = [
+    "slow: long-running tests (none marked yet); CI runs every test, deselect locally with -m 'not slow'",
+]
