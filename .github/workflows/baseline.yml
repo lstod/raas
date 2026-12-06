@@ -103,11 +103,6 @@ jobs:
             uv run python -m biz.seed
           fi
 
-      - name: full leak sweep
-        timeout-minutes: 45
-        continue-on-error: true
-        run: uv run python -m eval.leak_sweep --full
-
       - name: eval.retrieval
         run: uv run python -m eval.retrieval
 

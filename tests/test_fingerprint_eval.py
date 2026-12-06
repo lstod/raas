@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from app import config
 from eval import fingerprint as fpmod
@@ -258,6 +259,7 @@ def test_corpus_fingerprint_defaults_to_the_repo_questions_and_the_env_source(co
 # --- prompt fingerprint (T6) --------------------------------------------------------------------------
 import copy  # noqa: E402
 import importlib.machinery  # noqa: E402
+import importlib.util  # noqa: E402
 import sys  # noqa: E402
 import types  # noqa: E402
 
@@ -369,15 +371,23 @@ def stub_live_eval(monkeypatch, marker: dict):
     live = types.ModuleType("agent.live_eval")
     live.__spec__ = importlib.machinery.ModuleSpec("agent.live_eval", None)
     live.first_turn_inputs = lambda case: {"system": marker["system"], "tools": [],
-                                           "messages": [{"role": "user", "content": case["question"]}]}
+                                           "messages": [{"role": "user", "content": case["message"]}]}
     monkeypatch.setitem(sys.modules, "agent", pkg)
     monkeypatch.setitem(sys.modules, "agent.live_eval", live)
 
 
+def hide_agent_package(monkeypatch):
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *a, **k: None if name.split(".")[0] == "agent" else real(name, *a, **k))
+
+
 def test_prompt_fingerprint_includes_live_agent_cases(fp_env, monkeypatch, tmp_path):
     cases = tmp_path / "agent_cases.yaml"
-    cases.write_text("- {id: a-1, question: cancel order 7}\n- {id: a-2, question: list db users}\n")
-    absent = prompt_fp(fp_env, agent_cases=cases)
+    cases.write_text("- {id: a-1, message: cancel order 7}\n- {id: a-2, message: list db users}\n")
+    with monkeypatch.context() as m:
+        hide_agent_package(m)
+        absent = prompt_fp(fp_env, agent_cases=cases)
     marker = {"system": "agent prompt v1"}
     stub_live_eval(monkeypatch, marker)
     assert fpmod.agent_first_turns(cases)[1] == ["a-2", {"system": "agent prompt v1", "tools": [],
@@ -388,9 +398,19 @@ def test_prompt_fingerprint_includes_live_agent_cases(fp_env, monkeypatch, tmp_p
     assert prompt_fp(fp_env, agent_cases=cases) != with_agent
 
 
-def test_prompt_fingerprint_without_agent_package_is_none():
-    if importlib.util.find_spec("agent") is None:
-        assert fpmod.agent_first_turns() is None
+def test_prompt_fingerprint_without_agent_package_is_none(monkeypatch):
+    hide_agent_package(monkeypatch)
+    assert fpmod.agent_first_turns() is None
+
+
+def test_prompt_fingerprint_reads_the_real_live_agent_cases():
+    if importlib.util.find_spec("agent.live_eval") is None:
+        pytest.skip("agent.live_eval not on this branch")
+    cases = yaml.safe_load(fpmod.AGENT_CASES.read_text())
+    turns = fpmod.agent_first_turns()
+    assert [t[0] for t in turns] == [c["id"] for c in cases]
+    assert all({"system", "tools", "messages"} <= set(t[1]) for t in turns)
+    assert fpmod.agent_first_turns() == turns
 
 
 def test_prompt_fingerprint_equal_across_two_fresh_builds(tmp_path, hash_query_embedder, monkeypatch):
