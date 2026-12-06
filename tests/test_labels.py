@@ -125,7 +125,7 @@ def test_build_perturbations_do_what_their_names_say(built, questions):
         elif c["origin"] == "false_refusal":
             assert c["answer"] == na and not q["expect_refusal"]
         elif c["origin"] == "partial_multi":
-            assert len(facts) >= 2 and not has[-1] and all(has[:-1]) and cite.findall(c["answer"])
+            assert len(facts) >= 2 and has.count(False) == 1 and cite.findall(c["answer"])
         elif c["origin"] == "correct_paraphrase":
             assert all(has) and set(cite.findall(c["answer"])) <= shown and cite.findall(c["answer"])
 
@@ -146,6 +146,52 @@ def test_build_fails_naming_a_kind_without_enough_answers(questions, no_model):
 def test_build_cli_reports_a_missing_run(tmp_path, capsys):
     assert bmod.main(["--run-id", "nope", "--runs-dir", str(tmp_path), "--out-dir", str(tmp_path / "l")]) == 1
     assert "labels build failed" in capsys.readouterr().err
+
+
+def multi_fact_base(n_facts: int) -> "bmod.Base":
+    facts = [[f"{100 + i}"] for i in range(n_facts)]
+    sources = [{"chunk_id": f"FIN-0000{i}#0", "doc_id": f"FIN-0000{i}", "title": f"Doc {i}",
+                "effective_date": "2026-01-01", "text": f"The figure is {alts[0]}."} for i, alts in enumerate(facts)]
+    answer = " ".join(f"Figure {i} is {alts[0]} [FIN-0000{i}#0]." for i, alts in enumerate(facts))
+    question = {"id": "q-multi-901", "question": "What are the figures?", "category": "multi_doc",
+                "expect_refusal": False, "answer_facts": facts, "forbidden": []}
+    row = {"question_id": "q-multi-901", "answer": answer, "retrieved": sources}
+    return bmod.Base(row, question, no_answer_text())
+
+
+def test_build_partial_multi_drops_each_fact_last_to_first():
+    b = multi_fact_base(2)
+    variants = bmod.partial_multi_variants(b)
+    assert variants == ["Figure 0 is 100 [FIN-00000#0].", "Figure 1 is 101 [FIN-00001#0]."]
+    assert bmod.p_partial_multi(b, 0, no_answer_text()) == variants[0]
+    cases = bmod.perturb([b], "partial_multi", 5, no_answer_text())
+    assert [text for _, text in cases] == variants and len({text for _, text in cases}) == 2
+
+
+def test_build_partial_multi_takes_at_most_two_cases_per_answer():
+    b = multi_fact_base(3)
+    assert len(bmod.partial_multi_variants(b)) == 3
+    cases = bmod.perturb([b], "partial_multi", 5, no_answer_text())
+    assert [text for _, text in cases] == bmod.partial_multi_variants(b)[:2]
+    assert "102" not in cases[0][1] and "101" not in cases[1][1]                 # each drops a different fact
+    assert len(bmod.perturb([b, multi_fact_base(2)], "partial_multi", 3, no_answer_text())) == 3   # n still caps
+
+
+@pytest.mark.parametrize("kind", [k for k in PERTURBATIONS if k != "partial_multi"])
+def test_build_other_kinds_take_one_case_per_answer(kind):
+    b = multi_fact_base(2)                       # no forbidden value, so stale and decoy kinds have nothing to use
+    expected = 0 if kind in ("stale_value", "decoy_as_contrast") else 1
+    assert len(bmod.perturb([b], kind, 5, no_answer_text())) == expected
+
+
+def test_build_per_answer_caps_hold_on_a_full_build(built):
+    per_base: dict[tuple[str, str], int] = {}
+    for c in load_cases(built):
+        if c["origin"] != "real":
+            per_base[(c["origin"], c["question_id"])] = per_base.get((c["origin"], c["question_id"]), 0) + 1
+    assert all(n <= (2 if origin == "partial_multi" else 1) for (origin, _), n in per_base.items())
+    texts = [c["answer"] for c in load_cases(built) if c["origin"] == "partial_multi"]
+    assert len(set(texts)) == len(texts)
 
 
 def test_build_wrong_number_changes_one_digit_and_avoids_alternates():

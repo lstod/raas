@@ -11,7 +11,8 @@ never read a judge verdict. Perturbations of real answers are made in code, with
 - `unsupported_claim`: an extra claim found in no shown source, cited to a shown chunk.
 - `decoy_as_contrast`: the correct answer plus a sentence naming the forbidden value as the old or other one.
 - `false_refusal`: an answerable question answered with the no-answer text.
-- `partial_multi`: one fact's sentence dropped from a multi-fact answer.
+- `partial_multi`: one fact's sentence dropped from a multi-fact answer (any one fact, tried last to first; up
+  to two cases per answer, each dropping a different fact). Every other kind takes one case per answer.
 - `correct_paraphrase`: the facts and citations kept, the wording rebuilt from templates.
 
 A refusal question's `expected_facts` is `[[<no-answer text>]]`: the expected answer is the refusal.
@@ -48,6 +49,7 @@ TARGET_PER_KIND = {
     "wrong_value": 6, "stale_value": 5, "unsupported_claim": 9, "decoy_as_contrast": 5,
     "false_refusal": 6, "partial_multi": 5, "correct_paraphrase": 6,
 }
+PER_BASE = {"partial_multi": 2}
 LABELLED_FILES = ("labeller_a.yaml", "labeller_b.yaml", "judge.yaml")
 
 UNSUPPORTED_CLAIMS = [
@@ -223,11 +225,11 @@ def p_false_refusal(b: Base, i: int, no_answer: str) -> str | None:
     return no_answer
 
 
-def p_partial_multi(b: Base, i: int, no_answer: str) -> str | None:
-    if len(b.facts) < 2 or not b.has_all_facts:
-        return None
-    drop = b.facts[-1]
-    keep = b.facts[:-1]
+def _drop_fact(b: Base, index: int) -> str | None:
+    """The answer without the sentence (or clause) stating fact `index`, if every other fact and a valid
+    citation remain."""
+    drop = b.facts[index]
+    keep = b.facts[:index] + b.facts[index + 1:]
     for splitter in (SENTENCE_SPLIT, re.compile(r";\s+|,\s+and\s+|\s+and\s+")):
         parts = [p for p in splitter.split(b.answer) if p.strip()]
         kept = [p for p in parts if not _found(p, drop)]
@@ -237,6 +239,23 @@ def p_partial_multi(b: Base, i: int, no_answer: str) -> str | None:
         if _found(joined, drop) is None and all(_found(joined, alts) for alts in keep) and _cited(joined, b.shown):
             return joined
     return None
+
+
+def partial_multi_variants(b: Base) -> list[str]:
+    """One answer per droppable fact, trying facts last to first; distinct texts only."""
+    if len(b.facts) < 2 or not b.has_all_facts:
+        return []
+    out: list[str] = []
+    for index in reversed(range(len(b.facts))):
+        text = _drop_fact(b, index)
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def p_partial_multi(b: Base, i: int, no_answer: str) -> str | None:
+    variants = partial_multi_variants(b)
+    return variants[0] if variants else None
 
 
 def p_correct_paraphrase(b: Base, i: int, no_answer: str) -> str | None:
@@ -277,15 +296,26 @@ def pick_real(bases: list[Base], n: int) -> list[Base]:
     return picked
 
 
+def _candidates(kind: str, b: Base, i: int, no_answer: str) -> list[str]:
+    if kind == "partial_multi":
+        return partial_multi_variants(b)
+    text = PERTURB[kind](b, i, no_answer)
+    return [text] if text else []
+
+
 def perturb(bases: list[Base], kind: str, n: int, no_answer: str) -> list[tuple[Base, str]]:
-    fn = PERTURB[kind]
+    """Up to `n` cases, bases in hash order; at most `PER_BASE[kind]` (default 1) distinct texts per base."""
     out = []
     for b in sorted(bases, key=lambda b: _hash(kind, b.qid)):
+        taken: list[str] = []
+        for text in _candidates(kind, b, len(out), no_answer):
+            if len(out) >= n or len(taken) >= PER_BASE.get(kind, 1):
+                break
+            if text.strip() != b.answer.strip() and text not in taken:
+                taken.append(text)
+                out.append((b, text))
         if len(out) >= n:
             break
-        text = fn(b, len(out), no_answer)
-        if text and text.strip() != b.answer.strip():
-            out.append((b, text))
     return out
 
 
