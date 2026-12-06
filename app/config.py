@@ -76,5 +76,21 @@ def git_sha() -> str:
         return "unknown"
 
 
+def git_dirty(ignore: tuple[str, ...] = ("docs/evidence",)) -> bool | None:
+    """True when the work tree differs from HEAD (tracked changes or untracked files), None if git is unavailable.
+
+    `ignore` excludes paths from the check; by default evidence output, so one evidence script's freshly
+    written JSON does not mark the next script's run as dirty.
+    """
+    pathspec = ["--", ".", *(f":(exclude){p}" for p in ignore)]
+    try:
+        out = subprocess.run(
+            ["git", "status", "--porcelain", *pathspec], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return bool(out.strip())
+
+
 def database_url() -> str:
     return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/raas")

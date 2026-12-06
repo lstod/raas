@@ -801,3 +801,103 @@
   answer_facts: [["second Thursday", "every other Thursday"]]
   forbidden: []
   gold_docs: ["HR-00021", "HR-00022"]
+- id: q-hard-031
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u032
+  question: "How long must the induct line stay locked out after sorter fault SRF-8607?"
+  expect_refusal: false
+  answer_facts: [["337 seconds", "337-second"]]
+  forbidden: ["590 seconds", "293 seconds", "121 seconds", "197 seconds", "782 seconds", "497 seconds", "235 seconds", "887 seconds", "721 seconds", "180 seconds", "936 seconds"]
+  gold_docs: ["OPS-00026"]
+- id: q-hard-032
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u115
+  question: "How long must the induct line stay locked out after sorter fault SRF-1141?"
+  expect_refusal: false
+  answer_facts: [["293 seconds", "293-second"]]
+  forbidden: ["590 seconds", "337 seconds", "121 seconds", "197 seconds", "782 seconds", "497 seconds", "235 seconds", "887 seconds", "721 seconds", "180 seconds", "936 seconds"]
+  gold_docs: ["OPS-00025"]
+- id: q-hard-033
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u132
+  question: "What minimum monthly volume does carrier contract CCN-7702 commit the carrier to?"
+  expect_refusal: false
+  answer_facts: [["989 truckloads", "989 loads"]]
+  forbidden: ["128 truckloads", "568 truckloads", "168 truckloads", "710 truckloads", "279 truckloads", "524 truckloads", "526 truckloads", "383 truckloads", "794 truckloads", "280 truckloads", "921 truckloads"]
+  gold_docs: ["LEG-00011"]
+- id: q-hard-034
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u217
+  question: "What minimum monthly volume does carrier contract CCN-4509 commit the carrier to?"
+  expect_refusal: false
+  answer_facts: [["524 truckloads", "524 loads"]]
+  forbidden: ["128 truckloads", "568 truckloads", "989 truckloads", "168 truckloads", "710 truckloads", "279 truckloads", "526 truckloads", "383 truckloads", "794 truckloads", "280 truckloads", "921 truckloads"]
+  gold_docs: ["LEG-00015"]
+- id: q-hard-035
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u138
+  question: "What duty deposit applies to imports under tariff code HSC-2137?"
+  expect_refusal: false
+  answer_facts: [["926 basis points", "926 bps"]]
+  forbidden: ["842 basis points", "586 basis points", "960 basis points", "908 basis points", "656 basis points", "619 basis points", "823 basis points", "374 basis points", "602 basis points", "752 basis points", "654 basis points"]
+  gold_docs: ["FIN-00019"]
+- id: q-hard-036
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u195
+  question: "What duty deposit applies to imports under tariff code HSC-5455?"
+  expect_refusal: false
+  answer_facts: [["586 basis points", "586 bps"]]
+  forbidden: ["842 basis points", "926 basis points", "960 basis points", "908 basis points", "656 basis points", "619 basis points", "823 basis points", "374 basis points", "602 basis points", "752 basis points", "654 basis points"]
+  gold_docs: ["FIN-00020"]
+- id: q-hard-037
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u108
+  question: "What is the rated lip capacity of dock leveller YDT-3714?"
+  expect_refusal: false
+  answer_facts: [["469 kilonewtons", "469 kN"]]
+  forbidden: ["953 kilonewtons", "858 kilonewtons", "226 kilonewtons", "340 kilonewtons", "535 kilonewtons", "563 kilonewtons", "187 kilonewtons", "894 kilonewtons", "834 kilonewtons", "383 kilonewtons", "804 kilonewtons"]
+  gold_docs: ["OPR-00010"]
+- id: q-hard-038
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u226
+  question: "What is the rated lip capacity of dock leveller YDT-5198?"
+  expect_refusal: false
+  answer_facts: [["834 kilonewtons", "834 kN"]]
+  forbidden: ["953 kilonewtons", "858 kilonewtons", "226 kilonewtons", "469 kilonewtons", "340 kilonewtons", "535 kilonewtons", "563 kilonewtons", "187 kilonewtons", "894 kilonewtons", "383 kilonewtons", "804 kilonewtons"]
+  gold_docs: ["OPR-00016"]
+- id: q-hard-039
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u111
+  question: "What is the minimum charge on rate card lane LRC-3907?"
+  expect_refusal: false
+  answer_facts: [["GBP 866", "£866"]]
+  forbidden: ["GBP 467", "GBP 102", "GBP 806", "GBP 738", "GBP 432", "GBP 641", "GBP 175", "GBP 469", "GBP 604", "GBP 856", "GBP 264"]
+  gold_docs: ["SXP-00012"]
+- id: q-hard-040
+  category: hard
+  tier: hard
+  hard_kind: identifier
+  asker: u051
+  question: "What is the minimum charge on rate card lane LRC-3705?"
+  expect_refusal: false
+  answer_facts: [["GBP 856", "£856"]]
+  forbidden: ["GBP 467", "GBP 102", "GBP 806", "GBP 738", "GBP 432", "GBP 641", "GBP 175", "GBP 866", "GBP 469", "GBP 604", "GBP 264"]
+  gold_docs: ["SXP-00015"]

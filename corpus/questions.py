@@ -6,7 +6,7 @@ import json
 import random
 
 from corpus import directory as dirmod
-from corpus.plants import QUESTIONS, PQ
+from corpus.plants import PQ, all_questions
 
 CATEGORIES = ["single_doc", "multi_doc", "superseded", "near_duplicate", "unanswerable", "permission_denied", "hard"]
 
@@ -37,8 +37,8 @@ def build_questions(seed: int, directory: dict, planted: dict[str, dict]) -> lis
     """planted: plant key -> record with "doc_id" and "meta"."""
     par = dirmod.parents(directory)
     out = []
-    for q in QUESTIONS:
-        acls = [planted[k]["meta"]["acl"] for k in q.gold]
+    for q in all_questions(seed):
+        acls = [planted[k]["meta"]["acl"] for k in q.gold + (q.family or [])]
         out.append({
             "id": q.qid,
             "category": q.category,
@@ -110,4 +110,5 @@ def counts(questions: list[dict]) -> dict:
         "hard": sum(q["tier"] == "hard" for q in questions),
         "paraphrase": sum(q["hard_kind"] == "paraphrase" for q in questions),
         "bridge": sum(q["hard_kind"] == "bridge" for q in questions),
+        "identifier": sum(q["hard_kind"] == "identifier" for q in questions),
     }

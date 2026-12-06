@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from connectors.base import Connector, ItemMissing
+from connectors.base import Connector, ItemMissing, ItemUnreadable
 from connectors.directory import DirectoryConnector
 from connectors.gcs import GCSConnector
 from connectors.sharepoint import SharePointConnector
@@ -73,6 +73,50 @@ def test_stat_covers_sidecar(source):
     assert ref.path not in {r.path for r in conn.list_items()}
     with pytest.raises(ItemMissing):
         conn.read(ref.path)
+
+
+def test_only_an_absent_file_is_missing(source):
+    conn = SharePointConnector(source)
+    a, b, c, d = sorted(r.path for r in conn.list_items())[:4]
+    doc, side = doc_files(source, "sharepoint", a)
+    side.write_text(side.read_text()[:20])  # half-written sidecar
+    with pytest.raises(ItemUnreadable):
+        conn.read(a)
+    doc, side = doc_files(source, "sharepoint", b)
+    side.write_text('["not", "an", "object"]')
+    with pytest.raises(ItemUnreadable):
+        conn.read(b)
+    doc, _ = doc_files(source, "sharepoint", c)
+    doc.write_bytes(b"\xff\xfe broken utf-8")
+    with pytest.raises(ItemUnreadable):
+        conn.read(c)
+    doc, _ = doc_files(source, "sharepoint", d)
+    doc.unlink()
+    with pytest.raises(ItemMissing):
+        conn.read(d)
+    with pytest.raises(ItemMissing):
+        conn.read("finance/policies/never-existed.md")
+    with pytest.raises(ItemMissing):
+        conn.read("finance/nowhere/never-existed.md")
+
+
+@pytest.mark.parametrize("cls,journal", [(SharePointConnector, "sharepoint"), (GCSConnector, "gcs")])
+def test_journal_paths_must_stay_inside_the_root(source, cls, journal):
+    conn = cls(source)
+    _, cursor = conn.changes_since(None)
+    key = "path" if journal == "sharepoint" else "object"
+    extra = {"op": "upsert"} if journal == "sharepoint" else {"event": "OBJECT_FINALIZE", "generation": 1}
+    inside = sorted(r.path for r in conn.list_items())[0]
+    for bad in ("../outside.md", "/etc/passwd.md", "a/../../outside.md", "..\\outside.md"):
+        append_event(source, journal, {**extra, key: bad})
+    ok = append_event(source, journal, {**extra, key: inside})
+    changes, new_cursor = conn.changes_since(cursor)
+    assert [(c.path, c.seq) for c in changes] == [(inside, ok["seq"])]
+    assert new_cursor == f"{conn.prefix}:{ok['seq']}"
+    with pytest.raises(ValueError, match="escapes"):
+        conn.read("../outside.md")
+    with pytest.raises(ValueError, match="escapes"):
+        conn.stat("/etc/passwd.md")
 
 
 def test_torn_journal_line_is_ignored(source):

@@ -97,7 +97,9 @@ def host_info() -> dict:
 
 
 def provenance() -> dict:
-    return {"git_sha": config.git_sha(), "config_hash": config.config_hash()}
+    """git SHA, whether the tree had uncommitted changes outside docs/evidence (so the SHA alone doesn't
+    describe the code that ran), and the config hash."""
+    return {"git_sha": config.git_sha(), "git_dirty": config.git_dirty(), "config_hash": config.config_hash()}
 
 
 def peak_rss_mb(children: bool = False) -> float:
@@ -107,6 +109,7 @@ def peak_rss_mb(children: bool = False) -> float:
 
 
 def write_evidence(name: str, data: dict) -> Path:
+    data = {**data, **{k: v for k, v in provenance().items() if k not in data}}
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     path = EVIDENCE_DIR / f"{name}.json"
     path.write_text(json.dumps(data, indent=2, sort_keys=False) + "\n")

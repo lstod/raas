@@ -1,7 +1,8 @@
 """The Connector interface and a shared file-backed implementation of the simulated sources.
 
 Each source is a directory of `<path>.md` documents with `<path>.md.meta.json` sidecars, plus an
-append-only journal (`_delta.jsonl`, `_notifications.jsonl`) at its root.
+append-only journal (`_delta.jsonl`, `_notifications.jsonl`) at its root. Journal events whose path is
+absolute or climbs out of the root (`..`) are skipped like malformed events.
 """
 
 from __future__ import annotations
@@ -9,14 +10,18 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Iterator, Protocol, runtime_checkable
 
 SIDECAR = ".meta.json"
 
 
 class ItemMissing(Exception):
-    """The document or its sidecar is gone (or unreadable) in the source."""
+    """The document or its sidecar does not exist in the source: the item is deleted."""
+
+
+class ItemUnreadable(Exception):
+    """The item exists but cannot be read or parsed (e.g. a half-written sidecar): never treated as a delete."""
 
 
 @dataclass(frozen=True)
@@ -82,7 +87,15 @@ class FileConnector:
         self.journal = self.root / self.journal_name
 
     # --- items -------------------------------------------------------------------------------------
+    @staticmethod
+    def confined(path: str) -> bool:
+        """True when `path` is a relative path that stays inside the source root."""
+        p = PurePosixPath(path)
+        return bool(path) and "\\" not in path and not p.is_absolute() and ".." not in p.parts
+
     def _files(self, path: str) -> tuple[Path, Path]:
+        if not self.confined(path):
+            raise ValueError(f"{self.name}: path {path!r} escapes the source root")
         doc = self.root / path
         return doc, doc.with_name(doc.name + SIDECAR)
 
@@ -109,14 +122,17 @@ class FileConnector:
                     yield ref
 
     def read(self, path: str) -> tuple[str, dict]:
+        """Text and sidecar meta; raises ItemMissing only when a file is absent, ItemUnreadable otherwise."""
         doc, side = self._files(path)
         try:
             text = doc.read_text(encoding="utf-8")
             meta = json.loads(side.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (FileNotFoundError, NotADirectoryError) as exc:
             raise ItemMissing(path) from exc
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ItemUnreadable(f"{self.name}:{path}: {exc}") from exc
         if not isinstance(meta, dict) or not meta.get("doc_id"):
-            raise ItemMissing(path)
+            raise ItemUnreadable(f"{self.name}:{path}: sidecar is not an object with a doc_id")
         return text, meta
 
     # --- journal -----------------------------------------------------------------------------------
@@ -135,6 +151,8 @@ class FileConnector:
             return [Change(ref.path, "upsert", seq) for ref in self.list_items()], f"{self.prefix}:{seq}"
         after = parse_cursor(cursor, self.prefix)
         events = [e for e in read_journal(self.journal) if e["seq"] > after]
-        changes = sorted((c for e in events if (c := self._event_change(e))), key=lambda c: c.seq)
+        changes = sorted(
+            (c for e in events if (c := self._event_change(e)) and self.confined(c.path)), key=lambda c: c.seq
+        )
         last = max((e["seq"] for e in events), default=after)
         return changes, f"{self.prefix}:{last}"

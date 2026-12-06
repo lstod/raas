@@ -29,5 +29,5 @@ testpaths = ["tests", "agent/tests"]
 pythonpath = ["."]
 addopts = "-ra"
 markers = [
-    "slow: long-running tests, excluded from the default CI run with -m 'not slow'",
+    "slow: long-running tests (none marked yet); CI runs every test, deselect locally with -m 'not slow'",
 ]

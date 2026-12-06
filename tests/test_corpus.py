@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import difflib
 import json
 import re
@@ -14,7 +15,7 @@ from corpus import directory as dirmod
 from corpus import generate as gen
 from corpus import plants as plantmod
 from corpus import questions as qmod
-from corpus.lexical import answer_chunks, chunk_text, contains_value, shared_stems
+from corpus.lexical import answer_chunks, chunk_text, contains_value, content_stems, shared_stems
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC_ID = re.compile(r"^[A-Z]{2,5}-\d{5}$")
@@ -213,7 +214,8 @@ def test_question_counts_and_format(full):
     hard = [q for q in qs if q["tier"] == "hard"]
     assert len(hard) >= 20 and all(q["category"] == "hard" for q in hard)
     assert sum(q["hard_kind"] == "bridge" for q in hard) >= 5
-    assert {q["hard_kind"] for q in hard} <= {"paraphrase", "bridge"}
+    assert sum(q["hard_kind"] == "identifier" for q in hard) == 10
+    assert {q["hard_kind"] for q in hard} <= {"paraphrase", "bridge", "identifier"}
     for q in qs:
         assert list(q) == qmod.KEYS
         assert q["expect_refusal"] == (q["category"] in ("unanswerable", "permission_denied"))
@@ -304,7 +306,7 @@ def test_hard_questions_share_no_content_stem_with_answer_chunks(full):
     docs = full["docs"]
     checked = 0
     for q in full["questions"]:
-        if q["tier"] != "hard":
+        if q["hard_kind"] not in ("paraphrase", "bridge"):
             continue
         gold = q["gold_docs"][0] if q["hard_kind"] == "paraphrase" else q["gold_docs"][1]
         meta, body = docs[gold]["meta"], docs[gold]["body"]
@@ -324,7 +326,7 @@ def test_chunk_text_respects_the_hard_max_and_matches_the_indexer(full):
             assert -(-len(chunk.split()) * 135 // 100) <= 200
     chunking = pytest.importorskip("indexer.chunking")
     for d in sample:
-        assert chunk_text(d["body"]) == chunking.chunk_text(d["body"])
+        assert chunk_text(d["body"]) == chunking.chunk_document(d["body"])
 
 
 # --- determinism, --check, scale (AC-1, AC-5, AC-6) ------------------------------------------------------
@@ -392,3 +394,204 @@ def test_scale_ten_layout_without_writing_files():
     assert len(ids) == n and not ids & {r["doc_id"] for r in planted.values()}
     assert n + len(planted) >= 52000
     assert sources["sharepoint"] >= 30000 and sources["gcs"] >= 15000
+
+
+# --- hard kind identifier (AC-3, AC-4; spec Design decisions "Hard kind `identifier`") --------------------
+IDENT = re.compile(r"^[A-Z]{3}-\d{4}$")
+
+
+@pytest.fixture(scope="module")
+def ident(full) -> dict:
+    """qid -> {q, draw, target, members (doc ids in family order)}, plus the draws and family doc ids."""
+    planted = gen.build_planted(7, full["directory"])
+    draws = plantmod.identifier_draws(7)
+    qs = {q["id"]: q for q in full["questions"]}
+    by_q = {}
+    for pq in plantmod.all_questions(7):
+        if pq.hard_kind == "identifier":
+            draw = next(d for d in draws if pq.gold[0] in d.keys)
+            by_q[pq.qid] = {"q": qs[pq.qid], "draw": draw, "target": draw.keys.index(pq.gold[0]),
+                            "members": [planted[k]["doc_id"] for k in draw.keys]}
+    families = [[planted[k]["doc_id"] for k in d.keys] for d in draws]
+    return {"by_q": by_q, "draws": draws, "families": families}
+
+
+def _ident_member(full, doc_id: str) -> tuple[str, str]:
+    d = full["docs"][doc_id]
+    return d["meta"]["title"], d["body"]
+
+
+def _identifier_stem_sets(question: str, ident: str, members: list[tuple[str, str, str]]) -> list[set[str]]:
+    """Per member (title, body, value): shared_stems(question, answer_chunk) minus the identifier's stems."""
+    out = []
+    for title, body, value in members:
+        chunks = answer_chunks(title, body, [value])
+        assert len(chunks) == 1, (title, value, len(chunks))
+        out.append(shared_stems(question, chunks[0]) - content_stems(ident))
+    return out
+
+
+def test_identifier_questions_are_appended_after_the_bridge_block(full):
+    ids = [q["id"] for q in full["questions"]]
+    kinds = [q["hard_kind"] for q in full["questions"]]
+    expected = [f"q-hard-{n:03d}" for n in range(31, 41)]
+    assert [i for i, k in zip(ids, kinds) if k == "identifier"] == expected
+    assert ids[-10:] == expected
+    assert max(n for n, k in enumerate(kinds) if k == "bridge") < ids.index("q-hard-031")
+
+
+def test_identifier_families_are_identical_but_for_identifier_and_value(full, ident):
+    docs = full["docs"]
+    draws = ident["draws"]
+    assert len(draws) == 5 and len({dr.family.prefix for dr in draws}) == 5
+    restricted = 0
+    for dr, members in zip(draws, ident["families"]):
+        assert len(members) == len(dr.identifiers) == len(set(dr.identifiers)) == 12
+        assert len(set(dr.values)) == 12 and len(set(dr.targets)) == 2
+        assert all(IDENT.match(i) and i.startswith(dr.family.prefix + "-") for i in dr.identifiers)
+        metas = [docs[m]["meta"] for m in members]
+        for key in ("acl", "doc_type", "effective_date", "version", "supersedes"):
+            assert len({json.dumps(meta[key]) for meta in metas}) == 1, (dr.family.key, key)
+        assert len({tuple(docs[m]["path"].split("/")[:2]) for m in members}) == 1, dr.family.key
+        templated = {
+            (docs[m]["meta"]["title"].replace(i, "{ident}"),
+             CANARY.sub("CNRY", docs[m]["body"]).replace(i, "{ident}").replace(v, "{value}"))
+            for m, i, v in zip(members, dr.identifiers, dr.values)
+        }
+        assert len(templated) == 1, dr.family.key
+        if "grp-all-staff" not in metas[0]["acl"]:
+            restricted += 1
+            assert all(len(CANARY.findall(docs[m]["body"])) == 1 for m in members), dr.family.key
+    assert restricted >= 2
+
+
+def test_identifier_questions_gold_forbidden_and_asker(full, ident):
+    docs, d = full["docs"], full["directory"]
+    assert len(ident["by_q"]) == 10
+    per_family = {}
+    for qid, info in ident["by_q"].items():
+        q, dr, t, members = info["q"], info["draw"], info["target"], info["members"]
+        per_family[dr.family.key] = per_family.get(dr.family.key, 0) + 1
+        assert q["tier"] == "hard" and q["category"] == "hard" and not q["expect_refusal"]
+        assert dr.identifiers[t] in q["question"], qid
+        assert q["question"] == dr.family.question.format(ident=dr.identifiers[t])
+        assert q["gold_docs"] == [members[t]]
+        assert q["answer_facts"][0][0] == dr.values[t] and len(q["answer_facts"]) == 1
+        assert q["forbidden"] == [v for m, v in enumerate(dr.values) if m != t]
+        p = principals_of(d, q["asker"])
+        assert all(dirmod.can_open(docs[m]["meta"]["acl"], p) for m in members), qid
+    assert per_family == {dr.family.key: 2 for dr in ident["draws"]}
+
+
+def test_each_identifier_and_value_appears_in_exactly_one_document(full, ident):
+    for dr, members in zip(ident["draws"], ident["families"]):
+        for doc_id, i, v in zip(members, dr.identifiers, dr.values):
+            assert _docs_containing(full, i) == {doc_id}, i
+            assert _docs_containing(full, v) == {doc_id}, v
+
+
+def test_identifiers_unique_at_reduced_scale_and_beyond_scale_one(small, ident):
+    scaled = load_tree(small["root"] / "s2")
+    lowered = {doc_id: d["lower"] for doc_id, d in scaled.items()}
+    for dr, members in zip(ident["draws"], ident["families"]):
+        for doc_id, i in zip(members, dr.identifiers):
+            assert {k for k, t in lowered.items() if i.lower() in t} == {doc_id}, i
+    directory = dirmod.build_directory(7)
+    filler = gen.FillerContext(7, directory)
+    prefixes = [dr.family.prefix.lower() + "-" for dr in ident["draws"]]
+    for i in range(gen.FILLER_PER_SCALE, gen.FILLER_PER_SCALE * 10, 97):
+        rec = filler.build(i)
+        text = (rec["meta"]["title"] + "\n" + rec["body"]).lower()
+        assert not any(p in text for p in prefixes), (i, rec["doc_id"])
+
+
+def _pool_strings(obj) -> list[str]:
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [s for k, v in obj.items() for s in _pool_strings(k) + _pool_strings(v)]
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return [s for v in obj for s in _pool_strings(v)]
+    return []
+
+
+def test_family_prefixes_absent_from_filler_pools(ident):
+    pools = [s.lower() for mod in (gen.textmod, dirmod) for name, v in vars(mod).items()
+             if not name.startswith("_") and isinstance(v, (list, tuple, dict)) for s in _pool_strings(v)]
+    assert len(pools) > 300
+    for dr in ident["draws"]:
+        prefix = dr.family.prefix.lower()
+        assert not [s for s in pools if prefix in s], dr.family.prefix
+
+
+def test_identifier_siblings_share_the_same_question_stems(full, ident):
+    for qid, info in ident["by_q"].items():
+        q, dr, t = info["q"], info["draw"], info["target"]
+        members = [(*_ident_member(full, m), v) for m, v in zip(info["members"], dr.values)]
+        sets = _identifier_stem_sets(q["question"], dr.identifiers[t], members)
+        gold_chunk = answer_chunks(members[t][0], members[t][1], [members[t][2]])[0]
+        assert content_stems(dr.identifiers[t]) <= shared_stems(q["question"], gold_chunk), qid
+        assert all(s == sets[t] for s in sets), (qid, [sorted(s ^ sets[t]) for s in sets])
+
+
+def test_identifier_rule_fails_when_one_sibling_template_is_mutated(full, ident):
+    seen = set()
+    for qid, info in ident["by_q"].items():
+        q, dr, t = info["q"], info["draw"], info["target"]
+        if dr.family.key in seen:
+            continue
+        seen.add(dr.family.key)
+        fam = dr.family
+        members = [(*_ident_member(full, m), v) for m, v in zip(info["members"], dr.values)]
+        title, body, value = members[t]
+        fact = fam.fact.format(ident=dr.identifiers[t], value=value)
+        (gold_chunk,) = answer_chunks(title, body, [value])
+        only_in_fact = (shared_stems(q["question"], gold_chunk) - content_stems(dr.identifiers[t])
+                        - content_stems(gold_chunk.replace(fact, "")))
+        word = next(w for w in re.findall(r"[A-Za-z]+", fam.fact.replace("{ident}", "").replace("{value}", ""))
+                    if content_stems(w) & only_in_fact)
+        mutated = re.sub(rf"(?<![{{\w]){word}(?![}}\w])", "zqxv", fam.fact, count=1)
+        m = next(i for i in range(len(members)) if i != t)
+        m_title, m_body, m_value = members[m]
+        original = fam.fact.format(ident=dr.identifiers[m], value=m_value)
+        assert original in m_body
+        members[m] = (m_title, m_body.replace(original, mutated.format(ident=dr.identifiers[m], value=m_value)), m_value)
+        sets = _identifier_stem_sets(q["question"], dr.identifiers[t], members)
+        assert sets[m] != sets[t], (fam.key, word)
+    assert len(seen) == 5
+
+
+def test_identifier_documents_carry_no_refusal_or_bridge_strings(full, ident):
+    bad = set(plantmod.BRIDGE_ENTITIES + plantmod.INTERMEDIATES + plantmod.PLANTED_NAMES)
+    for q in plantmod.QUESTIONS:
+        if q.category == "unanswerable":
+            bad.update(q.forbidden)
+            bad.update(a for alts in q.answers for a in alts)
+        elif q.category == "permission_denied":
+            bad.update(a for alts in q.answers for a in alts)
+    new_docs = [doc_id for members in ident["families"] for doc_id in members]
+    assert len(new_docs) == 60
+    for doc_id in new_docs:
+        text = full["docs"][doc_id]["lower"]
+        assert not [s for s in bad if s.lower() in text], doc_id
+
+
+def test_document_count_includes_the_identifier_families(full):
+    assert len(plantmod.all_docs(7)) == len(plantmod.DOCS) + 60
+    assert full["counts"]["planted"] == len(plantmod.all_docs(7))
+    assert full["counts"]["documents"] == gen.FILLER_PER_SCALE + full["counts"]["planted"] == 5366
+
+
+def test_corpus_imports_nothing_from_retrieval_or_embedding():
+    banned = ("app.retrieval", "app.embed")
+    for path in sorted((ROOT / "corpus").glob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        assert not any(b in source for b in banned), path.name
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
+            else:
+                continue
+            assert not [n for n in names if n.startswith(banned)], (path.name, names)

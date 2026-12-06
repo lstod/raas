@@ -1,12 +1,14 @@
 """Incremental indexer: AC-8, AC-9, AC-10, AC-11 (reconcile), AC-13 (superseded), AC-14 (membership)."""
 
 import json
+import random
 import re
 import subprocess
 
 import pytest
 
 from app import config, db
+from connectors.base import ItemUnreadable
 from connectors.directory import DirectoryConnector
 from connectors.gcs import GCSConnector
 from connectors.sharepoint import SharePointConnector
@@ -14,7 +16,9 @@ from indexer.fingerprint import index_fingerprint
 from indexer.run import run
 from scripts import _evidence as ev
 from scripts.mutate_corpus import (
+    changed_acl,
     delete_doc,
+    doc_event,
     doc_files,
     drop_journal_lines,
     inventory,
@@ -114,6 +118,42 @@ def test_mutate_picks_disjoint_fenced_targets(tmp_path):
     assert {e["event"] for e in gcs} == {"OBJECT_FINALIZE", "OBJECT_DELETE", "OBJECT_METADATA_UPDATE"}
 
 
+def test_changed_acl_adds_or_removes_exactly_one_principal():
+    groups = [f"grp-{i}" for i in range(12)] + ["grp-all-staff"]
+    principals = groups[:-1] + [f"u{i:03d}" for i in range(8)]
+    removes = 0
+    for seed in range(400):
+        rng = random.Random(seed)
+        current = rng.sample(principals, rng.randint(1, 5)) + (["grp-all-staff"] if seed % 4 == 0 else [])
+        new = changed_acl(rng, list(current), groups)
+        assert new and set(new) != set(current) and len(new) == len(set(new))
+        added, removed = set(new) - set(current), set(current) - set(new)
+        assert (len(added), len(removed)) in {(1, 0), (0, 1)}, (current, new)
+        assert "grp-all-staff" not in added | removed
+        if removed:
+            removes += 1
+            assert len(current) >= 2 and "grp-all-staff" not in current
+    assert removes > 50
+
+
+def test_mutate_acl_changes_always_change_the_acl(tmp_path):
+    removes = 0
+    for seed in range(12):
+        src = tmp_path / f"s{seed}" / "source"
+        make_source(src, n_sharepoint=60, n_gcs=30, seed=seed)
+        before = {d["meta"]["doc_id"]: d["meta"]["acl"] for d in inventory(src)}
+        out = mutate(src, acl=30, seed=seed)
+        after = {d["meta"]["doc_id"]: d["meta"]["acl"] for d in inventory(src)}
+        assert len(out["acl"]) == 30
+        for m in out["acl"]:
+            old, new = set(before[m["doc_id"]]), set(after[m["doc_id"]])
+            assert new and new != old and sorted(new) == m["acl"]
+            added, removed = new - old, old - new
+            assert (len(added), len(removed)) in {(1, 0), (0, 1)}, (old, new)
+            removes += bool(removed)
+    assert removes > 0
+
+
 def test_mutate_refuses_canonical_source():
     with pytest.raises(SystemExit, match="canonical"):
         mutate(config.ROOT / "source", edits=1)
@@ -129,11 +169,12 @@ def test_touch_changes_only_the_document_mtime(tmp_path):
         assert doc.read_text() and json.loads(side.read_text()) == before[m["path"]]["meta"]
 
 
-def test_delta_after_mutation_counts_exactly(clean_db, tmp_path, index):
+@pytest.mark.parametrize("seed", [4, 11])
+def test_delta_after_mutation_counts_exactly(clean_db, tmp_path, index, seed):
     src = tmp_path / "source"
     make_source(src, n_sharepoint=120, n_gcs=60)
     index(src, clean_db)
-    out = mutate(src, adds=20, edits=30, deletes=10, acl=40, touch=50, seed=4)
+    out = mutate(src, adds=20, edits=30, deletes=10, acl=40, touch=50, seed=seed)
     cached_before = {r[0] for r in q(clean_db, "SELECT chunk_hash FROM embedding_cache")}
     s = index(src, clean_db)
     assert s["mode"] == "delta"
@@ -162,6 +203,92 @@ def test_second_run_without_changes_does_nothing(clean_db, tmp_path, index):
     assert [r[k] for k in COUNTS] == [0, 0, 0, 0] and r["chunks_embedded"] == 0
     assert r["files_hashed"] == 0 and r["unchanged"] == 12
     assert fingerprint(clean_db) == before
+
+
+# --- unreadable vs missing items ---------------------------------------------------------------------
+def cursors(url):
+    return dict(q(url, "SELECT connector, cursor FROM index_cursors"))
+
+
+def test_unreadable_sidecar_fails_the_batch_without_deleting_or_advancing(clean_db, tmp_path, index):
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=8, n_gcs=4)
+    index(src, clean_db)
+    docs = {d["meta"]["doc_id"]: d for d in inventory(src) if d["connector"] == "sharepoint"}
+    good, bad = docs["LEG-00001"], docs["ENG-00001"]
+    ev_good = write_doc(src, "sharepoint", good["path"], {**good["meta"], "acl": ["grp-engineering"]},
+                        doc_files(src, "sharepoint", good["path"])[0].read_text(), event="acl")
+    _, side = doc_files(src, "sharepoint", bad["path"])
+    intact = side.read_text()
+    side.write_text(intact[: len(intact) // 2])  # half-written
+    ev_bad = mutate_event(src, bad)
+    assert ev_bad["seq"] > ev_good["seq"]
+    before = cursors(clean_db)
+
+    for mode in ("delta", "reconcile"):
+        with pytest.raises(ItemUnreadable, match="ENG-00001|eng-00001"):
+            index(src, clean_db, mode=mode, batch=1)
+        assert q(clean_db, "SELECT count(*) FROM documents WHERE doc_id = 'ENG-00001'")[0][0] == 1
+        assert q(clean_db, "SELECT count(*) FROM chunks WHERE doc_id = 'ENG-00001'")[0][0] > 0
+    # delta committed the earlier one-item batch and stopped short of the unreadable item's event
+    assert cursors(clean_db)["sharepoint"] == f"sp:{ev_good['seq']}" != before["sharepoint"]
+    assert q(clean_db, "SELECT acl FROM documents WHERE doc_id = 'LEG-00001'")[0][0] == ["grp-engineering"]
+
+    env = ev.indexer_env(clean_db, RAAS_RUNS_DIR=str(tmp_path / "runs"))
+    proc = subprocess.run(ev.indexer_cmd(src, embedder="hash", mode="delta"), cwd=config.ROOT, env=env, capture_output=True, text=True)
+    assert proc.returncode == 1 and "unreadable source item" in proc.stderr
+    assert cursors(clean_db)["sharepoint"] == f"sp:{ev_good['seq']}"
+
+    side.write_text(intact)  # the writer finishes
+    s = index(src, clean_db, mode="delta")
+    assert s["deleted"] == 0 and cursors(clean_db)["sharepoint"] == f"sp:{ev_bad['seq']}"
+
+
+def mutate_event(src, d):
+    return doc_event(src, d["connector"], d["path"], "acl", d["meta"].get("generation"))
+
+
+def test_absent_sidecar_or_document_is_a_delete(clean_db, tmp_path, index):
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=8, n_gcs=4)
+    index(src, clean_db)
+    docs = {d["meta"]["doc_id"]: d for d in inventory(src)}
+    for doc_id, which in (("LEG-00001", 1), ("OPS-00003", 0)):
+        d = docs[doc_id]
+        doc_files(src, d["connector"], d["path"])[which].unlink()
+        mutate_event(src, d)
+    s = index(src, clean_db)
+    assert s["deleted"] == 2
+    assert q(clean_db, "SELECT count(*) FROM documents WHERE doc_id IN ('LEG-00001', 'OPS-00003')")[0][0] == 0
+
+
+# --- embedder consistency ----------------------------------------------------------------------------
+def test_refuses_a_different_embedder_unless_rebuilding(clean_db, tmp_path, index):
+    src = tmp_path / "source"
+    make_source(src, n_sharepoint=8, n_gcs=4)
+    first = index(src, clean_db)
+    assert first["embedder"] == "hash"
+    with db.connect(clean_db) as conn:  # as if the index had been built by another model
+        conn.execute("UPDATE index_runs SET stats = jsonb_set(stats, '{embedder}', '\"fastembed:other-model\"')")
+        conn.commit()
+    before = fingerprint(clean_db)
+    with pytest.raises(SystemExit, match="fastembed:other-model.*--rebuild-embeddings"):
+        index(src, clean_db)
+    assert fingerprint(clean_db) == before
+
+    env = ev.indexer_env(clean_db, RAAS_RUNS_DIR=str(tmp_path / "runs"))
+    cmd = ev.indexer_cmd(src, embedder="hash")
+    proc = subprocess.run(cmd, cwd=config.ROOT, env=env, capture_output=True, text=True)
+    assert proc.returncode == 1 and "--rebuild-embeddings" in proc.stderr
+    proc = subprocess.run(cmd + ["--rebuild-embeddings"], cwd=config.ROOT, env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    rebuilt = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert rebuilt["mode"] == "reconcile" and rebuilt["new"] == 12
+    assert rebuilt["cache_hits"] == 0 and rebuilt["chunks_embedded"] == first["chunks_embedded"]
+    assert q(clean_db, "SELECT count(*) FROM embedding_cache")[0][0] == first["chunks_embedded"]
+    assert fingerprint(clean_db) == before
+    again = index(src, clean_db)
+    assert again["mode"] == "delta" and [again[k] for k in COUNTS] == [0, 0, 0, 0]
 
 
 # --- AC-11 -------------------------------------------------------------------------------------------

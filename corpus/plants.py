@@ -4,11 +4,16 @@ Every planted value is a distinctive string that no filler sentence can produce 
 and filler periods are 2024-2025). Bridge entities and intermediate units appear in no filler pool.
 `gold` lists planted document keys; doc ids are assigned in this file's order, from reserved id ranges.
 For bridge questions `gold` is [bridge_doc, answer_doc].
+
+The identifier families depend on the seed, so callers use `all_docs(seed)` and `all_questions(seed)`, which
+append them after the fixed DOCS and QUESTIONS (existing doc ids and question order never move).
 """
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 
 @dataclass
@@ -40,6 +45,8 @@ class PQ:
     forbidden: list[str] = field(default_factory=list)
     hard_kind: str | None = None
     bridge_entity: str | None = None
+    identifier: str | None = None
+    family: list[str] | None = None     # identifier questions: keys of all 12 family members (asker opens all)
 
     @property
     def tier(self) -> str:
@@ -530,3 +537,122 @@ INTERMEDIATES = ["Harrowgate", "Saltmarsh", "Ironbridge", "Southern Arc", "Larks
                  "Atlantic Gateway", "Coralline", "Northshore"]
 PLANTED_NAMES = ["Brightline", "Kinsella", "Pemberton", "Sunmesa", "Orchard Lane", "Greyfield", "Halcyon", "Torvik",
                  "Northgate", "Clearwell", "Allmark"]
+
+
+# --- hard: identifier (pre-registered 2026-12-06, spec Design decisions "Hard kind `identifier`") ---------
+# Each family is 12 siblings sharing one title template, one fact template, ACL, doc_type, folder,
+# effective_date and ctx_key; only the identifier (prefix + 4-digit number) and the value differ. Values are
+# 3-digit numbers with a unit no other document uses, so no value can contain or be contained in another.
+@dataclass(frozen=True)
+class IdentFamily:
+    key: str
+    prefix: str
+    container: str
+    folder: str
+    doc_type: str
+    acl: tuple[str, ...]
+    region: str
+    families: tuple[str, ...]
+    effective_date: str
+    asker: str
+    title: str                     # {ident}
+    fact: str                      # {ident}, {value}
+    question: str                  # {ident}
+    value: str                     # {n}: the canonical value (also the forbidden form for siblings)
+    alternates: tuple[str, ...]    # {n}: answer alternates, canonical first
+
+
+IDENT_FAMILY_SIZE = 12
+IDENT_TARGETS = 2
+IDENT_FIRST_QUESTION = 31
+
+IDENT_FAMILIES = [
+    IdentFamily("sorter_fault", "SRF", "operations", "procedures", "procedure", ("grp-operations",), "NA",
+                ("ops", "safety"), "2026-09-21", "operations",
+                "Sorter Fault {ident} Recovery Procedure",
+                "When the cross-belt sorter raises fault {ident}, the induct line must stay locked out for {value} "
+                "before the shift lead restarts it.",
+                "How long must the induct line stay locked out after sorter fault {ident}?",
+                "{n} seconds", ("{n} seconds", "{n}-second")),
+    IdentFamily("carrier_contract", "CCN", "legal", "contracts", "contract_summary", ("grp-legal", "grp-operations"),
+                "NA", ("legal",), "2026-07-01", "legal",
+                "Carrier Contract {ident} Summary",
+                "Carrier contract {ident} commits the carrier to a minimum monthly volume of {value} at the agreed "
+                "linehaul rate.",
+                "What minimum monthly volume does carrier contract {ident} commit the carrier to?",
+                "{n} truckloads", ("{n} truckloads", "{n} loads")),
+    IdentFamily("hs_tariff", "HSC", "finance", "ap", "procedure", (ALL[0],), "EMEA",
+                ("finance",), "2026-10-12", "sales",
+                "Tariff Code {ident} Import Duty Note",
+                "Imports declared under tariff code {ident} carry a duty deposit of {value} on the declared customs "
+                "value.",
+                "What duty deposit applies to imports under tariff code {ident}?",
+                "{n} basis points", ("{n} basis points", "{n} bps")),
+    IdentFamily("dock_asset", "YDT", "corvane-ops-reports", "weekly", "report", (ALL[0],), "APAC",
+                ("safety", "ops"), "2026-08-03", "grp-ops-apac",
+                "Dock Leveller {ident} Asset Record",
+                "Dock leveller {ident} has a rated lip capacity of {value} and is inspected with the other dock "
+                "door assets.",
+                "What is the rated lip capacity of dock leveller {ident}?",
+                "{n} kilonewtons", ("{n} kilonewtons", "{n} kN")),
+    IdentFamily("lane_rate", "LRC", "corvane-sales-exports", "accounts", "account_summary", ("grp-sales",), "EMEA",
+                ("sales",), "2026-11-02", "grp-sales-emea",
+                "Rate Card Lane {ident} Pricing",
+                "Rate card lane {ident} carries a minimum charge of {value} per shipment, before fuel surcharge.",
+                "What is the minimum charge on rate card lane {ident}?",
+                "GBP {n}", ("GBP {n}", "£{n}")),
+]
+
+
+@dataclass(frozen=True)
+class IdentDraw:
+    family: IdentFamily
+    keys: list[str]
+    identifiers: list[str]
+    values: list[str]              # canonical value per member
+    numbers: list[int]             # the value numbers, for the alternates
+    targets: list[int]             # member indexes asked about, in question order
+
+
+def identifier_draw(seed: int, fam: IdentFamily) -> IdentDraw:
+    """Identifiers, targets and values from one RNG stream per family; no hand-picking, no rejection."""
+    rng = random.Random(f"{seed}:ident:{fam.key}")
+    idents = [f"{fam.prefix}-{x}" for x in rng.sample(range(1000, 10000), IDENT_FAMILY_SIZE)]
+    targets = rng.sample(range(IDENT_FAMILY_SIZE), IDENT_TARGETS)
+    numbers = rng.sample(range(100, 1000), IDENT_FAMILY_SIZE)
+    return IdentDraw(fam, [f"i-{fam.key}-{m:02d}" for m in range(IDENT_FAMILY_SIZE)], idents,
+                     [fam.value.format(n=n) for n in numbers], numbers, targets)
+
+
+@lru_cache(maxsize=8)
+def identifier_plants(seed: int) -> tuple[tuple[PDoc, ...], tuple[PQ, ...], tuple[IdentDraw, ...]]:
+    docs: list[PDoc] = []
+    questions: list[PQ] = []
+    draws = tuple(identifier_draw(seed, fam) for fam in IDENT_FAMILIES)
+    n = IDENT_FIRST_QUESTION
+    for d in draws:
+        fam = d.family
+        for key, ident, value in zip(d.keys, d.identifiers, d.values):
+            docs.append(PDoc(key, fam.container, fam.folder, fam.title.format(ident=ident), list(fam.acl),
+                             [fam.fact.format(ident=ident, value=value)], doc_type=fam.doc_type,
+                             effective_date=fam.effective_date, region=fam.region, families=list(fam.families),
+                             ctx_key=f"ident-{fam.key}"))
+        for t in d.targets:
+            questions.append(PQ(f"q-hard-{n:03d}", "hard", fam.question.format(ident=d.identifiers[t]),
+                                [[a.format(n=d.numbers[t]) for a in fam.alternates]], [d.keys[t]], fam.asker,
+                                forbidden=[v for m, v in enumerate(d.values) if m != t], hard_kind="identifier",
+                                identifier=d.identifiers[t], family=list(d.keys)))
+            n += 1
+    return tuple(docs), tuple(questions), draws
+
+
+def all_docs(seed: int) -> list[PDoc]:
+    return DOCS + list(identifier_plants(seed)[0])
+
+
+def all_questions(seed: int) -> list[PQ]:
+    return QUESTIONS + list(identifier_plants(seed)[1])
+
+
+def identifier_draws(seed: int) -> tuple[IdentDraw, ...]:
+    return identifier_plants(seed)[2]

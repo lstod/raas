@@ -1,10 +1,15 @@
 """Incremental, resumable indexer.
 
     python -m indexer.run [--mode auto|delta|reconcile] [--source source] [--batch 100] [--full-hash] [--embedder NAME]
+                          [--rebuild-embeddings]
 
 `auto` is `reconcile` when `index_cursors` is empty, else `delta`. Each batch (documents, chunks, embedding
 cache rows, superseded recompute and the cursor) commits in one transaction, so a kill leaves either the
 whole batch or none of it; re-running is idempotent because classification compares hashes against the index.
+Only an item whose document or sidecar file is absent is a delete; an item that exists but cannot be read or
+parsed fails the run before its batch commits, so its cursor does not advance and the live document stays.
+The embedding cache is keyed by chunk text only, so the run refuses to start when the last completed run
+used a different embedder; `--rebuild-embeddings` empties the index and the cache for a full rebuild instead.
 Env `RAAS_KILL_AT=after_classify|mid_embed|after_upsert_before_cursor` exits with 137 at that point of the
 `RAAS_KILL_BATCH`-th (default first) batch where it applies.
 """
@@ -25,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from app import config, db
 from app.embed import Embedder, get_embedder
-from connectors.base import FileConnector, ItemMissing
+from connectors.base import FileConnector, ItemMissing, ItemUnreadable
 from connectors.directory import DirectoryConnector
 from connectors.gcs import GCSConnector
 from connectors.sharepoint import SharePointConnector
@@ -77,6 +82,34 @@ SET_CURSOR = """
 INSERT INTO index_cursors (connector, cursor, updated_at) VALUES (%s, %s, now())
 ON CONFLICT (connector) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = now()
 """
+
+
+LAST_EMBEDDER = """
+SELECT stats->>'embedder' FROM index_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, run_id DESC LIMIT 1
+"""
+
+
+def last_embedder(conn: psycopg.Connection) -> str | None:
+    """The embedder recorded by the most recent completed run, or None on a fresh index."""
+    row = conn.execute(LAST_EMBEDDER).fetchone()
+    return row[0] if row else None
+
+
+def check_embedder(conn: psycopg.Connection, current: str, rebuild: bool) -> None:
+    """Refuse to mix embedders; with `rebuild`, empty the index and the embedding cache so every chunk re-embeds."""
+    if rebuild:
+        conn.execute("TRUNCATE chunks, documents, index_cursors, embedding_cache")
+        conn.commit()
+        return
+    previous = last_embedder(conn)
+    conn.commit()
+    if previous is not None and previous != current:
+        raise SystemExit(
+            f"indexer: the index and embedding cache were built with embedder {previous!r}, but this run uses "
+            f"{current!r}; cached vectors are keyed by chunk text only, so the two would mix. Re-run with "
+            f"--rebuild-embeddings to drop the index and the cache and rebuild with {current!r}, or pass "
+            f"--embedder {previous}."
+        )
 
 
 class Killer:
@@ -331,6 +364,7 @@ def run(
     full_hash: bool = False,
     embedder: str | None = None,
     runs_dir: str | Path | None = None,
+    rebuild_embeddings: bool = False,
 ) -> dict:
     t0 = time.perf_counter()
     started = datetime.now(timezone.utc)
@@ -339,6 +373,7 @@ def run(
         raise SystemExit(f"no source tree at {source} (run python -m corpus.generate)")
     emb = get_embedder(embedder)
     with db.connect(url) as conn:
+        check_embedder(conn, emb.name, rebuild_embeddings)
         ix = Indexer(conn, source, emb, batch=batch, full_hash=full_hash)
         if mode == "auto":
             mode = "delta" if ix.stored_cursors() else "reconcile"
@@ -355,6 +390,7 @@ def run(
             "seconds": round(time.perf_counter() - t0, 3),
             "cursors": ix.stored_cursors(),
             "git_sha": config.git_sha(),
+            "git_dirty": config.git_dirty(),
             "config_hash": config.config_hash(),
             "embedder": emb.name,
         }
@@ -376,8 +412,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--batch", type=int, default=100)
     ap.add_argument("--full-hash", action="store_true", help="reconcile: read and hash every item, ignoring the stat prefilter")
     ap.add_argument("--embedder", default=None, help="hash | fastembed:<model> (default: retrieval.embedding_model)")
+    ap.add_argument(
+        "--rebuild-embeddings", action="store_true",
+        help="drop documents, chunks, cursors and the embedding cache first (required to switch embedders)",
+    )
     args = ap.parse_args(argv)
-    summary = run(args.source, mode=args.mode, batch=args.batch, full_hash=args.full_hash, embedder=args.embedder)
+    try:
+        summary = run(
+            args.source, mode=args.mode, batch=args.batch, full_hash=args.full_hash, embedder=args.embedder,
+            rebuild_embeddings=args.rebuild_embeddings,
+        )
+    except ItemUnreadable as exc:
+        raise SystemExit(f"indexer: unreadable source item, batch not committed: {exc}") from exc
     print(json.dumps(summary))
     return 0
 

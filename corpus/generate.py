@@ -62,10 +62,10 @@ def kind_families(container: str, folder: str) -> list[str]:
     return list(kinds[0][3])
 
 
-def planted_strings() -> tuple[list[str], list[str]]:
+def planted_strings(seed: int) -> tuple[list[str], list[str]]:
     """(values: answer alternates and stale/decoy values; names: bridge entities, units, planted customers)."""
     values: set[str] = set()
-    for q in plantmod.QUESTIONS:
+    for q in plantmod.all_questions(seed):
         for alts in q.answers:
             values.update(alts)
         if q.category != "unanswerable":
@@ -74,8 +74,8 @@ def planted_strings() -> tuple[list[str], list[str]]:
     return sorted(values), sorted(names)
 
 
-def forbidden_regex() -> re.Pattern:
-    values, names = planted_strings()
+def forbidden_regex(seed: int) -> re.Pattern:
+    values, names = planted_strings(seed)
     return re.compile("|".join(re.escape(s) for s in sorted(values + names, key=len, reverse=True)), re.IGNORECASE)
 
 
@@ -90,7 +90,7 @@ def _resolve_acl(acl: list[str], directory: dict) -> list[str]:
 def build_planted(seed: int, directory: dict) -> dict[str, dict]:
     """plant key -> record {key, doc_id, connector, path, meta, body}; independent of scale and --docs."""
     banned_by_key: dict[str, set[str]] = {}
-    for q in plantmod.QUESTIONS:
+    for q in plantmod.all_questions(seed):
         if q.hard_kind == "paraphrase":
             banned_by_key[q.gold[0]] = content_stems(q.question)
         elif q.hard_kind == "bridge":
@@ -98,7 +98,7 @@ def build_planted(seed: int, directory: dict) -> dict[str, dict]:
 
     counters: dict[str, int] = {}
     records: dict[str, dict] = {}
-    for doc in plantmod.DOCS:
+    for doc in plantmod.all_docs(seed):
         spec = textmod.CONTAINERS[doc.container]
         prefix = spec["prefix"]
         counters[prefix] = counters.get(prefix, 0) + 1
@@ -123,7 +123,7 @@ def build_planted(seed: int, directory: dict) -> dict[str, dict]:
             attempt = 0
             while True:
                 canary = canary_for(seed, doc_id, attempt)
-                if not forbidden_regex_cached().search(canary):
+                if not forbidden_regex_cached(seed).search(canary):
                     break
                 attempt += 1
         connector, path = rel_path(doc.container, doc.folder, doc.title, doc_id)
@@ -142,25 +142,30 @@ def build_planted(seed: int, directory: dict) -> dict[str, dict]:
             "key": doc.key, "doc_id": doc_id, "connector": connector, "path": path, "meta": meta,
             "body": render_body(doc.title, paras, canary), "canary": canary, "planted": True,
         }
-    _verify_planted(records)
+    _verify_planted(records, seed)
     return records
 
 
-_FORBIDDEN: re.Pattern | None = None
+_FORBIDDEN: dict[int, re.Pattern] = {}
 
 
-def forbidden_regex_cached() -> re.Pattern:
-    global _FORBIDDEN
-    if _FORBIDDEN is None:
-        _FORBIDDEN = forbidden_regex()
-    return _FORBIDDEN
+def forbidden_regex_cached(seed: int) -> re.Pattern:
+    if seed not in _FORBIDDEN:
+        _FORBIDDEN[seed] = forbidden_regex(seed)
+    return _FORBIDDEN[seed]
 
 
-def _verify_planted(records: dict[str, dict]) -> None:
-    """Answer values live only in their gold docs; bridge entities only in their bridge doc."""
+def _verify_planted(records: dict[str, dict], seed: int) -> None:
+    """Answer values live only in their gold docs; bridge entities only in their bridge doc; each identifier
+    only in its own family member."""
     texts = {k: r["meta"]["title"] + "\n" + r["body"] for k, r in records.items()}
     errors = []
-    for q in plantmod.QUESTIONS:
+    for d in plantmod.identifier_draws(seed):
+        for key, ident in zip(d.keys, d.identifiers):
+            hits = [k for k, t in texts.items() if contains_value(t, ident)]
+            if hits != [key]:
+                errors.append(f"identifier {ident} in planted docs {hits}, expected [{key}]")
+    for q in plantmod.all_questions(seed):
         gold = set(q.gold)
         for alts in q.answers:
             if not any(contains_value(texts[k], a) for k in q.gold for a in alts):
@@ -191,7 +196,7 @@ class FillerContext:
         for u in directory["users"]:
             self.users_by_dept.setdefault(u["dept"], []).append(u["id"])
         self.projects = [g["id"] for g in directory["groups"] if g["id"].startswith("grp-proj-")]
-        self.forbidden = forbidden_regex_cached()
+        self.forbidden = forbidden_regex_cached(seed)
 
     def doc_id(self, i: int) -> tuple[str, str]:
         container = self.schedule[i % len(self.schedule)]

@@ -1,6 +1,7 @@
 """Run the indexer with timers around the embedder and the database, for evidence scripts.
 
     python -m scripts.timed_indexer [--mode auto|delta|reconcile] [--source source] [--batch 100] [--full-hash] [--embedder NAME]
+                                    [--rebuild-embeddings]
 
 Same arguments and behaviour as `python -m indexer.run`; the printed summary gains a `timing` object:
 `model_load_seconds` (building the embedder), `embedding_seconds` (inside `Embedder.embed`), `db_seconds`
@@ -106,10 +107,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--batch", type=int, default=100)
     ap.add_argument("--full-hash", action="store_true")
     ap.add_argument("--embedder", default=None)
+    ap.add_argument("--rebuild-embeddings", action="store_true")
     args = ap.parse_args(argv)
     indexer_run.get_embedder = timed_get_embedder
     db.connect = timed_connect
-    summary = indexer_run.run(args.source, mode=args.mode, batch=args.batch, full_hash=args.full_hash, embedder=args.embedder)
+    summary = indexer_run.run(
+        args.source, mode=args.mode, batch=args.batch, full_hash=args.full_hash, embedder=args.embedder,
+        rebuild_embeddings=args.rebuild_embeddings,
+    )
     summary["timing"] = timing(summary["seconds"])
     print(json.dumps(summary))
     return 0

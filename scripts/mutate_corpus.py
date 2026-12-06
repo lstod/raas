@@ -189,6 +189,23 @@ def _canary(rng: random.Random) -> str:
     return "CNRY-" + "".join(rng.choice("0123456789abcdef") for _ in range(12))
 
 
+def changed_acl(rng: random.Random, current: list[str], group_ids: list[str]) -> list[str]:
+    """A different, non-empty ACL: add one group, or remove exactly one principal when at least two remain.
+
+    `grp-all-staff` is never added or removed, so an all-staff document stays all-staff (its canary rule holds).
+    """
+    current = list(dict.fromkeys(current))
+    addable = [g for g in group_ids if g not in current and g != ALL_STAFF]
+    removable = [p for p in current if p != ALL_STAFF]
+    can_remove = ALL_STAFF not in current and len(removable) >= 2
+    if addable and (not can_remove or rng.random() < 0.5):
+        return current + [rng.choice(addable)]
+    if can_remove:
+        drop = rng.choice(removable)
+        return [p for p in current if p != drop]
+    raise SystemExit(f"cannot change ACL {current}: no group to add and fewer than two principals to remove")
+
+
 # --- mutate -------------------------------------------------------------------------------------------
 def mutate(
     source: str | Path,
@@ -236,13 +253,7 @@ def mutate(
 
     for d in acl_t:
         meta = dict(d["meta"])
-        current = list(meta.get("acl") or [])
-        if ALL_STAFF in current or len(current) <= 1 or rng.random() < 0.5:
-            choices = [g for g in group_ids if g not in current and g != ALL_STAFF]
-            new = current + [rng.choice(choices)]
-        else:
-            removable = [p for p in current if p != ALL_STAFF]
-            new = [p for p in current if p != rng.choice(removable)]
+        new = changed_acl(rng, list(meta.get("acl") or []), group_ids)
         meta["acl"] = new
         write_sidecar(source, d["connector"], d["path"], meta)
         ev = doc_event(source, d["connector"], d["path"], "acl", meta.get("generation"))
