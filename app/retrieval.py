@@ -88,13 +88,24 @@ def _tsquery(conn, query: str) -> str | None:
     return " | ".join("'" + lx.replace("\\", "\\\\").replace("'", "''") + "'" for lx in lexemes)
 
 
+def _vector_settings(conn, candidates: int) -> None:
+    """The SET LOCALs the vector ranker's query runs under (call inside its transaction).
+
+    psycopg prepares a query once a connection has run it 5 times, and Postgres may then reuse a generic plan,
+    which (query vector, principals and LIMIT unknown) sorts the permitted chunks by exact distance instead of
+    scanning HNSW, so hits would depend on the connection's history.
+    """
+    conn.execute("SET LOCAL plan_cache_mode = force_custom_plan")
+    conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+    conn.execute(f"SET LOCAL hnsw.ef_search = {max(100, int(candidates)):d}")
+
+
 def _vector_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter) -> list[str]:
     where, params = _where(principals, exclude_superseded, acl_filter)
     qvec = embed.get_embedder().embed([query])[0]
     params = {**params, "qvec": _vector_literal(qvec), "candidates": int(candidates)}
     with conn.transaction():
-        conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
-        conn.execute(f"SET LOCAL hnsw.ef_search = {max(100, int(candidates)):d}")
+        _vector_settings(conn, candidates)
         rows = conn.execute(VECTOR_SQL.format(where=where), params).fetchall()
     return [r[0] for r in rows]
 

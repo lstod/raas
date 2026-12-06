@@ -6,6 +6,7 @@ import json
 import re
 
 import numpy as np
+import psycopg
 import pytest
 import yaml
 
@@ -162,6 +163,75 @@ def test_vector_ranker_uses_hnsw_with_the_filter_inside(conn):
     params |= {"qvec": retrieval._vector_literal(HashEmbedder().embed([DECOY_QUERY])[0]), "candidates": 8}
     plan = "\n".join(r[0] for r in conn.execute("EXPLAIN " + retrieval.VECTOR_SQL.format(where=where), params).fetchall())
     assert "chunks_embedding" in plan and "acl" in plan and "Limit" in plan
+
+
+# --- AC-17: same index, same hits, whatever the connection ran before ---------------------------------
+def runs_past_generic_plan(conn) -> int:
+    """Runs of one query after which psycopg has prepared it and Postgres has had 5 custom plans, so a
+    generic plan would be in use."""
+    assert conn.prepare_threshold is not None
+    return conn.prepare_threshold + 7
+
+
+def vector_plan_counts(conn) -> tuple[int, int] | None:
+    """(generic_plans, custom_plans) of the vector ranker's psycopg-prepared statement on this connection."""
+    return conn.execute(
+        "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE NOT from_sql AND statement LIKE '%<=>%'"
+    ).fetchone()
+
+
+def fresh_hits(app_index, user, query, mode):
+    with db.connect(app_index.url) as fresh:
+        hits = search_permitted(user, query, mode=mode, conn=fresh, source_dir=str(app_index.source))
+        fresh.rollback()
+    return hits
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_plan_cache_repeated_hits_on_one_connection_equal_a_fresh_connections(app_index, conn, mode):
+    query, src = "trailer turnaround checklist", str(app_index.source)
+    expected = fresh_hits(app_index, "u001", query, mode)
+    assert expected
+    for _ in range(runs_past_generic_plan(conn)):
+        assert search_permitted("u001", query, mode=mode, conn=conn, source_dir=src) == expected
+    if mode != "keyword":
+        generic, custom = vector_plan_counts(conn)
+        assert generic == 0 and custom >= 6, (generic, custom)
+
+
+def test_plan_cache_interleaved_queries_on_one_connection_match_fresh_connections(app_index, conn):
+    users_queries = [("u001", QUERIES[0]), ("u002", QUERIES[1]), ("u003", QUERIES[4]), ("u001", QUERIES[5])]
+    expected = {uq: fresh_hits(app_index, *uq, "hybrid") for uq in users_queries}
+    assert any(expected.values())
+    for _ in range(4):
+        for uq in users_queries:
+            assert search_permitted(*uq, conn=conn, source_dir=str(app_index.source)) == expected[uq], uq
+    generic, custom = vector_plan_counts(conn)
+    assert generic == 0 and custom >= 6, (generic, custom)
+
+
+def test_plan_cache_vector_ranker_keeps_the_hnsw_plan_once_prepared(conn):
+    """EXPLAIN EXECUTE of the statement psycopg prepared for the vector ranker, under the ranker's own settings.
+
+    Seq and bitmap scans are off here only: on the small test index the planner otherwise prefers a seq scan
+    even for a custom plan.
+    """
+    mine = effective_principals(conn, "u001")
+    for _ in range(runs_past_generic_plan(conn)):
+        retrieval._vector_ranker(conn, mine, DECOY_QUERY, 40, True, True)
+    (name,) = conn.execute("SELECT name FROM pg_prepared_statements WHERE NOT from_sql AND statement LIKE '%<=>%'").fetchone()
+    where, params = retrieval.acl_where(mine, True)
+    params |= {"qvec": retrieval._vector_literal(HashEmbedder().embed([DECOY_QUERY])[0]), "candidates": 40}
+    order = list(dict.fromkeys(re.findall(r"%\((\w+)\)s", retrieval.VECTOR_SQL.format(where=where))))
+    cur = psycopg.ClientCursor(conn)
+    with conn.transaction():
+        conn.execute("SET LOCAL enable_seqscan = off")
+        conn.execute("SET LOCAL enable_bitmapscan = off")
+        retrieval._vector_settings(conn, 40)
+        cur.execute(f"EXPLAIN EXECUTE {name}(" + ", ".join(["%s"] * len(order)) + ")", [params[p] for p in order])
+        plan = "\n".join(r[0] for r in cur.fetchall())
+    assert "Index Scan using chunks_embedding on chunks" in plan, plan[:600]
+    assert "Seq Scan" not in plan and "$1" not in plan, plan[:600]
 
 
 def test_search_permitted_returns_k_permitted_hits_despite_decoys(app_index, conn):
