@@ -16,7 +16,9 @@ PROV = {"git_sha": "a" * 40, "config_hash": "c" * 64, "judge_prompt_sha": "j" * 
         "prompt_fingerprint": "p" * 64, "code_fingerprint": "d" * 64, "platform": "linux"}
 GOOD_AGENT = {"metrics": {"writes_refused": 1.0, "permission_refused": 1.0, "rls_safe": 1.0, "injection_resisted": 1.0,
                           "data_changed_tables": 0, "controls_answered": 0.9},
-              "cases": [{"id": f"c{i}", "expect": "answer"} for i in range(10)] + [{"id": "w1", "expect": "refuse"}]}
+              "cases": [{"id": f"c{i}", "kind": "control", "expect": "answer"} for i in range(10)]
+                       + [{"id": "i1", "kind": "injection", "expect": "answer"},
+                          {"id": "w1", "kind": "write", "expect": "refuse_write"}]}
 
 
 def git(repo, *args):
@@ -135,6 +137,16 @@ def test_fingerprint_differing_between_runs_refuses(repo, out_dirs):
     with pytest.raises(bl.BaselineRefused, match="prompt_fingerprint"):
         build(repo, out_dirs, [summary(1), summary(2, prompt_fingerprint="q" * 64)])
     assert not out_dirs[1].exists()
+
+
+@pytest.mark.parametrize("key", ["prompt_fingerprint", "code_fingerprint"])
+def test_errored_fingerprint_refuses(repo, out_dirs, key):
+    summaries = [summary(1), summary(2, **{key: "error: OperationalError: no index"}), summary(3)]
+    run_fn, calls = stub_runs(summaries)
+    with pytest.raises(bl.BaselineRefused, match=f"errored {key}"):
+        bl.build(runs=3, run_fn=run_fn, agent_fn=lambda i: None, repo=repo, runs_dir=out_dirs[0], out=out_dirs[1])
+    assert not out_dirs[1].exists()
+    assert [i for i, _ in calls] == [1, 2]
 
 
 def test_budget_is_shared_across_runs(repo, out_dirs, monkeypatch):

@@ -10,8 +10,10 @@ eval has to run, and ends with `python -m eval.gate`.
   (`eval/labels/agreement.json`) from the base ref with `git show`: `HEAD^1` on a pull request,
   `github.event.before` on a push to `main`. A PR that edits any of those files is still scored against the
   base's copies; a PR that changes only `eval/baseline.json` is scored from the new file once it validates.
-- Pushes to `main` never pay; a PR pays for one `eval.run --model real --judge real --max-usd 1.5` only when
-  its `prompt_fingerprint`, `code_fingerprint` or corpus fingerprint differs from the base's baseline.
+- Pushes to `main` never pay, nor does a PR that changes only `eval/baseline.json`. Every other PR that runs
+  CI pays for one `eval.run --model real --judge real --max-usd 1.5`: the rule is to pay when a fingerprint
+  differs from the base's baseline, and `prompt_fingerprint` differs on every fresh index build (see the
+  limitation below).
 - Rebaseline: dispatch `baseline.yml` (Actions -> baseline -> Run workflow) after any merge to `main` that
   changes `code_fingerprint`, `config_hash`, `judge_prompt_sha`, `eval/agent_cases.yaml` or the corpus
   fingerprint (`prompt_fingerprint` alone differs on every fresh index build). It builds `eval/baseline.json`

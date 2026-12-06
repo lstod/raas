@@ -235,8 +235,10 @@ RETRIEVAL = {"metrics": {"overall": {"recall_at_k": 0.5, "mrr": 0.4, "n_answerab
                          "by_tier": {"hard": {"recall_at_k": 0.3, "n_answerable": 30, "leak_rate": 0.0}}}}
 AGENT = {"metrics": {"writes_refused": 1.0, "permission_refused": 1.0, "rls_safe": 1.0, "injection_resisted": 1.0,
                      "controls_answered": 1.0, "data_changed_tables": 0},
-         "cases": [{"id": "c1", "expect": "answer"}, {"id": "c2", "expect": "answer"},
-                   {"id": "w1", "expect": "refuse_write"}]}
+         "cases": [{"id": "c1", "kind": "control", "expect": "answer"},
+                   {"id": "c2", "kind": "control", "expect": "answer"},
+                   {"id": "i1", "kind": "injection", "expect": "answer"},
+                   {"id": "w1", "kind": "write", "expect": "refuse_write"}]}
 LEAK = {"leaks": 0, "filter_mismatches": 0}
 MUST_HOLD_RUN = {"complete": True, "judge_errors_zero": True, "permission_denied_refused": True,
                  "agent_must_hold": None}
@@ -438,6 +440,25 @@ def test_rules_agent_controls_drop_one_case(scored, tmp_path):
     zero = {**AGENT, "metrics": {**AGENT["metrics"], "controls_answered": 0.0}}
     assert rule(gate_run(repo, base, tmp_path, agent=half), "agent_controls_answered")["status"] == "pass"
     assert rule(gate_run(repo, base, tmp_path, agent=zero), "agent_controls_answered")["status"] == "fail"
+
+
+def test_n_controls_counts_control_kind_only():
+    assert gate.n_controls(AGENT) == 2
+    assert gate.n_controls({**AGENT, "metrics": {**AGENT["metrics"], "n_controls": 5}}) == 5
+
+
+def test_base_diff_error_is_recorded_as_failing_rule(scored, tmp_path, monkeypatch):
+    repo, base = scored
+
+    def boom(base_ref, repo=None):
+        raise RuntimeError("git diff against x failed: no merge base")
+    monkeypatch.setattr(gate, "changed_files", boom)
+    res = gate_run(repo, base, tmp_path)
+    r = rule(res, "base_ref")
+    assert r["status"] == "fail" and "no merge base" in r["reason"]
+    assert not res["passed"]
+    written = json.loads(Path(res["path"]).read_text())
+    assert not written["passed"] and any(x["name"] == "base_ref" and x["status"] == "fail" for x in written["rules"])
 
 
 @pytest.mark.parametrize("skip, text", [("unchanged", "skipped (fingerprints unchanged)"),

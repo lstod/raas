@@ -220,6 +220,7 @@ class Context:
     new_baseline: dict | None = None
     new_baseline_valid: bool | None = None
     new_baseline_reasons: list[str] = field(default_factory=list)
+    base_error: str | None = None
 
 
 def load_context(base_ref: str, corpus_fp: str, repo: str | Path | None = None) -> Context:
@@ -238,7 +239,10 @@ def load_context(base_ref: str, corpus_fp: str, repo: str | Path | None = None) 
         baseline = _parse(read_at(base_sha, BASELINE, repo), "json")
         mode = "baseline" if read_at(base_sha, BASELINE, repo) is not None else "no_baseline"
     ctx = Context(base_ref, base_sha, mode, rules, baseline, agreement)
-    ctx.changed = changed_files(base_sha, repo)
+    try:
+        ctx.changed = changed_files(base_sha, repo)
+    except Exception as exc:  # noqa: BLE001 - recorded as a failing base_ref rule
+        ctx.base_error = f"{type(exc).__name__}: {exc}"
     ctx.gate_config_changed = watched_changes(ctx.changed)
     if mode == "baseline":
         ctx.baseline_valid, ctx.baseline_reasons = validate_baseline(baseline, base_sha, corpus_fp, repo)
@@ -279,7 +283,7 @@ def n_controls(agent: dict | None) -> int | None:
     n = get_path(agent, "metrics.n_controls") or agent.get("n_controls")
     if n:
         return int(n)
-    cases = [c for c in agent.get("cases") or [] if isinstance(c, dict) and c.get("expect") == "answer"]
+    cases = [c for c in agent.get("cases") or [] if isinstance(c, dict) and c.get("kind") == "control"]
     return len(cases) or None
 
 
@@ -443,6 +447,8 @@ def provenance_rules(ctx: Context) -> list[dict]:
     out = []
     if ctx.mode == "invalid_base":
         out.append(_rule("base_ref", "must_hold", "fail", reason=f"base ref {ctx.base_ref} does not resolve"))
+    if ctx.base_error:
+        out.append(_rule("base_ref", "must_hold", "fail", reason=f"diff against {ctx.base_ref}: {ctx.base_error}"))
     if not ctx.rules and ctx.mode != "invalid_base":
         out.append(_rule("gate_rules", "must_hold", "fail", reason=f"no {GATE_YAML} to read rules from"))
     if ctx.mode == "baseline":
