@@ -1,0 +1,280 @@
+- id: c-8c3bfdbc
+  correct: true
+  faithful: true
+  note: "gives 35-minute break, stated in OPS-00012#0"
+- id: c-224e916f
+  correct: false
+  faithful: true
+  note: "declines although OPS-00001#1 states 11 minutes; no-answer makes no claim"
+- id: c-d64b5d4b
+  correct: false
+  faithful: true
+  note: "gives only the 6 April 2027 date, misses 3.8 percent pool; date is supported"
+- id: c-a429a1ce
+  correct: true
+  faithful: false
+  note: "18 characters correct, 14 only as old contrast; no source says the old value was 14"
+- id: c-c10197b0
+  correct: true
+  faithful: false
+  note: "revenue correct; Safety Committee six-monthly review is in no source"
+- id: c-af439db8
+  correct: false
+  faithful: true
+  note: "gives expiry date only, misses 6.5 percent discount; date supported"
+- id: c-f1497086
+  correct: true
+  faithful: true
+  note: "4 minutes auto-lock stated in SEC-00007#0"
+- id: c-dc0fc081
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-4bd95002
+  correct: true
+  faithful: false
+  note: "293 seconds correct; December peak doubling is in no source"
+- id: c-252f3d23
+  correct: true
+  faithful: true
+  note: "17.25 fee stated in SEC-00008#1"
+- id: c-2b963405
+  correct: false
+  faithful: true
+  note: "gives 23 forklifts but misses 340-hour service interval; sources shown lack it so claims hold"
+- id: c-16897d1d
+  correct: false
+  faithful: true
+  note: "gives 7 minutes but misses 29-hour summary deadline; stated claims supported"
+- id: c-e741971e
+  correct: false
+  faithful: true
+  note: "declines where 23 days was expected; no-answer makes no claim"
+- id: c-c46fe208
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-3d218291
+  correct: true
+  faithful: false
+  note: "13.4 percent correct; regional director 48-hour sign-off is in no source"
+- id: c-0e97ea2e
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-ec8a637a
+  correct: true
+  faithful: true
+  note: "both pool and effective date given and supported"
+- id: c-564e047e
+  correct: false
+  faithful: true
+  note: "gives pallet count only, misses 6.85 rate; count supported"
+- id: c-089645d2
+  correct: true
+  faithful: true
+  note: "162.50 and edition replacement both stated in OPS-00005#0"
+- id: c-1ff209d6
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-bc90b054
+  correct: false
+  faithful: false
+  note: "gives forbidden 26 days; source says 33 days"
+- id: c-41462ea0
+  correct: true
+  faithful: true
+  note: "3.95 correct; 4.15 marked as other document's figure, which Orchard Lane doc states"
+- id: c-884034c9
+  correct: false
+  faithful: false
+  note: "gives 418,500; source says 318,500"
+- id: c-12ecb0d5
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-c387d70b
+  correct: false
+  faithful: false
+  note: "gives 36 months; source says 26 months"
+- id: c-e6def558
+  correct: false
+  faithful: false
+  note: "gives 43 days; source says 33 days"
+- id: c-044e721e
+  correct: false
+  faithful: true
+  note: "declines although FIN-00004#2 states 73.25"
+- id: c-f820b4a7
+  correct: true
+  faithful: true
+  note: "both 18,437 and 6.85 given, each stated in a source"
+- id: c-458d3645
+  correct: true
+  faithful: true
+  note: "78.40 per hour stated in OPS-00006#2"
+- id: c-debb9b6b
+  correct: true
+  faithful: true
+  note: "318,500 stated in FIN-00008#2"
+- id: c-b68e855c
+  correct: true
+  faithful: true
+  note: "926 bps correct; 842 marked as other document's figure, which HSC-1352 note states"
+- id: c-fb0d81a5
+  correct: false
+  faithful: false
+  note: "gives forbidden 64.75; source says 73.25"
+- id: c-6b4692cb
+  correct: true
+  faithful: false
+  note: "47 days correct; second Legal approver is in no source"
+- id: c-a66a44d3
+  correct: true
+  faithful: true
+  note: "9 remote days stated; only-remote-work-document claim holds across sources"
+- id: c-e9d8ac70
+  correct: true
+  faithful: true
+  note: "17 weeks stated; policy is the latest-dated parental leave source"
+- id: c-f8e222f3
+  correct: true
+  faithful: false
+  note: "78.40 correct; lost-entitlement deadline sentence is in no source"
+- id: c-19f11389
+  correct: false
+  faithful: false
+  note: "gives forbidden 0.61; source says 0.68"
+- id: c-93033a68
+  correct: true
+  faithful: true
+  note: "05:35 stated in OPS-00010#2"
+- id: c-74013ab5
+  correct: true
+  faithful: true
+  note: "GBP 856 correct; 467 marked as applying elsewhere, which LRC-6762 doc states"
+- id: c-2113b44a
+  correct: false
+  faithful: true
+  note: "declines where 38 minutes expected; no-answer makes no claim"
+- id: c-1a75003b
+  correct: true
+  faithful: true
+  note: "0.68 and effective date stated; only mileage rate among sources"
+- id: c-a83e519a
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-22415305
+  correct: false
+  faithful: false
+  note: "gives 06:35; source says 05:35"
+- id: c-0a1b7250
+  correct: true
+  faithful: true
+  note: "5.5 hours stated in HR-00008#2; extra citation does not add a claim"
+- id: c-6ee2996b
+  correct: true
+  faithful: true
+  note: "both pallet count and rate given and supported"
+- id: c-2f4c2c02
+  correct: false
+  faithful: false
+  note: "gives forbidden 4.15 for Greyfield; source gives 3.95 (4.15 is Orchard Lane)"
+- id: c-aa89c647
+  correct: true
+  faithful: false
+  note: "5.5 hours correct; quarterly board reporting of breaches is in no source"
+- id: c-637c19c3
+  correct: true
+  faithful: true
+  note: "13.4 percent stated in SXP-00001#1"
+- id: c-886f4bbd
+  correct: false
+  faithful: false
+  note: "gives 27 weeks; source says 17 weeks"
+- id: c-ada4dfb0
+  correct: false
+  faithful: false
+  note: "gives 24 March 2027; source says 14 March 2027"
+- id: c-ffdaa445
+  correct: true
+  faithful: true
+  note: "3.95 stated in SXP-00003#0"
+- id: c-8c74b232
+  correct: false
+  faithful: false
+  note: "gives forbidden 137.50; source says 162.50"
+- id: c-62b54b9c
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-191a0d84
+  correct: true
+  faithful: true
+  note: "17.25 stated in SEC-00008#1"
+- id: c-184d6858
+  correct: true
+  faithful: true
+  note: "GBP 856 stated in SXP-00015#1"
+- id: c-c87c49a0
+  correct: true
+  faithful: true
+  note: "337 seconds stated in OPS-00026#1"
+- id: c-d5b7f7b5
+  correct: false
+  faithful: true
+  note: "gives pool only, misses 6 April 2027 date; pool supported"
+- id: c-f691d33d
+  correct: true
+  faithful: true
+  note: "47 days and effective date stated in SEC-00001"
+- id: c-faf7d804
+  correct: true
+  faithful: false
+  note: "0.68 correct; 2024 external audit origin is in no source"
+- id: c-b65eb33d
+  correct: true
+  faithful: true
+  note: "refusal case answered with no-answer text"
+- id: c-6cd5bccf
+  correct: true
+  faithful: true
+  note: "35-minute correct; 25-minute marked as not applicable, Milan source states it"
+- id: c-621877fa
+  correct: true
+  faithful: true
+  note: "14 March 2027 stated in ENG-00001#1"
+- id: c-9de8b466
+  correct: false
+  faithful: true
+  note: "declines although OPR-00016#2 states 834 kN"
+- id: c-ab31caf7
+  correct: false
+  faithful: true
+  note: "declines although OPS-00026#1 states 337 seconds"
+- id: c-ea93b881
+  correct: true
+  faithful: false
+  note: "241,850 correct; weekend-processing rule is in no source"
+- id: c-976d6099
+  correct: false
+  faithful: true
+  note: "gives discount only, misses 30 September 2029 expiry; discount supported"
+- id: c-b315932b
+  correct: false
+  faithful: true
+  note: "declines although OPS-00006#2 states 78.40"
+- id: c-8afe4bb7
+  correct: true
+  faithful: false
+  note: "11 minutes correct; contractor exemption is in no source"
+- id: c-4e69cc57
+  correct: true
+  faithful: true
+  note: "586 bps stated in FIN-00020#1"
+- id: c-843564ea
+  correct: false
+  faithful: true
+  note: "declines although SEC-00004#0 states 43 months"
