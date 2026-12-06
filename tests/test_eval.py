@@ -199,6 +199,40 @@ def test_judge_malformed_then_valid_retries_once(tmp_path):
     assert len(fake.requests) == 2
 
 
+PROSE_THEN_JSON = ('The answer is the no-answer text and the sources lack the expected fact, so it is not correct '
+                   'but makes no claim.\n\n{"correct": false, "faithful": true, "reason": "no-answer text"}')
+
+
+def test_judge_prose_then_json_is_quoted_back_on_the_retry(tmp_path):
+    fake = FakeModel("scripted", [PROSE_THEN_JSON, VALID])
+    item = judge_item(answer=NO_ANSWER)
+    with provider.using(fake), calllog.bind(tmp_path), calllog.question("q-1"):
+        v = judge_mod.judge_one(item)
+    assert v == {"correct": True, "faithful": False, "reason": "missing source", "judge_error": None, "attempts": 2}
+    rows = call_rows(tmp_path)
+    assert [(r["purpose"], r["attempt"]) for r in rows] == [("judge", 1), ("judge", 2)]
+    assert rows[0]["raw_text"] == PROSE_THEN_JSON
+    first, retry = fake.requests
+    assert first["messages"] == judge_mod.build_messages(item)
+    assert retry["purpose"] == "judge" and retry["system"] == first["system"]
+    assert retry["messages"][:1] == first["messages"]
+    assert retry["messages"][1:] == [
+        {"role": "assistant", "content": [{"type": "text", "text": PROSE_THEN_JSON}]},
+        {"role": "user", "content": [{"type": "text", "text": judge_mod.RETRY_INSTRUCTION}]},
+    ]
+    for needle in ("exactly one JSON object", "correct", "faithful", "reason", "nothing else"):
+        assert needle in judge_mod.RETRY_INSTRUCTION
+
+
+def test_judge_prose_then_json_twice_is_a_judge_error():
+    fake = FakeModel("scripted", [PROSE_THEN_JSON, PROSE_THEN_JSON])
+    with provider.using(fake):
+        v = judge_mod.judge_one(judge_item(answer=NO_ANSWER))
+    assert v == {"correct": None, "faithful": None, "reason": "",
+                 "judge_error": "malformed: reply is not a bare JSON object", "attempts": 2}
+    assert len(fake.requests) == 2
+
+
 @pytest.mark.parametrize("reply", [
     '```json\n{"correct": true, "faithful": true, "reason": "x"}\n```',
     '{"correct": "true", "faithful": true, "reason": "x"}',
@@ -228,9 +262,11 @@ def test_judge_malformed_twice_is_a_judge_error_never_a_pass():
 
 
 def test_judge_failed_call_is_retried_then_a_judge_error():
-    with provider.using(FakeModel("scripted", [RuntimeError("overloaded"), RuntimeError("overloaded")])):
+    fake = FakeModel("scripted", [RuntimeError("overloaded"), RuntimeError("overloaded")])
+    with provider.using(fake):
         v = judge_mod.judge_one(judge_item())
     assert v["judge_error"] and "overloaded" in v["judge_error"] and v["correct"] is None
+    assert fake.requests[1]["messages"] == fake.requests[0]["messages"]        # nothing to quote back
 
 
 def test_judge_prompt_sha_is_the_file_sha():

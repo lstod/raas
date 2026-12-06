@@ -3,8 +3,9 @@
 `judge_one(item)` calls `provider.complete(purpose="judge", ...)` through the module attribute (so the eval
 call log sees it), with the system prompt `config/prompts/judge.md`. The reply must be exactly one JSON
 object with the keys `correct`, `faithful` (JSON booleans) and `reason` (a string), with no code fence. A
-malformed reply or a failed call is retried once (`ATTEMPT` = 2); a second failure is a `judge_error`, which
-never counts as a pass.
+malformed reply or a failed call is retried once (`ATTEMPT` = 2); the retry after a malformed reply quotes it
+back with a correction, and the strict parse is the same. A second failure is a `judge_error`, which never
+counts as a pass.
 
 `FakeJudge` is an offline provider backend for `--judge fake`: `correct` = string match, `faithful` = every
 cited chunk id was shown. `Router` dispatches calls by `purpose` to a fake or a lazily built real backend.
@@ -39,6 +40,8 @@ from eval.labels import agreement
 JUDGE_PROMPT = config.CONFIG_DIR / "prompts" / "judge.md"
 VERDICT_KEYS = frozenset({"correct", "faithful", "reason"})
 MAX_ATTEMPTS = 2
+RETRY_INSTRUCTION = ("Your reply must be exactly one JSON object with the keys correct, faithful and reason, and "
+                     "nothing else: no text before or after it, no code fence.")
 
 
 class JudgeParseError(ValueError):
@@ -90,20 +93,33 @@ def parse_verdict(text: str) -> dict:
     return obj
 
 
+def retry_messages(messages: list[dict], malformed: str) -> list[dict]:
+    """The conversation for the retry after a malformed reply: that reply as the assistant turn, then a correction."""
+    return [*messages,
+            {"role": "assistant", "content": [{"type": "text", "text": malformed}]},
+            {"role": "user", "content": [{"type": "text", "text": RETRY_INSTRUCTION}]}]
+
+
 def judge_one(item: dict) -> dict:
-    """`{correct, faithful, reason, judge_error, attempts}`; on a judge error `correct`/`faithful` are None."""
+    """`{correct, faithful, reason, judge_error, attempts}`; on a judge error `correct`/`faithful` are None.
+
+    A malformed reply is quoted back on the retry (`retry_messages`); a failed call resends the same messages.
+    """
     system, messages = judge_prompt(), build_messages(item)
-    error = None
+    request, error = messages, None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         token = calllog.ATTEMPT.set(attempt)
+        reply = None
         try:
-            resp = provider.complete(purpose="judge", system=system, messages=messages)
-            verdict = parse_verdict(resp.text)
+            reply = provider.complete(purpose="judge", system=system, messages=request).text
+            verdict = parse_verdict(reply)
             return {**verdict, "judge_error": None, "attempts": attempt}
         except JudgeParseError as exc:
             error = f"malformed: {exc}"
+            request = retry_messages(messages, reply.strip()) if (reply or "").strip() else messages
         except Exception as exc:                       # a failed call is never a pass either
             error = f"{type(exc).__name__}: {exc}"
+            request = messages
         finally:
             calllog.ATTEMPT.reset(token)
     return {"correct": None, "faithful": None, "reason": "", "judge_error": error, "attempts": MAX_ATTEMPTS}

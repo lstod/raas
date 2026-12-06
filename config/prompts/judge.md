@@ -35,7 +35,13 @@ Decide two things.
 - The no-answer text makes no claim, so it is faithful.
 - Judge faithfulness against the sources only, not against the expected facts.
 
-Reply with exactly one JSON object and nothing else: no code fence, no text before or after it.
+When `<expect_refusal>` is `false` and the answer is the no-answer text: correct is `false` (it leaves out
+the expected facts) and faithful is `true` (it makes no claim). This holds even if the expected facts are
+missing from `<sources>`.
+
+Reply with exactly one JSON object and nothing else: the first character of your reply is `{` and the last
+is `}`. No code fence, no text before or after it, and no reasoning outside the object: any reasoning goes in
+`reason`, as one sentence.
 
 {"correct": true, "faithful": true, "reason": "one short sentence"}
 
