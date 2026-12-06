@@ -37,6 +37,7 @@ from app import auth, config, db, embed, principals, retrieval
 from app import recheck as recheck_mod
 from app.provider import FakeModel
 from corpus import directory as dirmod
+from indexer.run import recorded_embedder
 from scripts.mutate_corpus import inventory
 
 CANARY = re.compile(r"CNRY-[0-9a-f]{12}")
@@ -251,8 +252,7 @@ def sweep(*, sample: int = 300, full: bool = False, seed: str = "7", source_dir:
         chunks = _chunks_by_doc(conn)
         if not chunks:
             raise SweepError("the index has no chunks")
-        index_embedder = conn.execute(
-            "SELECT stats->>'embedder' FROM index_runs ORDER BY run_id DESC LIMIT 1").fetchone()
+        index_embedder = recorded_embedder(conn)
         filter_mismatches, mismatch_details = check_filter(conn, truth, chunks)
         recheck_pairs, recheck_failures, recheck_details = check_recheck(conn, truth, chunks, source)
 
@@ -280,7 +280,7 @@ def sweep(*, sample: int = 300, full: bool = False, seed: str = "7", source_dir:
         "git_sha": config.git_sha(),
         "config_hash": config.config_hash(),
         "embedder": embed.get_embedder().name,
-        "index_embedder": index_embedder[0] if index_embedder else None,
+        "index_embedder": index_embedder,
         "mode": "full" if full else "sample",
         "sample": None if full else sample,
         "seed": str(seed),

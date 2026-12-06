@@ -1,7 +1,10 @@
 """Timed permission revocation demo (spec §4 Timing demo) -> docs/evidence/permission-timing.json.
 
-    python -m scripts.permission_timing [--source source] [--db raas_timing] [--cache .cache/embeddings.npz]
+    python -m scripts.permission_timing [--source DIR] [--db raas_timing] [--cache .cache/embeddings.npz]
                                         [--embedder NAME] [--out PATH] [--timeout 60] [--keep-db]
+
+The cache file is exported (if missing) and imported under the run's embedder name, so a file exported before
+cache files named their embedder still imports, and a file naming another embedder is refused.
 
 Works on a copy of the source tree and a separate database (built warm from the embedding cache), never on
 the canonical source or `raas`. Picks two non-planted SharePoint documents outside any `supersedes` pair:
@@ -45,9 +48,9 @@ SEED = 7
 
 
 def guard(source: Path, copy_dir: Path, dbname: str) -> None:
-    canonical = (config.ROOT / "source").resolve()
+    canonical = {(config.ROOT / "source").resolve(), config.source_dir().resolve(), source.resolve()}
     resolved = copy_dir.resolve()
-    if resolved == canonical or resolved.is_relative_to(canonical) or resolved == source.resolve():
+    if any(resolved == c or resolved.is_relative_to(c) for c in canonical):
         raise SystemExit(f"refusing to run on the canonical source ({resolved})")
     if dbname in PROTECTED_DATABASES:
         raise SystemExit(f"refusing to use database {dbname!r}")
@@ -157,8 +160,8 @@ def run(args) -> int:
         if embedder_name != "hash":
             cache = Path(args.cache)
             if not cache.exists():
-                export_cache(cache)
-            cache_rows = import_cache(cache, url)
+                export_cache(cache, embedder=embedder_name)
+            cache_rows = import_cache(cache, url, embedder=embedder_name)
         build = ev.run_indexer(work, url, embedder=args.embedder)
 
         with db.connect(url) as conn:
@@ -236,7 +239,7 @@ def run(args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m scripts.permission_timing", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--source", default=str(config.ROOT / "source"))
+    ap.add_argument("--source", default=str(config.source_dir()), help="source tree (default RAAS_SOURCE_DIR, else source.dir)")
     ap.add_argument("--db", default="raas_timing")
     ap.add_argument("--cache", default=str(CACHE_PATH), help="embedding cache .npz (exported from the main db if missing)")
     ap.add_argument("--embedder", default=None, help="hash | fastembed:<model> (default: retrieval.embedding_model)")
