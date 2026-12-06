@@ -1,0 +1,12 @@
+# Everything the assistant's behaviour depends on. config_hash() covers this file and every prompt
+# file it names; index runs, answers, eval runs, baselines and tool-call logs record it.
+
+corpus:
+  seed: 7
+
+retrieval:
+  embedding_model: "fastembed:sentence-transformers/all-MiniLM-L6-v2"
+
+chunking:
+  target_tokens: 150        # estimated as ceil(words * 1.35)
+  max_tokens: 200
