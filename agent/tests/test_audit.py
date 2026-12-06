@@ -10,6 +10,7 @@ import pytest
 
 from app import audit, config
 from app.audit import AuditUnavailable
+from app.main import AGENT_UNAVAILABLE
 
 SPEC_COLUMNS = {
     "call_id", "run_id", "user_id", "tool", "args", "status", "decision", "row_count", "doc_ids", "latency_ms",
@@ -305,7 +306,7 @@ def test_api_agent_503_when_audit_unavailable_and_tool_not_run(api_env, director
                                 headers=_bearer(sample_users["sales_na"]))
             finally:
                 conn.execute("ALTER TABLE audit.tool_calls_renamed RENAME TO tool_calls")
-    assert r.status_code == 503
+    assert r.status_code == 503 and r.json() == {"detail": AGENT_UNAVAILABLE}
     assert executed == []
     assert len(fake.requests) == 1
 
@@ -332,3 +333,57 @@ def test_api_starts_when_the_audit_table_is_missing(api_env, directory_source) -
                 assert client.get("/healthz").status_code == 200
         finally:
             conn.execute("ALTER TABLE audit.tool_calls_renamed RENAME TO tool_calls")
+
+
+def _db_now(url: str):
+    with psycopg.connect(url) as conn:
+        return conn.execute("SELECT clock_timestamp()").fetchone()[0]
+
+
+def test_api_agent_login_failure_is_503_and_audited_error(api_env, directory_source, sample_users,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    user = sample_users["sales_na"]
+    since = _db_now(api_env)
+    monkeypatch.setenv("RAAS_SQL_SECRET", "2" * 64)   # a valid secret, but not the one the roles were seeded with
+    client, fake = _client(directory_source, [COUNT_SQL, "never sent"])
+    with client:
+        r = client.post("/agent", json={"message": "How many products?"}, headers=_bearer(user))
+    assert r.status_code == 503 and r.json() == {"detail": AGENT_UNAVAILABLE}
+    assert f"u_{user}" not in r.text and "2" * 32 not in r.text
+    assert len(fake.requests) == 1
+    with psycopg.connect(api_env) as conn:
+        rows = conn.execute("SELECT status, decision FROM audit.tool_calls WHERE user_id = %s AND started_at >= %s",
+                            (user, since)).fetchall()
+    assert rows == [("error", "sql_unavailable")]
+
+
+@pytest.mark.parametrize("secret", [None, "x" * 31])
+def test_api_agent_without_sql_secret_is_503_before_any_tool(api_env, directory_source, sample_users,
+                                                             monkeypatch: pytest.MonkeyPatch, secret) -> None:
+    from agent import sql_exec
+
+    executed: list[str] = []
+    monkeypatch.setattr(sql_exec, "run_sql", lambda *a, **kw: executed.append("run_sql") or {})
+    since = _db_now(api_env)
+    if secret is None:
+        monkeypatch.delenv("RAAS_SQL_SECRET")
+    else:
+        monkeypatch.setenv("RAAS_SQL_SECRET", secret)
+    client, fake = _client(directory_source, [COUNT_SQL, "never sent"])
+    with client:   # the app still starts
+        assert client.get("/healthz").status_code == 200
+        r = client.post("/agent", json={"message": "How many products?"}, headers=_bearer(sample_users["sales_na"]))
+    assert r.status_code == 503 and r.json() == {"detail": AGENT_UNAVAILABLE}
+    assert executed == [] and fake.requests == []
+    with psycopg.connect(api_env) as conn:
+        assert conn.execute("SELECT count(*) FROM audit.tool_calls WHERE started_at >= %s", (since,)).fetchone()[0] == 0
+
+
+def test_api_503_detail_is_neutral() -> None:
+    assert "no tool" not in AGENT_UNAVAILABLE and "audit" not in AGENT_UNAVAILABLE
+
+
+def test_log_line_with_unknown_key_raises_and_writes_nothing(audit_db: str) -> None:
+    with pytest.raises(ValueError):
+        audit._append({"event": "started", "call_id": "x", "rows": [[1]]})
+    assert _lines() == []

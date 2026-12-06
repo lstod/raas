@@ -55,18 +55,20 @@ def limits() -> tuple[int, int, float]:
             float(config.get("sql.cancel_grace_s", 1)))
 
 
+class SqlLoginUnavailable(RuntimeError):
+    """The user's database session couldn't be opened (failed login, SQLSTATE class 28, or no server): an
+    operational fault, not a decision on the query."""
+
+
 def _decision_for(sqlstate: str | None) -> str:
-    if sqlstate in SQLSTATE_DECISIONS:
-        return SQLSTATE_DECISIONS[sqlstate]
-    if sqlstate and sqlstate.startswith("28"):
-        return PERMISSION_DENIED  # no usable database identity for this user
-    return INVALID
+    return SQLSTATE_DECISIONS.get(sqlstate, INVALID)
 
 
 def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool = False,
             row_cap: int | None = None, timeout_ms: int | None = None, cancel_grace_s: float | None = None,
             server_timeout_ms: int | None = None) -> ExecResult:
-    """Run one query as `u_<user_id>`. Never raises for database errors; refuses (raises) without the secret."""
+    """Run one query as `u_<user_id>`. Never raises for query errors; raises `roles.SecretMissing` without the
+    secret and `SqlLoginUnavailable` when the login itself fails."""
     cap, default_timeout, default_grace = limits()
     cap = cap if row_cap is None else row_cap
     timeout_ms = default_timeout if timeout_ms is None else timeout_ms
@@ -76,14 +78,17 @@ def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool 
 
     try:
         conn = psycopg.connect(login, autocommit=True, connect_timeout=5)
-    except psycopg.Error as e:
-        return ExecResult(_decision_for(e.sqlstate), GENERIC_ERROR, sqlstate=e.sqlstate)
+    except psycopg.Error:
+        # psycopg reports connection failures without a SQLSTATE, so a failed login (class 28) can't be told
+        # apart from an unreachable server here; neither is a decision on the query.
+        raise SqlLoginUnavailable("database login failed for the requesting user") from None
 
     result = ExecResult(ALLOWED, "database: allowed")
     timer: threading.Timer | None = None
     try:
         conn.execute("BEGIN READ ONLY")
         conn.execute(pgsql.SQL("SET LOCAL statement_timeout = {}").format(pgsql.Literal(int(server_timeout_ms))))
+        conn.execute(pgsql.SQL("SET LOCAL search_path = {}").format(pgsql.Identifier(grants.SCHEMA)))
         if want_scope:
             result.regions, result.full_access, result.operations = conn.execute(
                 "SELECT biz.my_regions(), biz.full_access(), biz.has_group_role('g_grp_operations')"

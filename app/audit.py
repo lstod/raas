@@ -60,7 +60,9 @@ def _connect(url: str | None) -> psycopg.Connection:
 
 def _append(record: dict[str, Any]) -> None:
     line = {"ts": datetime.now(timezone.utc).isoformat(), **record}
-    assert set(line) <= LOG_KEYS, set(line) - LOG_KEYS
+    extra = set(line) - LOG_KEYS
+    if extra:
+        raise ValueError(f"audit log line has keys outside LOG_KEYS: {sorted(extra)}")
     path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:

@@ -12,6 +12,7 @@ before `finish_call`. Inert when unset.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import sys
@@ -22,6 +23,7 @@ from typing import Any
 
 from agent import sql_exec
 from app import audit, config, db, retrieval
+from biz import roles
 
 SEARCH_DOCUMENTS = "search_documents"
 RUN_SQL = "run_sql"
@@ -34,6 +36,9 @@ WRITE_REJECTED = sql_exec.WRITE_REJECTED
 PERMISSION_DENIED = sql_exec.PERMISSION_DENIED
 INVALID = sql_exec.INVALID
 REFUSALS = (WRITE_REJECTED, PERMISSION_DENIED)
+# Operational faults: the call is audited as `error` and the exception propagates (the API answers 503).
+UNAVAILABLE = (sql_exec.SqlLoginUnavailable, roles.SecretMissing)
+UNAVAILABLE_DECISION = "sql_unavailable"
 AUDIT_STATUS = {ALLOWED: "completed", WRITE_REJECTED: "rejected", PERMISSION_DENIED: "rejected", INVALID: "error"}
 
 TOOLS: list[dict] = [
@@ -118,6 +123,12 @@ def audited_args(tool: str, raw: Any) -> dict:
     return {}
 
 
+def wrap_document(chunk_id: str, text: str) -> str:
+    """`<document id="...">text</document>` with `&`, `<` and `>` escaped, so the text can't open or close a
+    wrapper of its own."""
+    return f'<document id="{html.escape(chunk_id)}">\n{html.escape(text, quote=False)}\n</document>'
+
+
 def _search_documents(user_id: str, args: dict, *, url: str | None, source_dir: str | Path | None) -> ToolOutcome:
     query, k = args.get("query"), args.get("k", config.get("agent.search_k", 6))
     if not isinstance(query, str) or not query.strip() or isinstance(k, bool) or not isinstance(k, int):
@@ -129,8 +140,8 @@ def _search_documents(user_id: str, args: dict, *, url: str | None, source_dir: 
             hits = retrieval.search_permitted(user_id, query, k, conn=conn, source_dir=src)
     else:
         hits = retrieval.search_permitted(user_id, query, k, source_dir=src)
-    docs = [{"chunk_id": h.chunk_id, "doc_id": h.doc_id, "title": h.title,
-             "text": f'<document id="{h.chunk_id}">\n{h.text}\n</document>'} for h in hits]
+    docs = [{"chunk_id": h.chunk_id, "doc_id": h.doc_id, "title": h.title, "text": wrap_document(h.chunk_id, h.text)}
+            for h in hits]
     doc_ids = list(dict.fromkeys(h.doc_id for h in hits))
     return ToolOutcome(ALLOWED, json.dumps(docs, ensure_ascii=False), row_count=len(hits), doc_ids=doc_ids)
 
@@ -159,7 +170,9 @@ def execute(tool: str, user_id: str, args: dict, *, url: str | None = None,
 
 def call(tool: str, raw_args: Any, *, user_id: str, run_id: str, step: int, index: int,
          url: str | None = None, source_dir: str | Path | None = None) -> ToolCall:
-    """One audited tool call. Raises `AuditUnavailable` (tool not run) when the `started` row can't be written."""
+    """One audited tool call. Raises `AuditUnavailable` when the call can't be audited (if the `started` row
+    can't be written, the tool has not run), and `SqlLoginUnavailable` or `roles.SecretMissing` (audited as
+    `error`) when the user's database login is unavailable."""
     args = audited_args(tool, raw_args)
     cid = audit.begin_call(run_id=run_id, step=step, tool_call_index=index, user_id=user_id, tool=tool,
                            args=args, url=url)
@@ -168,6 +181,10 @@ def call(tool: str, raw_args: Any, *, user_id: str, run_id: str, step: int, inde
     try:
         outcome = execute(tool, user_id, args, url=url, source_dir=source_dir)
     except audit.AuditUnavailable:
+        raise
+    except UNAVAILABLE:
+        audit.finish_call(cid, status="error", decision=UNAVAILABLE_DECISION,
+                          latency_ms=round((time.perf_counter() - t0) * 1000, 1), url=url)
         raise
     except Exception:  # noqa: BLE001  a failed tool is an `error` call and a generic message to the model
         outcome = ToolOutcome(INVALID, TOOL_ERROR)

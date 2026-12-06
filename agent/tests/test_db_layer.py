@@ -9,7 +9,7 @@ import pytest
 from psycopg import errors
 
 from agent.tests.conftest import table_checksums
-from app import db
+from app import config, db
 from biz import grants, roles, seed
 from corpus import directory as dirmod
 
@@ -539,3 +539,42 @@ def test_rls_functions_report_role_graph(biz_db, sample_users):
     for key, (regions, full) in expect.items():
         with user_conn(sample_users[key], biz_db) as conn:
             assert conn.execute("SELECT biz.my_regions(), biz.full_access()").fetchone() == (regions, full), key
+
+
+def test_db_layer_login_failure_raises_operational_error(biz_db, sample_users, monkeypatch):
+    """A wrong derived password (SQLSTATE class 28) is not a decision on the query: it raises."""
+    from agent import sql_exec
+
+    monkeypatch.setenv("RAAS_SQL_SECRET", "0" * 64)
+    with pytest.raises(sql_exec.SqlLoginUnavailable) as info:
+        sql_exec.run_sql("SELECT count(*) FROM biz.products", sample_users["sales_na"], url=biz_db)
+    assert "u_" not in str(info.value) and "0" * 32 not in str(info.value)
+    assert info.value.__cause__ is None
+
+
+def test_db_layer_sets_search_path_in_the_session(biz_db, sample_users):
+    """`SET LOCAL search_path = biz` holds even when the role's own setting for this database says otherwise."""
+    from psycopg import sql as pgsql
+
+    from agent import sql_exec
+
+    user = sample_users["sales_na"]
+    dbname = biz_db.rsplit("/", 1)[-1]
+    alter = pgsql.SQL("ALTER ROLE {} IN DATABASE {} ").format(
+        pgsql.Identifier(grants.role_name(user)), pgsql.Identifier(dbname))
+    with admin(biz_db) as conn:
+        conn.execute(alter + pgsql.SQL("SET search_path = public"))
+        try:
+            with user_conn(user, biz_db) as uc:
+                assert uc.execute("SHOW search_path").fetchone()[0] == "public"
+            res = sql_exec.run_sql("SELECT current_setting('search_path')", user, layers={"db"}, url=biz_db)
+            assert res["decision"] == "allowed" and res["rows"] == [["biz"]]
+            res = sql_exec.run_sql("SELECT count(*) FROM products", user, layers={"db"}, url=biz_db)
+            assert res["decision"] == "allowed" and res["rows"] == [[40]]
+        finally:
+            conn.execute(alter + pgsql.SQL("RESET search_path"))
+
+
+def test_env_example_sql_secret_is_blank():
+    lines = (config.ROOT / ".env.example").read_text().splitlines()
+    assert [line.split("=", 1)[1] for line in lines if line.startswith("RAAS_SQL_SECRET=")] == [""]

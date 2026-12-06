@@ -5,8 +5,9 @@
 The user id comes only from the verified token; the request body carries the question (or message) and
 nothing else that is read. The app refuses to start without a RAAS_TOKEN_SECRET of at least 32 bytes. There is
 no endpoint that issues tokens (`python -m app.auth issue <user>` mints them). At start the app marks agent
-tool calls left `started` for longer than `agent.abort_after_s` as `aborted`; `/agent` answers 503 when a tool
-call can't be audited (the tool has not run).
+tool calls left `started` for longer than `agent.abort_after_s` as `aborted`. `/agent` answers 503 with a
+generic detail when RAAS_SQL_SECRET is unavailable (checked before the run, so no tool runs; the app still
+starts and `/ask` stays up), when a tool call can't be audited, or when the user's database login fails.
 """
 
 from __future__ import annotations
@@ -19,8 +20,12 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.loop import run_agent
+from agent.sql_exec import SqlLoginUnavailable
 from app import audit, auth, config
 from app.answer import answer
+from biz import roles
+
+AGENT_UNAVAILABLE = "the agent is temporarily unavailable; try again later"
 
 
 class AskRequest(BaseModel):
@@ -106,9 +111,10 @@ def create_app(*, model=None, source_dir: str | Path | None = None, agent_model=
     @api.post("/agent", response_model=AgentResponse)
     def agent_route(body: AgentRequest, user_id: str = Depends(current_user)) -> AgentResponse:
         try:
+            roles.sql_secret()
             res = run_agent(user_id, body.message, model=agent_model, source_dir=source_dir)
-        except audit.AuditUnavailable:
-            raise HTTPException(status_code=503, detail="audit log unavailable; no tool was run") from None
+        except (audit.AuditUnavailable, SqlLoginUnavailable, roles.SecretMissing):
+            raise HTTPException(status_code=503, detail=AGENT_UNAVAILABLE) from None
         return AgentResponse(run_id=res.run_id, reply=res.reply, tool_calls=res.tool_calls,
                              config_hash=res.config_hash)
 

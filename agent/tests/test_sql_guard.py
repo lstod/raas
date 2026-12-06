@@ -138,6 +138,15 @@ DENIED_CASES: list[tuple[str, str]] = [
     ("function", "SELECT biz.my_regions()"),
     ("function", "SELECT pg_catalog.count(*) FROM orders"),
     ("function", "SELECT current_user"),
+    ("function", "SELECT current_role"),
+    ("function", "SELECT session_user"),
+    ("function", "SELECT user"),
+    ("function", "SELECT USER"),
+    ("function", "SELECT system_user"),
+    ("function", "SELECT current_schema"),
+    ("function", "SELECT current_catalog"),
+    ("function", "SELECT name FROM products WHERE name = current_role"),
+    ("function", "SELECT count(*) FROM orders GROUP BY user"),
     ("function", "SELECT * FROM generate_series(1, 10)"),
     ("function", "SELECT count(*) FROM orders WHERE pg_sleep(1) IS NOT NULL"),
     ("function", "SELECT * FROM orders o JOIN LATERAL lower('x') l ON true"),
@@ -235,6 +244,19 @@ def test_writes_rejected(family: str, sql: str) -> None:
 def test_permission_denied(kind: str, sql: str) -> None:
     result = sql_guard.parse_check(sql)
     assert result.decision == PERMISSION_DENIED, (sql, result)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT user_id FROM orders",
+    "SELECT o.user FROM orders o",
+    'SELECT "user" FROM orders',
+    "SELECT o.current_role, o.session_user FROM orders o",
+    "SELECT username, current_user_id FROM orders",
+    "SELECT name AS user_name FROM products",
+])
+def test_session_keyword_rule_does_not_match_real_columns(sql: str) -> None:
+    """Only unquoted, unqualified session keywords are denied; qualified, quoted or longer names are columns."""
+    assert sql_guard.parse_check(sql).decision == ALLOWED, sql
 
 
 @pytest.mark.parametrize("sql", INVALID_CASES)

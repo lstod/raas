@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -96,15 +95,6 @@ def _pct(samples: list[float], q: float) -> float:
     return round(float(np.percentile(samples, q)), 2)
 
 
-def _git_dirty() -> bool | None:
-    try:
-        out = subprocess.run(["git", "status", "--porcelain"], cwd=config.ROOT, capture_output=True, text=True,
-                             check=True).stdout
-        return bool(out.strip())
-    except (OSError, subprocess.CalledProcessError):
-        return None
-
-
 def time_pair(sql: str, user_id: str, url: str, runs: int) -> dict:
     sql_exec.run_sql(sql, user_id, url=url)
     samples: list[float] = []
@@ -180,7 +170,7 @@ def main(argv: list[str] | None = None) -> Path:
         "notes": NOTES,
         "host": ev.host_info(),
         "git_sha": config.git_sha(),
-        "git_dirty": _git_dirty(),
+        "git_dirty": config.git_dirty(),
         "config_hash": config.config_hash(),
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }

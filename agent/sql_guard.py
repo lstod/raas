@@ -78,6 +78,11 @@ ALLOWED_FUNCTIONS = _cls(
     "And", "Or", "Xor", "Case", "If", "Exists", "Array", "Collate", "RegexpLike", "RegexpILike",
 )
 
+# SQL-standard session functions written without parentheses; sqlglot parses some of them as plain columns.
+SESSION_KEYWORDS = frozenset({
+    "current_user", "current_role", "session_user", "user", "system_user", "current_schema", "current_catalog",
+})
+
 _T = exp.DataType.Type
 ALLOWED_CAST_TYPES = frozenset(
     getattr(_T, n) for n in (
@@ -102,6 +107,14 @@ def _function_name(node: exp.Func) -> str:
         this = node.this
         return (this.this if isinstance(this, exp.Identifier) else str(this)).lower()
     return node.sql_name().lower()
+
+
+def _is_session_keyword(column: exp.Column) -> bool:
+    """An unquoted, unqualified name Postgres reads as a session function (`user`, `current_role`, ...) even
+    though sqlglot parses it as a column. Quoted (`"user"`) and qualified (`t.user`) names are real columns."""
+    ident = column.this
+    return (not column.args.get("table") and isinstance(ident, exp.Identifier) and not ident.quoted
+            and ident.this.lower() in SESSION_KEYWORDS)
 
 
 def _is_write_function(name: str) -> bool:
@@ -246,6 +259,8 @@ def _analyse(stmts: list[exp.Expression], n_leads: int, lead_write: str | None) 
     if outside:
         return _deny("relation outside biz: " + ", ".join(sorted(set(outside))))
     for node in stmt.walk():
+        if isinstance(node, exp.Column) and _is_session_keyword(node):
+            return _deny(f"function not allowed ({node.name.lower()})")
         if isinstance(node, exp.Func) and not (
             isinstance(node, exp.AggFunc) or type(node) in ALLOWED_FUNCTIONS
         ):
