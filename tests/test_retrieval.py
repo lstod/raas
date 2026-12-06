@@ -171,7 +171,7 @@ def test_search_permitted_returns_k_permitted_hits_despite_decoys(app_index, con
         assert len(hits) == 8 and not any(h.doc_id == "SEC-90001" for h in hits)
 
 
-# --- AC-16: IDF keyword ranker ------------------------------------------------------------------------
+# --- AC-3: keyword ranking guards (against any future ranker that uses corpus statistics) ---------------
 RARE_QUERY = "zirconyx plover marsh"
 
 
@@ -192,66 +192,41 @@ def plant_chunks(conn, doc_id: str, acl: list[str], texts: dict[int, str], title
         )
 
 
-def plant_rare_term_fixture(conn, user="u001"):
-    """12 chunks repeating the common lexemes 20 times each, one chunk with the rare lexeme once."""
+def plant_user_chunks(conn, user="u001"):
+    """13 chunks the user can open that match RARE_QUERY with differing ts_rank_cd."""
     common = {n: " ".join(["plover marsh"] * 20) + " survey" for n in range(12)}
     plant_chunks(conn, "TST-90001", [user], {**common, 12: "zirconyx sighted near the plover hide"})
-    return "TST-90001#12"
 
 
-def ts_rank_cd_order(conn, principals, query, limit):
-    """The pre-IDF keyword order: ts_rank_cd DESC, chunk_id over the same permitted matches."""
+def keyword_rows(conn, principals, query, candidates):
+    """(chunk_id, ts_rank_cd) in the keyword ranker's order, from the production KEYWORD_SQL."""
     where, params = retrieval.acl_where(principals, True)
-    params |= {"tsq": retrieval._tsquery(conn, query), "lim": limit}
-    sql = (f"SELECT chunk_id FROM chunks WHERE chunks.tsv @@ %(tsq)s::tsquery AND {where} "
-           "ORDER BY ts_rank_cd(chunks.tsv, %(tsq)s::tsquery) DESC, chunk_id LIMIT %(lim)s")
-    return [r[0] for r in conn.execute(sql, params).fetchall()]
-
-
-def test_keyword_ranker_returns_nothing_when_no_chunk_is_permitted(conn):
-    plant_rare_term_fixture(conn, user="u-nobody")
-    rec = RecordingConn(conn)
-    assert retrieval._keyword_rows(rec, ["u-other"], RARE_QUERY, 10, True, True) == []
-    assert len(rec.calls) == 2  # lexemes, then N/df; N == 0 stops before the ranking query
-
-
-def test_keyword_rare_lexeme_beats_repeated_common_lexemes(conn):
-    rare = plant_rare_term_fixture(conn)
-    mine = effective_principals(conn, "u001")
-    old = ts_rank_cd_order(conn, mine, RARE_QUERY, 12)
-    assert len(old) == 12 and rare not in old and all(c.startswith("TST-90001#") for c in old)
-    ranked = retrieval._keyword_ranker(conn, mine, RARE_QUERY, 8, True, True)
-    assert ranked[0] == rare
-    assert _rank(conn, mine, RARE_QUERY, "keyword", 8)[0][0] == rare
+    params |= {"tsq": retrieval._tsquery(conn, query), "candidates": candidates}
+    return [tuple(r) for r in conn.execute(retrieval.KEYWORD_SQL.format(where=where), params).fetchall()]
 
 
 def test_keyword_ranking_ignores_chunks_the_user_cannot_open(conn):
-    plant_rare_term_fixture(conn)
+    """Forbidden chunks full of the query's lexemes leave the user's keyword ids, order and scores unchanged."""
+    plant_user_chunks(conn)
     mine = effective_principals(conn, "u001")
     queries = QUERIES + [RARE_QUERY]
-    before = {q: retrieval._keyword_rows(conn, mine, q, 40, True, True) for q in queries}
+    before = {q: keyword_rows(conn, mine, q, 40) for q in queries}
     assert all(before.values())
-    lexemes = retrieval._lexemes(conn, RARE_QUERY)
-    where, params = retrieval._where(mine, True, False)
-    params |= {"tsq": retrieval._or_query(lexemes)}
-    params |= {f"lx{i}": retrieval._quote_lexeme(lx) for i, lx in enumerate(lexemes)}
-    stats_sql, _ = retrieval._keyword_sql(where, len(lexemes))
-    global_before = conn.execute(stats_sql, params).fetchone()
     with conn.transaction(force_rollback=True):
         forbidden = " ".join(["zirconyx"] * 30 + QUERIES)
         assert "grp-secret-x" not in mine
         plant_chunks(conn, "SEC-90002", ["grp-secret-x"], {n: forbidden for n in range(60)})
-        after = {q: retrieval._keyword_rows(conn, mine, q, 40, True, True) for q in queries}
+        assert any(c.startswith("SEC-90002#") for c in retrieval._keyword_ranker(conn, mine, RARE_QUERY, 40, True, False))
+        after = {q: keyword_rows(conn, mine, q, 40) for q in queries}
         assert after == before
-        # Control: counted over every chunk, the rare lexeme is now common and the user's order would change.
-        assert conn.execute(stats_sql, params).fetchone() != global_before
-        unfiltered = retrieval._keyword_ranker(conn, mine, RARE_QUERY, 500, True, False)
-        permitted = [c for c, _, _ in before[RARE_QUERY]]
-        assert [c for c in unfiltered if c in set(permitted)] != permitted
-    assert retrieval._keyword_rows(conn, mine, RARE_QUERY, 40, True, True) == before[RARE_QUERY]
+        assert {q: retrieval._keyword_ranker(conn, mine, q, 40, True, True) for q in queries} == {
+            q: [c for c, _ in rows] for q, rows in before.items()
+        }
+    assert keyword_rows(conn, mine, RARE_QUERY, 40) == before[RARE_QUERY]
 
 
-def test_keyword_equal_scores_fall_to_ts_rank_cd_then_chunk_id(conn):
+def test_keyword_order_is_ts_rank_cd_then_chunk_id_and_deterministic(conn):
+    """Equal scores fall to chunk_id, and repeated runs return identical ids, order and scores."""
     query = "zirconyx plover"
     # Same query lexemes in every chunk; #1 repeats them (higher ts_rank_cd); #2 and #0 are identical text.
     plant_chunks(conn, "TST-90002", ["u001"], {
@@ -260,42 +235,13 @@ def test_keyword_equal_scores_fall_to_ts_rank_cd_then_chunk_id(conn):
         0: "zirconyx seen by a plover watcher",
     })
     mine = effective_principals(conn, "u001")
-    rows = retrieval._keyword_rows(conn, mine, query, 10, True, True)
-    assert [c for c, _, _ in rows] == ["TST-90002#1", "TST-90002#0", "TST-90002#2"]
-    assert len({s for _, s, _ in rows}) == 1
-    assert rows[0][2] > rows[1][2] == rows[2][2]
+    rows = keyword_rows(conn, mine, query, 10)
+    assert [c for c, _ in rows] == ["TST-90002#1", "TST-90002#0", "TST-90002#2"]
+    assert rows[0][1] > rows[1][1] == rows[2][1]
     for _ in range(3):
-        assert retrieval._keyword_rows(conn, mine, query, 10, True, True) == rows
+        assert keyword_rows(conn, mine, query, 10) == rows
+        assert retrieval._keyword_ranker(conn, mine, query, 10, True, True) == [c for c, _ in rows]
         assert _rank(conn, mine, query, "keyword", 10) == _rank(conn, mine, query, "keyword", 10)
-
-
-class RecordingConn:
-    def __init__(self, conn):
-        self.conn, self.calls = conn, []
-
-    def execute(self, sql, params=None):
-        self.calls.append((sql, params))
-        return self.conn.execute(sql, params)
-
-
-def test_keyword_sql_binds_user_text_as_params(conn):
-    query = "o'brien's \\zirconyx & (kestrel | !budget) <-> 'quote' :* a:b"
-    mine = effective_principals(conn, "u001")
-    rec = RecordingConn(conn)
-    retrieval._keyword_ranker(rec, mine, query, 10, True, True)
-    lexemes = retrieval._lexemes(conn, query)
-    where, _ = retrieval.acl_where(mine, True)
-    stats_sql, rank_sql = retrieval._keyword_sql(where, len(lexemes))
-    assert [sql for sql, _ in rec.calls] == [retrieval.LEXEMES_SQL, stats_sql, rank_sql]
-    for sql in (stats_sql, rank_sql):
-        assert "'" not in sql and "\\" not in sql and "<->" not in sql and ":*" not in sql
-        assert not any(word in sql for word in ("brien", "zirconyx", "kestrel", "budget", "quot"))
-    params = rec.calls[-1][1]
-    assert [params[f"lx{i}"] for i in range(len(lexemes))] == [retrieval._quote_lexeme(lx) for lx in lexemes]
-    assert all(isinstance(params[f"w{i}"], float) for i in range(len(lexemes)))
-    for nasty in ["o'b\\x", "a & b", "x:*", "!y <-> z"]:
-        quoted = retrieval._quote_lexeme(nasty)
-        assert conn.execute("SELECT numnode(%s::tsquery)", (quoted,)).fetchone()[0] == 1
 
 
 # --- AC-4: each layer alone ---------------------------------------------------------------------------
