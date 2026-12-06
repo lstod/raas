@@ -119,10 +119,39 @@ def _fake_connect(*a, **kw):
     yield _FakeConn()
 
 
+@pytest.fixture
+def force_generic_plans(monkeypatch):
+    """The plan-cache defect put back: the vector ranker's query runs under plan_cache_mode = force_generic_plan."""
+    original = rmod.retrieval._vector_settings
+
+    def settings(conn, candidates):
+        original(conn, candidates)
+        conn.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+
+    monkeypatch.setattr(rmod.retrieval, "_vector_settings", settings)
+
+
+def spy_vector_plans(monkeypatch) -> list[tuple[int, int]]:
+    """(generic, custom) plans of the prepared vector statements, read where the run reads `vector_generic_plans`,
+    so a 0 can be told apart from a statement that was never prepared."""
+    seen = []
+    original = rmod.vector_generic_plans
+
+    def spy(conn):
+        rows = conn.execute("SELECT statement, custom_plans FROM pg_prepared_statements", prepare=False).fetchall()
+        generic = original(conn)
+        seen.append((generic, sum(c for s, c in rows if "<=>" in s)))
+        return generic
+
+    monkeypatch.setattr(rmod, "vector_generic_plans", spy)
+    return seen
+
+
 def test_output_records_every_provenance_field(source, stub_search, monkeypatch, tmp_path, hash_query_embedder):
     qfile = tmp_path / "questions.yaml"
     qfile.write_text(yaml.safe_dump(QUESTIONS))
     monkeypatch.setattr(rmod.db, "connect", _fake_connect)
+    monkeypatch.setattr(rmod, "vector_generic_plans", lambda conn: 0)
     out = tmp_path / "out" / "retrieval.json"
     assert rmod.main(["--mode", "vector", "--k", "5", "--database", "raas_x", "--source", str(source),
                       "--questions", str(qfile), "--out", str(out)]) == 0
@@ -130,6 +159,7 @@ def test_output_records_every_provenance_field(source, stub_search, monkeypatch,
     assert PROVENANCE <= set(data)
     assert data["mode"] == "vector" and data["k"] == 5 and data["database"] == "raas_x"
     assert data["embedder"] == "hash" and data["source_dir"] == str(source) and data["complete"] is True
+    assert data["vector_generic_plans"] == 0
     assert len(data["corpus_fingerprint"]) == 64 and isinstance(data["host"], dict)
     assert {"overall", "by_category", "by_tier"} <= set(data["metrics"])
     assert len(data["questions"]) == len(QUESTIONS)
@@ -158,7 +188,8 @@ def test_module_uses_only_the_public_search():
     assert "recheck=" not in text.replace(" ", "")
 
 
-def test_end_to_end_on_a_built_index(tmp_path, hash_query_embedder):
+def test_end_to_end_on_a_built_index(tmp_path, hash_query_embedder, monkeypatch):
+    plans = spy_vector_plans(monkeypatch)
     built = eval_support.build_index("eval", tmp_path)
     try:
         qfile = tmp_path / "questions.yaml"
@@ -172,6 +203,22 @@ def test_end_to_end_on_a_built_index(tmp_path, hash_query_embedder):
         assert o["recall_at_k"] == 1.0 and o["leak_rate"] == 0.0 and o["stale_rate"] == 0.0
         assert o["p50_ms"] is not None and o["p95_ms"] >= o["p50_ms"]
         assert data["metrics"]["by_tier"]["hard"]["n_answerable"] == 2
+        assert data["vector_generic_plans"] == 0
+        [(generic, custom)] = plans
+        assert generic == 0 and custom >= 1, plans             # the vector statement was prepared and re-planned
+    finally:
+        eval_support.drop_index("eval")
+
+
+def test_vector_generic_plans_counts_a_forced_generic_plan(tmp_path, hash_query_embedder, force_generic_plans):
+    built = eval_support.build_index("eval", tmp_path)
+    try:
+        qfile = tmp_path / "questions.yaml"
+        qfile.write_text(yaml.safe_dump(eval_support.mini_questions()))
+        out = tmp_path / "retrieval.json"
+        assert rmod.main(["--database", built.database, "--source", str(built.source), "--questions", str(qfile),
+                          "--out", str(out)]) == 0
+        assert json.loads(out.read_text())["vector_generic_plans"] > 0
     finally:
         eval_support.drop_index("eval")
 
@@ -247,24 +294,58 @@ def test_separation_cli_runs_four_settings_on_one_connection_and_exits_1_naming_
 
     monkeypatch.setattr(cmod.db, "connect", connect)
     monkeypatch.setattr(cmod.rmod, "evaluate", evaluate)
+    generic_conns = []
+    monkeypatch.setattr(cmod.rmod, "vector_generic_plans", lambda conn: generic_conns.append(id(conn)) or 0)
     qfile = tmp_path / "questions.yaml"
     qfile.write_text(yaml.safe_dump(QUESTIONS))
     out = tmp_path / "cmp.json"
     assert cmod.main(["--source", str(source), "--questions", str(qfile), "--out", str(out)]) == 1
-    assert "vector_k8" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "vector_k8" in err and "vector_generic_plans" not in err
     assert [(m, k) for m, k, _, _ in seen] == list(cmod.SETTINGS.values())
     assert len(connections) == 1 and len({c for _, _, c, _ in seen}) == 1 and len({t for *_, t in seen}) == 1
+    assert generic_conns == [seen[0][2]]
     data = json.loads(out.read_text())
     assert set(data["settings"]) == set(cmod.SETTINGS)
     assert PROVENANCE <= set(data)
+    assert data["vector_generic_plans"] == 0
     for s in data["settings"].values():
         assert {"overall", "by_category", "by_tier"} <= set(s["metrics"])
     assert data["separation"]["failing"] == ["vector_k8"]
 
 
-def test_separation_end_to_end_on_a_built_index(tmp_path, hash_query_embedder):
+def test_separation_cli_exits_1_when_the_vector_ranker_used_a_generic_plan(
+        source, monkeypatch, tmp_path, hash_query_embedder, capsys):
     from eval import compare_retrieval as cmod
 
+    @contextmanager
+    def connect(*a, **kw):
+        yield _FakeConn()
+
+    recalled = {("hybrid", 8): {"h0", "h1"}, ("keyword", 8): set(), ("vector", 8): {"h0"}, ("hybrid", 3): {"h0"}}
+
+    def evaluate(questions, *, mode, k, conn, source, truth=None):
+        rows = setting_rows(recalled[(mode, k)])
+        return {"mode": mode, "k": k, "n_questions": len(rows), "metrics": rmod.metrics(
+            [{**r, "asker": "u001", "retrieved_doc_ids": [], "any_gold": False, "first_gold_rank": None,
+              "stale": False, "leaked_doc_ids": [], "ms": 1.0} for r in rows]), "questions": rows}
+
+    monkeypatch.setattr(cmod.db, "connect", connect)
+    monkeypatch.setattr(cmod.rmod, "evaluate", evaluate)
+    monkeypatch.setattr(cmod.rmod, "vector_generic_plans", lambda conn: 3)
+    qfile = tmp_path / "questions.yaml"
+    qfile.write_text(yaml.safe_dump(QUESTIONS))
+    out = tmp_path / "cmp.json"
+    assert cmod.main(["--source", str(source), "--questions", str(qfile), "--out", str(out)]) == 1
+    assert "vector_generic_plans is 3" in capsys.readouterr().err
+    data = json.loads(out.read_text())
+    assert data["separation"]["separates"] is True and data["vector_generic_plans"] == 3
+
+
+def test_separation_end_to_end_on_a_built_index(tmp_path, hash_query_embedder, monkeypatch, capsys):
+    from eval import compare_retrieval as cmod
+
+    plans = spy_vector_plans(monkeypatch)
     built = eval_support.build_index("eval", tmp_path)
     try:
         qfile = tmp_path / "questions.yaml"
@@ -277,5 +358,25 @@ def test_separation_end_to_end_on_a_built_index(tmp_path, hash_query_embedder):
         assert data["separation"]["n_hard"] == 2
         assert data["settings"]["hybrid_k8"]["metrics"]["by_tier"]["hard"]["recall_at_k"] == 1.0
         assert "hybrid_k8" in data["separation"]["failing"]          # the tiny tree is easy by design
+        assert data["vector_generic_plans"] == 0 and "vector_generic_plans" not in capsys.readouterr().err
+        [(generic, custom)] = plans
+        assert generic == 0 and custom >= 1, plans
+    finally:
+        eval_support.drop_index("eval")
+
+
+def test_separation_end_to_end_records_a_forced_generic_plan(tmp_path, hash_query_embedder, force_generic_plans,
+                                                              capsys):
+    from eval import compare_retrieval as cmod
+
+    built = eval_support.build_index("eval", tmp_path)
+    try:
+        qfile = tmp_path / "questions.yaml"
+        qfile.write_text(yaml.safe_dump(eval_support.mini_questions()))
+        out = tmp_path / "cmp.json"
+        assert cmod.main(["--database", built.database, "--source", str(built.source), "--questions", str(qfile),
+                          "--out", str(out)]) == 1
+        generic = json.loads(out.read_text())["vector_generic_plans"]
+        assert generic > 0 and f"vector_generic_plans is {generic}" in capsys.readouterr().err
     finally:
         eval_support.drop_index("eval")

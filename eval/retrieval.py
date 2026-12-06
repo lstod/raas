@@ -11,6 +11,8 @@ filter and source recheck both on). Per category, per tier and overall:
 - `stale_rate` over `superseded` questions: a hit whose doc is in a gold doc's `supersedes` chain.
 - `leak_rate` over all questions: a hit whose doc the asker can't open per `source/` (fail closed).
 - `p50_ms`, `p95_ms` of the `search_permitted` call.
+
+The output also records `vector_generic_plans` for the run's connection (must be 0).
 """
 
 from __future__ import annotations
@@ -122,6 +124,18 @@ def database_url(database: str | None) -> str:
     return db.with_database(config.database_url(), database)
 
 
+def vector_generic_plans(conn) -> int:
+    """Generic plans Postgres has used for the vector ranker's prepared statement on `conn` (0 when unprepared).
+
+    Read at the end of a run on the connection the run used: a generic plan does exact search instead of
+    HNSW, so any value above 0 means hits depended on the connection's history. Every prepared statement with
+    pgvector's distance operator counts, so a reformatted ranker query can't slip past the match; the
+    statement is filtered in Python so this query never matches itself.
+    """
+    rows = conn.execute("SELECT statement, generic_plans FROM pg_prepared_statements", prepare=False).fetchall()
+    return sum(int(generic or 0) for statement, generic in rows if "<=>" in statement)
+
+
 def index_embedder(conn) -> str | None:
     try:
         row = conn.execute("SELECT stats->>'embedder' FROM index_runs ORDER BY run_id DESC LIMIT 1").fetchone()
@@ -130,13 +144,15 @@ def index_embedder(conn) -> str | None:
     return row[0] if row else None
 
 
-def record(result: dict, *, url: str, source: Path, questions_path: Path | None, idx_embedder: str | None) -> dict:
+def record(result: dict, *, url: str, source: Path, questions_path: Path | None, idx_embedder: str | None,
+           generic_plans: int) -> dict:
     """`result` plus every §4 provenance field."""
     return {
         "mode": result["mode"],
         "k": result["k"],
         **provenance(url, source, embed.get_embedder().name),
         "index_embedder": idx_embedder,
+        "vector_generic_plans": generic_plans,
         "corpus_fingerprint": corpus_fingerprint(source, questions_path),
         "questions_path": str(questions_path or config.ROOT / "eval" / "questions.yaml"),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -166,8 +182,9 @@ def run(*, mode: str = "hybrid", k: int = 8, database: str | None = None, source
     url = database_url(database)
     with db.connect(url, autocommit=True) as conn:
         result = evaluate(questions, mode=mode, k=k, conn=conn, source=source)
+        generic = vector_generic_plans(conn)
         idx = index_embedder(conn)
-    data = record(result, url=url, source=source, questions_path=qpath, idx_embedder=idx)
+    data = record(result, url=url, source=source, questions_path=qpath, idx_embedder=idx, generic_plans=generic)
     data["path"] = str(write_json(Path(out) if out else default_out(), data))
     return data
 
@@ -177,7 +194,7 @@ def brief(data: dict) -> dict:
     hard = data["metrics"]["by_tier"].get("hard", {})
     return {"mode": data["mode"], "k": data["k"], "recall_at_k": o["recall_at_k"], "hard_recall_at_k": hard.get("recall_at_k"),
             "mrr": o["mrr"], "stale_rate": o["stale_rate"], "leak_rate": o["leak_rate"], "p95_ms": o["p95_ms"],
-            "path": data.get("path")}
+            "vector_generic_plans": data["vector_generic_plans"], "path": data.get("path")}
 
 
 def main(argv: list[str] | None = None) -> int:

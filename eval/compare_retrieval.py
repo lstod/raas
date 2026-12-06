@@ -7,7 +7,9 @@ Runs the retrieval eval for hybrid k=8, keyword-only k=8, vector-only k=8 and hy
 `separation`: `hard_recall_hybrid8` and, per weaker setting, its hard-tier recall and `margin_questions` =
 (hard questions fully recalled by hybrid k=8) - (hard questions fully recalled by that setting);
 `separates = hard_recall_hybrid8 < 1.0 and every margin_questions >= 1`. Exits 1 naming the failing settings
-when `separates` is false (a corpus-indexer finding, never patched here by tuning retrieval).
+when `separates` is false (a corpus-indexer finding, never patched here by tuning retrieval). Also records
+`vector_generic_plans` for the shared connection and exits 1 when it is not 0 (the measurement then depended on
+the connection's history).
 """
 
 from __future__ import annotations
@@ -83,10 +85,12 @@ def run(*, database: str | None = None, source_dir: str | Path | None = None,
     url = rmod.database_url(database)
     with db.connect(url, autocommit=True) as conn:
         results = compare(questions, conn=conn, source=source)
+        generic = rmod.vector_generic_plans(conn)
         idx = rmod.index_embedder(conn)
     data = {
         **provenance(url, source, embed.get_embedder().name),
         "index_embedder": idx,
+        "vector_generic_plans": generic,
         "corpus_fingerprint": corpus_fingerprint(source, qpath),
         "n_questions": len(questions),
         "settings": {
@@ -109,12 +113,17 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     data = run(database=args.database, source_dir=args.source, questions_path=args.questions, out=args.out)
     sep = data["separation"]
-    print(json.dumps({"separation": sep, "path": data["path"]}))
+    print(json.dumps({"separation": sep, "vector_generic_plans": data["vector_generic_plans"], "path": data["path"]}))
+    code = 0
+    if data["vector_generic_plans"] != 0:
+        print(f"vector_generic_plans is {data['vector_generic_plans']}, not 0: the vector ranker used a cached generic "
+              "plan, so this measurement depends on connection history", file=sys.stderr)
+        code = 1
     if not sep["separates"]:
         print(f"separation fails for: {', '.join(sep['failing'])} (report to corpus-indexer; do not tune retrieval)",
               file=sys.stderr)
-        return 1
-    return 0
+        code = 1
+    return code
 
 
 if __name__ == "__main__":
