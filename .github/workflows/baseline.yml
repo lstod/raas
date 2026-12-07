@@ -106,10 +106,26 @@ jobs:
       - name: eval.retrieval
         run: uv run python -m eval.retrieval
 
-      - name: eval.baseline
+      - name: paid runs, one fresh index build each
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: uv run python -m eval.baseline --runs 3 --max-usd 4.5
+        run: |
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          for i in 1 2 3; do
+            if [ "$i" -gt 1 ]; then
+              uv run python -m scripts.fresh_db
+              uv run python -m scripts.embedding_cache import
+              uv run python -m indexer.run
+              uv run python -m biz.seed
+            fi
+            uv run python -m eval.run --model real --judge real --max-usd 1.5 --run-id "baseline-$stamp-$i"
+            uv run python -m agent.live_eval --max-usd 0.3 || echo "agent.live_eval exited $? (must-holds checked below)"
+          done
+
+      - name: eval.baseline
+        run: >-
+          uv run python -m eval.baseline --runs 3
+          --from-runs 'runs/eval-baseline-*/summary.json' --agent 'runs/agent-*.json'
 
       - name: upload baseline
         if: always()
@@ -117,6 +133,17 @@ jobs:
         with:
           name: baseline
           path: eval/baseline.json
+          if-no-files-found: warn
+
+      - name: upload baseline-results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-results
+          path: |
+            runs/eval-*/summary.json
+            runs/eval-*/results.jsonl
+            runs/agent-*.json
           if-no-files-found: warn
 
       - name: upload costs

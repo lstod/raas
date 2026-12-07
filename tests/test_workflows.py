@@ -193,7 +193,8 @@ def test_ci_gate_last_with_env_and_artifacts(ci):
     assert all("run" not in s for s in after)                        # the gate is the last step that runs code
     results = upload(ci, "gate-results")
     assert results["with"]["path"].split() == ["runs/gate-*.json", "runs/eval-*/summary.json",
-                                               "runs/retrieval-*.json", "runs/leak-*.json", "runs/agent-*.json"]
+                                               "runs/eval-*/results.jsonl", "runs/retrieval-*.json",
+                                               "runs/leak-*.json", "runs/agent-*.json"]
     i_costs = steps(ci).index(upload(ci, "costs"))
     assert find(ci, run="eval.run")[0] < i_costs < i_gate
 
@@ -210,13 +211,27 @@ def test_baseline_trigger_checkout_and_job(baseline):
 def test_baseline_steps_and_artifacts(baseline):
     i_seed, _ = find(baseline, name="biz.seed")
     i_ret, _ = find(baseline, run="eval.retrieval")
+    i_paid, paid = find(baseline, name="paid runs, one fresh index build each")
     i_base, base = find(baseline, run="eval.baseline")
-    assert "--runs 3 --max-usd 4.5" in base["run"]
-    assert base["env"] == {"ANTHROPIC_API_KEY": "${{ secrets.ANTHROPIC_API_KEY }}"}
-    assert i_seed < i_ret < i_base
+    assert i_seed < i_ret < i_paid < i_base
+    assert paid["env"] == {"ANTHROPIC_API_KEY": "${{ secrets.ANTHROPIC_API_KEY }}"} and "env" not in base
+    script = [line.strip() for line in paid["run"].splitlines()]
+    assert "for i in 1 2 3; do" in script and 'if [ "$i" -gt 1 ]; then' in script
+    rebuild = script[script.index('if [ "$i" -gt 1 ]; then') + 1:script.index("fi")]
+    assert rebuild == ["uv run python -m scripts.fresh_db", "uv run python -m scripts.embedding_cache import",
+                       "uv run python -m indexer.run", "uv run python -m biz.seed"]
+    assert any(line.startswith("uv run python -m eval.run --model real --judge real --max-usd 1.5 --run-id "
+                               '"baseline-$stamp-$i"') for line in script)
+    assert any(line.startswith("uv run python -m agent.live_eval --max-usd 0.3") for line in script)
+    assert base["run"].split() == ["uv", "run", "python", "-m", "eval.baseline", "--runs", "3", "--from-runs",
+                                   "'runs/eval-baseline-*/summary.json'", "--agent", "'runs/agent-*.json'"]
     art = upload(baseline, "baseline")
     assert art["if"] == "always()" and art["with"]["path"] == "eval/baseline.json"
     assert steps(baseline).index(art) > i_base
+    results = upload(baseline, "baseline-results")
+    assert results["if"] == "always()"
+    assert results["with"]["path"].split() == ["runs/eval-*/summary.json", "runs/eval-*/results.jsonl",
+                                               "runs/agent-*.json"]
 
 
 def full_sweep_step(wf: dict) -> dict | None:
@@ -230,7 +245,7 @@ def test_baseline_full_leak_sweep_is_bounded(baseline):
     if step is None:
         pytest.skip("no full leak sweep step")
     assert step["timeout-minutes"] == 45 and step["continue-on-error"] is True
-    assert steps(baseline).index(step) < find(baseline, run="eval.baseline")[0]
+    assert steps(baseline).index(step) < find(baseline, name="paid runs, one fresh index build each")[0]
 
 
 def test_baseline_full_leak_sweep_matches_the_timing_rule(baseline):

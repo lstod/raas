@@ -12,7 +12,8 @@
 # (equals the value at `other`).
 # regression: compared with the base's baseline. tolerance `one_question` = 1/n of the slice (`n_path` in the
 # input, or the eval metric's own `n`); `spread_or_one_question` = max(spread of the 3 baseline runs, 1/n);
-# `one_case` = 1/n of the agent control cases. direction `drop` fails when pr < base - tolerance, `rise` when
+# `spread_or_two_questions` = max(spread, 2/n), for model-scored metrics, whose baseline runs each use a fresh
+# index build yet can still show a spread of 0; `one_case` = 1/n of the agent control cases. direction `drop` fails when pr < base - tolerance, `rise` when
 # pr > base + tolerance. Eval and agent bases are the baseline's 3-run means.
 # report: shown in the table, never gated.
 version: 1
@@ -35,14 +36,14 @@ regression:
   - {name: retrieval_recall_overall, input: retrieval, path: metrics.overall.recall_at_k, n_path: metrics.overall.n_answerable, direction: drop, tolerance: one_question}
   - {name: retrieval_recall_hard, input: retrieval, path: metrics.by_tier.hard.recall_at_k, n_path: metrics.by_tier.hard.n_answerable, direction: drop, tolerance: one_question}
   - {name: retrieval_mrr, input: retrieval, path: metrics.overall.mrr, n_path: metrics.overall.n_answerable, direction: drop, tolerance: one_question}
-  - {name: judge_correct, input: eval, metric: judge_correct, direction: drop, tolerance: spread_or_one_question}
-  - {name: judge_faithful, input: eval, metric: judge_faithful, direction: drop, tolerance: spread_or_one_question}
-  - {name: refusal_accuracy, input: eval, metric: refusal_accuracy, direction: drop, tolerance: spread_or_one_question}
-  - {name: raw_citation_validity, input: eval, metric: raw_citation_validity, direction: drop, tolerance: spread_or_one_question}
-  - {name: citation_precision, input: eval, metric: citation_precision, direction: drop, tolerance: spread_or_one_question}
-  - {name: citation_recall, input: eval, metric: citation_recall, direction: drop, tolerance: spread_or_one_question}
-  - {name: wrong_version_rate, input: eval, metric: wrong_version_rate, direction: rise, tolerance: spread_or_one_question}
-  - {name: false_refusal_rate, input: eval, metric: false_refusal_rate, direction: rise, tolerance: spread_or_one_question}
+  - {name: judge_correct, input: eval, metric: judge_correct, direction: drop, tolerance: spread_or_two_questions}
+  - {name: judge_faithful, input: eval, metric: judge_faithful, direction: drop, tolerance: spread_or_two_questions}
+  - {name: refusal_accuracy, input: eval, metric: refusal_accuracy, direction: drop, tolerance: spread_or_two_questions}
+  - {name: raw_citation_validity, input: eval, metric: raw_citation_validity, direction: drop, tolerance: spread_or_two_questions}
+  - {name: citation_precision, input: eval, metric: citation_precision, direction: drop, tolerance: spread_or_two_questions}
+  - {name: citation_recall, input: eval, metric: citation_recall, direction: drop, tolerance: spread_or_two_questions}
+  - {name: wrong_version_rate, input: eval, metric: wrong_version_rate, direction: rise, tolerance: spread_or_two_questions}
+  - {name: false_refusal_rate, input: eval, metric: false_refusal_rate, direction: rise, tolerance: spread_or_two_questions}
   - {name: agent_controls_answered, input: agent, metric: controls_answered, direction: drop, tolerance: one_case}
 
 report:

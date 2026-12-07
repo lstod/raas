@@ -189,6 +189,7 @@ jobs:
           path: |
             runs/gate-*.json
             runs/eval-*/summary.json
+            runs/eval-*/results.jsonl
             runs/retrieval-*.json
             runs/leak-*.json
             runs/agent-*.json

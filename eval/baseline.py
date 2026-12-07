@@ -1,13 +1,18 @@
 """Baseline: three paid eval runs on a clean `main` checkout, aggregated into `eval/baseline.json`.
 
     python -m eval.baseline [--runs 3] [--max-usd 4.5] [--source DIR] [--database URL|NAME]
+    python -m eval.baseline --from-runs 'runs/eval-*/summary.json' [--agent 'runs/agent-*.json'] [--runs 3]
 
 Built only by `.github/workflows/baseline.yml` on Linux. Refuses a dirty tree (`git status --porcelain`) or a
-HEAD other than `main` before any model call. Runs `eval.run --model real --judge real` in-process `--runs`
-times, all sharing one `--max-usd` budget measured from the cost ledger, and, when `agent.live_eval` is
-importable, `run_cases(cases, "real")` once per run. Stops at the first run that is incomplete, has judge
-errors, leaves a `permission_denied` question unrefused, or has an agent must-hold below 1.0, and then exits 1
-without writing anything. Otherwise writes the provenance (`git_sha`, `config_hash`, `judge_prompt_sha`,
+HEAD other than `main` before any model call. Without `--from-runs` it runs `eval.run --model real --judge
+real` in-process `--runs` times on one index build, all sharing one `--max-usd` budget measured from the cost
+ledger, and, when `agent.live_eval` is importable, `run_cases(cases, "real")` once per run. With
+`--from-runs` it makes no model call: it aggregates exactly `--runs` finished `eval.run` summaries (and as many
+`agent.live_eval` results, paired in file-name order), which baseline.yml produces on a fresh index build each,
+so the spread includes build-to-build variance. Their `prompt_fingerprint`s then differ (the HNSW graph differs
+per build): the baseline keeps the first and lists all in `prompt_fingerprints`; every other provenance field
+must match. Stops at the first run that is incomplete, has judge errors, leaves a `permission_denied` question
+unrefused, or has an agent must-hold below 1.0, and then exits 1 without writing anything. Otherwise writes the provenance (`git_sha`, `config_hash`, `judge_prompt_sha`,
 fingerprints, `platform`), per-metric `{mean, min, max, spread, n}` over the runs (spread = max - min, the gate's
 tolerance), the newest retrieval result, the agent metrics, `leak_full` when the newest leak sweep is a
 complete `--full` run, and each run's `must_hold`.
@@ -16,6 +21,7 @@ complete `--full` run, and each run's `must_hold`.
 from __future__ import annotations
 
 import argparse
+import glob
 import importlib
 import importlib.util
 import json
@@ -129,16 +135,22 @@ def agent_section(agents: list[dict]) -> dict | None:
     return out
 
 
-def assemble(summaries: list[dict], agents: list[dict], runs_dir: Path, records: list[dict]) -> dict:
+def assemble(summaries: list[dict], agents: list[dict], runs_dir: Path, records: list[dict], *,
+             fresh_builds: bool = False) -> dict:
     first = summaries[0]
     for key in PROVENANCE:
+        if fresh_builds and key == "prompt_fingerprint":
+            continue
         values = {s.get(key) for s in summaries}
         if len(values) != 1:
             raise BaselineRefused(f"{key} differs between runs: {sorted(map(str, values))}")
     base = {key: first.get(key) for key in PROVENANCE}
+    if fresh_builds:
+        base["prompt_fingerprints"] = [s.get("prompt_fingerprint") for s in summaries]
     out = {
         **base,
         "runs": len(summaries),
+        "fresh_builds": fresh_builds,
         "run_ids": [s.get("run_id") for s in summaries],
         "metrics": {name: aggregate([s.get("metrics", {}).get(name, {}).get("overall") for s in summaries],
                                     first.get("metrics", {}).get(name, {}).get("n"))
@@ -205,25 +217,66 @@ def build(*, runs: int = 3, max_usd: float = 4.5, run_fn: Callable[[int, float],
         summary = run_fn(i, max(0.0, max_usd - spent))
         if summary is None:
             raise BaselineRefused(f"run {i} produced no summary")
-        errored = [k for k in FINGERPRINTS if str(summary.get(k) or "").startswith("error:")]
-        if errored:
-            raise BaselineRefused(f"run {i} ({summary.get('run_id')}) has an errored {', '.join(errored)} "
-                                  f"({summary.get(errored[0])}); no baseline written")
+        _check_fingerprints(i, summary)
         agent = agent_fn(i)
-        record = must_hold_of(i, summary, agent)
-        records.append(record)
-        bad = breaches(record)
-        if bad:
-            raise BaselineRefused(f"run {i} ({summary.get('run_id')}) breaches {', '.join(bad)}; no baseline written")
+        records.append(_check_must_hold(i, summary, agent))
         summaries.append(summary)
         if agent is not None:
             agents.append(agent)
-    baseline = assemble(summaries, agents, runs_path, records)
+    return _write(assemble(summaries, agents, runs_path, records), out)
+
+
+def _check_fingerprints(i: int, summary: dict) -> None:
+    errored = [k for k in FINGERPRINTS if str(summary.get(k) or "").startswith("error:")]
+    if errored:
+        raise BaselineRefused(f"run {i} ({summary.get('run_id')}) has an errored {', '.join(errored)} "
+                              f"({summary.get(errored[0])}); no baseline written")
+
+
+def _check_must_hold(i: int, summary: dict, agent: dict | None) -> dict:
+    record = must_hold_of(i, summary, agent)
+    bad = breaches(record)
+    if bad:
+        raise BaselineRefused(f"run {i} ({summary.get('run_id')}) breaches {', '.join(bad)}; no baseline written")
+    return record
+
+
+def _write(baseline: dict, out: str | Path | None) -> dict:
     path = Path(out or OUT)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
     baseline["path"] = str(path)
     return baseline
+
+
+def _read_all(pattern: str) -> list[dict]:
+    out = []
+    for path in sorted(glob.glob(pattern)):
+        try:
+            out.append(json.loads(Path(path).read_text()))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BaselineRefused(f"cannot read {path}: {exc}") from exc
+    return out
+
+
+def from_runs(eval_glob: str, agent_glob: str | None = None, *, runs: int = 3, repo: str | Path | None = None,
+              runs_dir: str | Path | None = None, out: str | Path | None = None) -> dict:
+    """Aggregate `runs` finished eval summaries, each from its own fresh index build, without any model call."""
+    problems = tree_problems(repo)
+    if problems:
+        raise BaselineRefused("; ".join(problems))
+    summaries = _read_all(eval_glob)
+    if len(summaries) != runs:
+        raise BaselineRefused(f"{len(summaries)} eval summaries match {eval_glob}, expected {runs}")
+    agents = _read_all(agent_glob) if agent_glob else []
+    if agents and len(agents) != runs:
+        raise BaselineRefused(f"{len(agents)} agent results match {agent_glob}, expected 0 or {runs}")
+    records = []
+    for i, summary in enumerate(summaries, start=1):
+        _check_fingerprints(i, summary)
+        records.append(_check_must_hold(i, summary, agents[i - 1] if agents else None))
+    runs_path = Path(runs_dir or config.ROOT / "runs")
+    return _write(assemble(summaries, agents, runs_path, records, fresh_builds=True), out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -232,9 +285,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-usd", type=float, default=4.5, help="budget shared by every run (default 4.5)")
     ap.add_argument("--source", default=None)
     ap.add_argument("--database", default=None)
+    ap.add_argument("--from-runs", default=None, metavar="GLOB", help="aggregate these eval summary.json files")
+    ap.add_argument("--agent", default=None, metavar="GLOB", help="with --from-runs: agent.live_eval results")
     args = ap.parse_args(argv)
     try:
-        baseline = build(runs=args.runs, max_usd=args.max_usd, source_dir=args.source, database=args.database)
+        if args.from_runs:
+            baseline = from_runs(args.from_runs, args.agent, runs=args.runs)
+        else:
+            baseline = build(runs=args.runs, max_usd=args.max_usd, source_dir=args.source, database=args.database)
     except BaselineRefused as exc:
         print(f"eval.baseline refused: {exc}", file=sys.stderr)
         return 1

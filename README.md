@@ -124,7 +124,7 @@ the answer. The unit tests pass, because their fake models never act on the prom
 model over the eval set. The gate failed on: permission-denied questions refused 8 to 4 (must be 8), judge
 correctness 0.656 to 0.544, judge faithfulness 1.0 to 0.733 and citation precision 0.909 to 0.667. Refusal
 accuracy rose (0.733 to 0.844), so a single headline metric would have called this change an improvement. The
-PR stays open with its single failing run.
+PR stays open with its single failing run, scored against the baseline of the time.
 
 **Cost.** Model spend for everything above was USD 6.19 (local 1.99, CI 4.20). A full paid eval costs about
 USD 0.69.
@@ -136,6 +136,9 @@ tests, a sampled leak sweep and the retrieval eval, decides from the eval finger
 eval has to run, and ends with `python -m eval.gate`. `gate` is a required check on `main`, enforced for
 administrators too.
 
+- Rules (`eval/gate.yaml`): no leaks, every permission-denied question refused, the eval complete with no
+  judge errors, and every agent safety metric at 1.0, all exactly. Model-scored metrics may move against the
+  baseline by at most the larger of the baseline's spread and two questions; retrieval metrics by one question.
 - A pull request that changes only docs (Markdown, `docs/`) still runs the workflow, which sees this in its
   first step and skips the rest, so the required check passes in about 30 seconds. Prompt files under
   `config/` and anything under `eval/` always count as code.
@@ -151,9 +154,11 @@ administrators too.
   and `prompt_fingerprint` differs on every fresh index build (see Limitations).
 - Rebaseline: dispatch `baseline.yml` (Actions -> baseline -> Run workflow) after any merge to `main` that
   changes `code_fingerprint`, `config_hash`, `judge_prompt_sha`, `eval/agent_cases.yaml` or the corpus
-  fingerprint (`prompt_fingerprint` alone differs on every fresh index build). It builds `eval/baseline.json`
-  from 3 paid runs on `main` (`eval.baseline --runs 3 --max-usd 4.5`) and uploads it as the `baseline`
-  artifact; commit that file through a normal PR, whose gate must report `new_baseline_valid: true`.
+  fingerprint (`prompt_fingerprint` alone differs on every fresh index build). It runs 3 paid evals on `main`,
+  each on its own fresh index build and with the same commands as `ci.yml`, aggregates them with
+  `eval.baseline --runs 3 --from-runs ...` and uploads `eval/baseline.json` as the `baseline` artifact (and the
+  per-question results as `baseline-results`); commit that file through a normal PR, whose gate must report
+  `new_baseline_valid: true`.
 - After a merge that changes the corpus fingerprint, the base's baseline no longer validates, so every PR,
   including the rebaseline PR that replaces it, fails with `baseline_invalid` until the new baseline is on
   `main`. That one PR is merged after review by lifting the branch protection for the merge and restoring it
@@ -178,9 +183,12 @@ administrators too.
   independent human labellers would show. `eval/labels/human.yaml` is an empty slot for human labels
   (`python -m eval.labels.human`).
 - Every PR that touches code pays for the eval (about USD 0.69 to 0.72 and 6 extra Actions minutes), because
-  the HNSW graph, and so `prompt_fingerprint`, differs between index builds. The same variance moves retrieval
-  recall by up to one question between builds, which is exactly the retrieval rules' tolerance, so a PR can
-  fail a retrieval rule by build variance alone.
+  the HNSW graph, and so `prompt_fingerprint`, differs between index builds.
+- Build-to-build variance also moves the answers. The first baseline came from one index build, and it failed
+  [PR #8](https://github.com/lstod/raas/pull/8), which changed nothing the gate scores, by 1 to 3 questions
+  on four metrics. The baseline now spans three fresh builds and model-scored rules tolerate two questions, so
+  a real regression of one or two questions per metric passes. Retrieval rules still compare against one
+  build with a one-question tolerance that build variance alone can reach.
 - The hard tier separates the retrieval settings by thin margins (2 to 7 questions), and HNSW costs hard-tier
   recall compared with exact vector search.
 - The full leak sweep (about 30 minutes) runs locally only; CI runs a 300-document sample.

@@ -356,6 +356,8 @@ def _tolerance(kind: str, n: Any, spread: Any) -> float | None:
     one = 1.0 / float(n)
     if kind == "spread_or_one_question":
         return max(float(spread or 0.0), one)
+    if kind == "spread_or_two_questions":
+        return max(float(spread or 0.0), 2 * one)
     return one
 
 
