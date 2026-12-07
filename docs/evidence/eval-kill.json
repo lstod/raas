@@ -20,7 +20,7 @@
   },
   "workers": 4,
   "database": "raas",
-  "source_dir": "/Users/mikaylastewart/Brain/Liam/raas/source",
+  "source_dir": "source",
   "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
   "git_sha": "e1f4ff49e5b479b269ce435aa258f262ab974eea",
   "config_hash": "516428a3596440d3",

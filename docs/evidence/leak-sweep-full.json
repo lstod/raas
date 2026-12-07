@@ -17,7 +17,7 @@
   "seed": "7",
   "probed_docs_sha": "737f57bed92a3fae",
   "restricted_docs": 2966,
-  "source_dir": "/Users/mikaylastewart/Brain/Liam/raas/source",
+  "source_dir": "source",
   "database": "raas",
   "seconds": 1709.38,
   "leak_details": [],

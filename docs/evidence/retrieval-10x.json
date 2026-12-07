@@ -14,7 +14,7 @@
   "k": 8,
   "1x": {
     "database": "raas",
-    "source_dir": "/Users/mikaylastewart/Brain/Liam/raas/source",
+    "source_dir": "source",
     "documents": 5366,
     "chunks": 15881,
     "n_questions": 90,
@@ -170,7 +170,7 @@
   },
   "10x": {
     "database": "raas_10x",
-    "source_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/eval-gate/runs/source-10x",
+    "source_dir": "runs/source-10x",
     "documents": 52166,
     "chunks": 155161,
     "n_questions": 90,

@@ -1,4 +1,4 @@
-smoke_ask: 5 questions from /Users/mikaylastewart/Brain/Liam/raas-wt/assistant/eval/questions.yaml, database raas, model claude-haiku-5-5
+smoke_ask: 5 questions from eval/questions.yaml, database raas, model claude-haiku-5-5
 
 [q-single-001] single_doc asker=u010 status=200 PASS
   Q: What is the approved budget for the Kestrel handheld scanner refresh?
