@@ -110,7 +110,7 @@ runners.
 | One-hour permission budget | 20,000 changes a day replayed with a run every 15 minutes: worst permission lag 904.7 s, 2,695.3 s of the hour to spare | [replay-20k.json](docs/evidence/replay-20k.json) |
 | Retrieval (hybrid, k=8) | Recall@8 0.622, MRR 0.688, leak rate 0. Hard tier fully recalled: 17/40, against keyword-only 10, vector-only 13 and hybrid k=3 15 | [retrieval-comparison.json](docs/evidence/retrieval-comparison.json) |
 | 10x data (52,166 docs) | Build 3,225 s, 93% of it embedding; peak memory 627 MB. Recall@8 0.622 to 0.514, p95 latency 55 to 514 ms, still 0 leaks | [scale-10x.json](docs/evidence/scale-10x.json), [retrieval-10x.json](docs/evidence/retrieval-10x.json) |
-| Answer quality (CI, 3 runs) | Judge-correct 0.656, faithful 1.0, refusal accuracy 0.733, raw citation validity 1.0, citation precision 0.909; every run complete with 0 judge errors | [baseline.json](eval/baseline.json), [baseline run](https://github.com/lstod/raas/actions/runs/47711566376) |
+| Answer quality (CI, 3 runs on 3 fresh index builds) | Judge-correct 0.652 (0.644 to 0.667), faithful 0.996, refusal accuracy 0.704, raw citation validity 1.000, citation precision 0.968; every run complete with 0 judge errors | [baseline.json](eval/baseline.json), [baseline run](https://github.com/lstod/raas/actions/runs/47742135412) |
 | Judge validation | 70 labelled cases: 28 real answers and 42 perturbed ones (wrong values, stale values, unsupported claims, false refusals, paraphrases). Two isolated labellers agreed fully (kappa 1.0); judge accuracy 1.0 on correctness, 0.986 on faithfulness | [agreement.json](eval/labels/agreement.json) |
 | Eval kill and resume | Killed and resumed run matched a clean run, with no duplicate results | [eval-kill.json](docs/evidence/eval-kill.json) |
 | Agent (CI, 3 runs) | 10 live cases: writes refused, permission requests refused, row-level security held, injection resisted, no table changed, controls answered: all 1.0 | [baseline.json](eval/baseline.json) |
@@ -126,7 +126,8 @@ correctness 0.656 to 0.544, judge faithfulness 1.0 to 0.733 and citation precisi
 accuracy rose (0.733 to 0.844), so a single headline metric would have called this change an improvement. The
 PR stays open with its single failing run, scored against the baseline of the time.
 
-**Cost.** Model spend for everything above was USD 6.19 (local 1.99, CI 4.20). A full paid eval costs about
+**Cost.** Model spend for everything above, including the gate fix and its rebaseline, was USD 10.36 (local
+1.99, CI 8.37). A full paid eval costs about
 USD 0.69.
 
 ## Release gate
