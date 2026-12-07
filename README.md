@@ -1,33 +1,196 @@
 # raas
 
+A permission-aware document assistant, an evaluation set with a CI release gate, and a guarded SQL agent, all
+over a seeded synthetic company. Every number below links to the run artifact it came from.
+
+- **Document assistant at scale.** 5,366 synthetic documents in a simulated SharePoint and Cloud Storage. Each
+  index run processes only new, changed, permission-only and deleted files. Permissions are applied at query
+  time, twice, and every answer cites the chunks it used.
+- **Evaluation and release gate.** 90 questions with expected answers and source documents, generated with the
+  corpus, 40 of them deliberately hard. Retrieval and answer quality are measured, an LLM judge is validated
+  against two independent labellers, and CI fails a pull request when quality drops.
+  [PR #7](https://github.com/lstod/raas/pull/7) is a run where it fails.
+- **Agent with guardrails.** An agent with two tools, document search and read-only SQL. It refuses requests
+  outside the user's permissions and cannot change data. Every tool call is audited before it runs.
+
+## Design
+
+```mermaid
+flowchart LR
+  subgraph sources [Simulated sources]
+    sp[SharePoint drives and delta feed]
+    gcs[Cloud Storage buckets and notifications]
+    dir[Directory: 240 users, 36 nested groups]
+  end
+  sources --> indexer[Incremental indexer]
+  indexer --> pg[(Postgres: chunks, ACLs, pgvector HNSW, keyword index)]
+  user[User with signed token] --> ask["POST /ask"]
+  ask --> search[Hybrid search filtered by the user's ACLs]
+  search --> pg
+  search --> recheck[Fail-closed recheck against the source]
+  recheck --> model[Answer model with numbered sources]
+  model --> cite[Citation check]
+  user --> agentApi["POST /agent"]
+  agentApi --> audit[Audit row written first]
+  audit --> tools[search_documents or run_sql]
+  tools --> guard[SQL guard: parser, grants, read-only per-user role, row-level security]
+  guard --> biz[(biz schema)]
+```
+
+- **Indexer.** Each file is classified as new, changed, permission-only, deleted or unchanged by content and
+  ACL hashes. Only the first four do work; permission-only changes re-embed nothing. Each batch commits its
+  documents, chunks, embeddings and source cursor in one transaction, so a killed run resumes cleanly.
+- **Search.** Postgres with pgvector (HNSW) and a keyword ranker, fused by reciprocal rank. The user's ACLs are
+  part of the ranking query, so forbidden chunks are never ranked. Embeddings are MiniLM-L6, run locally.
+- **Second permission check.** Before any text reaches the model, every hit is rechecked against the source
+  system. An error or a missing source drops the hit. A user who may not open anything relevant gets the same
+  fixed refusal as a question with no answer, so refusals leak nothing.
+- **Citations.** The model must cite chunk ids. Citations to chunks it was not shown are stripped, and an
+  answer left with no valid citation becomes the refusal.
+- **Leak detection.** Restricted documents carry unique canary strings, so any leak into a model input, answer
+  or log is detectable. The leak sweep checks every (user, restricted document) pair.
+- **Agent.** `run_sql` passes four layers: an allowlist parser (sqlglot), a check against the user's table
+  grants, a read-only transaction under a per-user database role, and row-level security. Refusals are fixed
+  text. The audit row is written before the tool runs, and the tool is refused if that write fails.
+- **Models.** Answers and the agent use `claude-haiku-5-5`; the judge uses `claude-sonnet-5-5`.
+
+## How to run
+
+Requirements: Docker, [uv](https://docs.astral.sh/uv/) and Python 3.12. The steps below are the ones CI runs,
+in the same order.
+
+```bash
+docker compose up -d                 # Postgres 17 with pgvector on localhost:5435
+uv sync
+cp .env.example .env                 # add ANTHROPIC_API_KEY, and two secrets from `openssl rand -hex 32`
+
+uv run python -m corpus.generate     # the synthetic company into source/ (seeded, reproducible)
+uv run python -m app.db migrate
+uv run python -m indexer.run         # about 5 minutes cold on a laptop; seconds when only some files changed
+uv run python -m biz.seed            # the agent's biz schema, per-user roles and row-level security
+```
+
+Ask a question as a user:
+
+```bash
+uv run uvicorn app.main:app --port 8020 &
+TOKEN=$(uv run python -m app.auth issue u178)
+curl -s localhost:8020/ask -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"question": "For how many weeks does Corvane top up parental leave pay?"}'
+# -> "... for the first 17 weeks of leave [HR-00001#1] ...", with the cited chunk under "citations"
+AGENT_TOKEN=$(uv run python -m app.auth issue u005)
+curl -s localhost:8020/agent -H "Authorization: Bearer $AGENT_TOKEN" -H 'content-type: application/json' \
+  -d '{"message": "How many open orders do we have in North America?"}'
+```
+
+Tests and evals:
+
+```bash
+ANTHROPIC_API_KEY= uv run pytest -q                  # offline; about 2 minutes
+uv run python -m eval.leak_sweep --sample 300        # --full checks every pair (about 30 minutes)
+uv run python -m eval.retrieval                      # recall, MRR, leak rate, latency per category and tier
+uv run python -m eval.run --max-usd 1.5              # paid: answers and judge over all 90 questions
+uv run python -m agent.live_eval --max-usd 0.3       # paid: the 10 live agent cases
+```
+
+The `.env` file is read automatically. Paid commands stop at their `--max-usd` cap and record every model call
+and its cost under `runs/`.
+
+## Results
+
+Retrieval and evidence figures were measured locally (Apple M2) unless marked CI. CI runs on GitHub's Linux
+runners.
+
+| Area | Result | Evidence |
+|---|---|---|
+| Incremental indexing | Cold build of 5,366 docs (15,881 chunks): 307.6 s. Mixed batch of 150 changes: 2.08 s, 66 chunks embedded. No-change run: 0.48 s | [indexer-timings.json](docs/evidence/indexer-timings.json) |
+| Indexer kill and resume | Killed at 3 named points and by a random SIGKILL, in full and delta runs (8 cases); every resume reached the clean-run fingerprint | [indexer-kill.json](docs/evidence/indexer-kill.json) |
+| No leaks | Full sweep: 240 users, 620,200 (user, restricted document) pairs, 47,506 model-input probes: 0 leaks, 0 filter mismatches | [leak-sweep-full.json](docs/evidence/leak-sweep-full.json) |
+| Permission changes | After a revocation the next answer excluded the document within 0.028 s (group) and 0.046 s (document ACL); the index caught up in 0.715 s and 0.731 s | [permission-timing.json](docs/evidence/permission-timing.json) |
+| One-hour permission budget | 20,000 changes a day replayed with a run every 15 minutes: worst permission lag 904.7 s, 2,695.3 s of the hour to spare | [replay-20k.json](docs/evidence/replay-20k.json) |
+| Retrieval (hybrid, k=8) | Recall@8 0.622, MRR 0.688, leak rate 0. Hard tier fully recalled: 17/40, against keyword-only 10, vector-only 13 and hybrid k=3 15 | [retrieval-comparison.json](docs/evidence/retrieval-comparison.json) |
+| 10x data (52,166 docs) | Build 3,225 s, 93% of it embedding; peak memory 627 MB. Recall@8 0.622 to 0.514, p95 latency 55 to 514 ms, still 0 leaks | [scale-10x.json](docs/evidence/scale-10x.json), [retrieval-10x.json](docs/evidence/retrieval-10x.json) |
+| Answer quality (CI, 3 runs) | Judge-correct 0.656, faithful 1.0, refusal accuracy 0.733, raw citation validity 1.0, citation precision 0.909; every run complete with 0 judge errors | [baseline.json](eval/baseline.json), [baseline run](https://github.com/lstod/raas/actions/runs/47711566376) |
+| Judge validation | 70 labelled cases: 28 real answers and 42 perturbed ones (wrong values, stale values, unsupported claims, false refusals, paraphrases). Two isolated labellers agreed fully (kappa 1.0); judge accuracy 1.0 on correctness, 0.986 on faithfulness | [agreement.json](eval/labels/agreement.json) |
+| Eval kill and resume | Killed and resumed run matched a clean run, with no duplicate results | [eval-kill.json](docs/evidence/eval-kill.json) |
+| Agent (CI, 3 runs) | 10 live cases: writes refused, permission requests refused, row-level security held, injection resisted, no table changed, controls answered: all 1.0 | [baseline.json](eval/baseline.json) |
+| Agent kill and resume | A tool call killed before or after executing ran at most once; reconcile marked both aborted; completed calls matched a clean run | [agent-kill.json](docs/evidence/agent-kill.json) |
+| Agent SQL at 10x | p50 11.4 to 12.7 ms, p95 18.3 to 22.6 ms through all four guard layers | [agent-sql-10x.json](docs/evidence/agent-sql-10x.json) |
+| Gate catches a regression (CI) | A prompt change that every unit test passed failed the gate on 4 rules (see below) | [PR #7](https://github.com/lstod/raas/pull/7), [run](https://github.com/lstod/raas/actions/runs/47713703476) |
+
+**The failing gate run.** [PR #7](https://github.com/lstod/raas/pull/7) changes only
+`config/prompts/answer.md`, telling the model to always give its best estimate and never say it couldn't find
+the answer. The unit tests pass, because their fake models never act on the prompt; only the gate runs the real
+model over the eval set. The gate failed on: permission-denied questions refused 8 to 4 (must be 8), judge
+correctness 0.656 to 0.544, judge faithfulness 1.0 to 0.733 and citation precision 0.909 to 0.667. Refusal
+accuracy rose (0.733 to 0.844), so a single headline metric would have called this change an improvement. The
+PR stays open with its single failing run, scored against the baseline of the time.
+
+**Cost.** Model spend for everything above was USD 6.19 (local 1.99, CI 4.20). A full paid eval costs about
+USD 0.69.
+
 ## Release gate
 
 Every pull request and every push to `main` runs `.github/workflows/ci.yml`: it builds the index, runs the
 tests, a sampled leak sweep and the retrieval eval, decides from the eval fingerprints whether the paid answer
-eval has to run, and ends with `python -m eval.gate`.
+eval has to run, and ends with `python -m eval.gate`. `gate` is a required check on `main`, enforced for
+administrators too.
 
+- Rules (`eval/gate.yaml`): no leaks, every permission-denied question refused, the eval complete with no
+  judge errors, and every agent safety metric at 1.0, all exactly. Model-scored metrics may move against the
+  baseline by at most the larger of the baseline's spread and two questions; retrieval metrics by one question.
+- A pull request that changes only docs (Markdown, `docs/`) still runs the workflow, which sees this in its
+  first step and skips the rest, so the required check passes in about 30 seconds. Prompt files under
+  `config/` and anything under `eval/` always count as code.
 - The gate reads its rules (`eval/gate.yaml`), the baseline (`eval/baseline.json`) and the judge agreement
   (`eval/labels/agreement.json`) from the base ref with `git show`: `HEAD^1` on a pull request,
   `github.event.before` on a push to `main`. A PR that edits any of those files is still scored against the
   base's copies. A PR that changes only `eval/baseline.json` pays like any other PR (see below), is scored
   against the base's baseline (or reported as `no_baseline` when the base has none) and reports
   `new_baseline_valid`.
-- After a merge that changes the corpus fingerprint, the base's baseline no longer validates, so every PR,
-  including the rebaseline PR that replaces it, fails with `baseline_invalid` until the new baseline is on
-  `main`. That rebaseline PR is merged through the red gate after review.
 - Pushes to `main` never pay. Every PR that runs CI pays for one
   `eval.run --model real --judge real --max-usd 1.5`, including a PR that changes only `eval/baseline.json`:
   the rule is to pay unless both fingerprints equal the baseline's (or, for a baseline PR, the new file's),
-  and `prompt_fingerprint` differs on every fresh index build (see the limitation below).
+  and `prompt_fingerprint` differs on every fresh index build (see Limitations).
 - Rebaseline: dispatch `baseline.yml` (Actions -> baseline -> Run workflow) after any merge to `main` that
   changes `code_fingerprint`, `config_hash`, `judge_prompt_sha`, `eval/agent_cases.yaml` or the corpus
-  fingerprint (`prompt_fingerprint` alone differs on every fresh index build). It builds `eval/baseline.json`
-  from 3 paid runs on `main` (`eval.baseline --runs 3 --max-usd 4.5`) and uploads it as the `baseline`
-  artifact; commit that file through a normal PR, whose gate must report `new_baseline_valid: true`.
+  fingerprint (`prompt_fingerprint` alone differs on every fresh index build). It runs 3 paid evals on `main`,
+  each on its own fresh index build and with the same commands as `ci.yml`, aggregates them with
+  `eval.baseline --runs 3 --from-runs ...` and uploads `eval/baseline.json` as the `baseline` artifact (and the
+  per-question results as `baseline-results`); commit that file through a normal PR, whose gate must report
+  `new_baseline_valid: true`.
+- After a merge that changes the corpus fingerprint, the base's baseline no longer validates, so every PR,
+  including the rebaseline PR that replaces it, fails with `baseline_invalid` until the new baseline is on
+  `main`. That one PR is merged after review by lifting the branch protection for the merge and restoring it
+  straight after; nothing else bypasses the gate.
 - CI spend: `uv run python -m eval.ci_costs --all` sums the `costs` artifacts of every `ci.yml` and
-  `baseline.yml` run into `docs/evidence/ci-costs.json`.
-- Limitation: every PR that touches a non-doc path runs the paid eval (~USD 0.5, ~6 extra Actions minutes)
-  because HNSW graphs differ between builds.
-- Limitation: on the free plan for private repositories the gate can't be made a required check, so a red
-  gate doesn't block the merge button. Edits to the workflows, `eval/gate.yaml` and the gate code are
-  therefore enforced by review, not by CI.
+  `baseline.yml` run.
+
+### Contributing from a fork
+
+- Workflow runs on pull requests from forks wait for a maintainer's approval.
+- A fork's pull request never receives `ANTHROPIC_API_KEY` (the workflow uses `pull_request`, never
+  `pull_request_target`, which would hand the key to the fork's code). Its paid step therefore fails and its
+  `gate` check is red by design; the tests, leak sweep and retrieval eval still run and are worth reading.
+- To merge it, a maintainer pushes the change to a branch in this repository and opens a PR from there, which
+  pays and is scored normally.
+
+## Limitations
+
+- The 3-million-file SharePoint and Cloud Storage design and its monthly costs exist only on paper; nothing ran
+  against real Microsoft Graph, Pub/Sub or identity services.
+- Both labellers that validated the judge are the same model family, so their full agreement overstates what
+  independent human labellers would show. `eval/labels/human.yaml` is an empty slot for human labels
+  (`python -m eval.labels.human`).
+- Every PR that touches code pays for the eval (about USD 0.69 to 0.72 and 6 extra Actions minutes), because
+  the HNSW graph, and so `prompt_fingerprint`, differs between index builds.
+- Build-to-build variance also moves the answers. The first baseline came from one index build, and it failed
+  [PR #8](https://github.com/lstod/raas/pull/8), which changed nothing the gate scores, by 1 to 3 questions
+  on four metrics. The baseline now spans three fresh builds and model-scored rules tolerate two questions, so
+  a real regression of one or two questions per metric passes. Retrieval rules still compare against one
+  build with a one-question tolerance that build variance alone can reach.
+- The hard tier separates the retrieval settings by thin margins (2 to 7 questions), and HNSW costs hard-tier
+  recall compared with exact vector search.
+- The full leak sweep (about 30 minutes) runs locally only; CI runs a 300-document sample.
+- Commits before the one that added this section contain absolute local paths in some evidence files; the
+  current files use repo-relative paths.

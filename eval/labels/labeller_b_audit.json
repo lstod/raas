@@ -1,6 +1,6 @@
 {
   "subagent_id": "cdf67b71-4022-4a92-a729-6313f6ee6dbb",
-  "transcript": "/Users/mikaylastewart/.cursor/projects/Users-mikaylastewart-Brain-Liam/agent-transcripts/1f99d2e5-3f9f-4520-b02e-e8717ce54b83/subagents/cdf67b71-4022-4a92-a729-6313f6ee6dbb.jsonl",
+  "transcript": "<local>/agent-transcripts/subagents/cdf67b71-4022-4a92-a729-6313f6ee6dbb.jsonl",
   "transcript_sha256": "34418518759103ba8d6e00c32485559c1501d1ac68eec7ce20bc18542d36668c",
   "allowed_dir": "/tmp/raas-labeller-b.AbP6Zc",
   "started_at": "2026-12-06T21:23:00Z",

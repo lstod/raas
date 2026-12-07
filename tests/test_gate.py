@@ -174,7 +174,7 @@ def test_mode_invalid_base_ref(repo):
 def test_changed_gate_files_are_still_read_from_the_base(gated_repo):
     base = gated_repo.head()
     base_baseline = json.loads(gated_repo.git("show", f"{base}:eval/baseline.json"))
-    loosened = GATE_YAML.replace("tolerance: spread_or_one_question", "tolerance: one_question")
+    loosened = GATE_YAML.replace("tolerance: spread_or_two_questions", "tolerance: one_question")
     lowered = {**base_baseline, "metrics": {"judge_correct": {"mean": 0.1, "spread": 0.5}}}
     pr_branch(gated_repo, {"eval/gate.yaml": loosened + "\n# loosened\n", "eval/baseline.json": dump(lowered)})
     ctx = gate.load_context(base, CORPUS_FP, gated_repo.path)
@@ -391,9 +391,9 @@ def summary_with(metric: str, value: float, n: int | None = None) -> dict:
 
 def test_rules_drop_exactly_at_tolerance_passes_one_question_past_fails(scored, tmp_path):
     repo, base = scored
-    at = gate_run(repo, base, tmp_path, summary=summary_with("judge_correct", 0.85 - 1 / 72))
-    assert rule(at, "judge_correct")["status"] == "pass" and rule(at, "judge_correct")["tolerance"] == round(1 / 72, 6)
-    past = gate_run(repo, base, tmp_path, summary=summary_with("judge_correct", 0.85 - 2 / 72))
+    at = gate_run(repo, base, tmp_path, summary=summary_with("judge_correct", 0.85 - 2 / 72))
+    assert rule(at, "judge_correct")["status"] == "pass" and rule(at, "judge_correct")["tolerance"] == round(2 / 72, 6)
+    past = gate_run(repo, base, tmp_path, summary=summary_with("judge_correct", 0.85 - 3 / 72))
     assert rule(past, "judge_correct")["status"] == "fail" and not past["passed"]
 
 
@@ -408,7 +408,7 @@ def test_rules_retrieval_drop_uses_the_slice_size(scored, tmp_path):
 
 def test_rules_rise_rules_fail_on_a_rise(scored, tmp_path):
     repo, base = scored
-    res = gate_run(repo, base, tmp_path, summary=summary_with("false_refusal_rate", 0.04 + 2 / 64))
+    res = gate_run(repo, base, tmp_path, summary=summary_with("false_refusal_rate", 0.04 + 3 / 64))
     assert rule(res, "false_refusal_rate")["status"] == "fail"
     res = gate_run(repo, base, tmp_path, summary=summary_with("false_refusal_rate", 0.0))
     assert rule(res, "false_refusal_rate")["status"] == "pass"

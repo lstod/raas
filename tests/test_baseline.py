@@ -215,3 +215,62 @@ def test_cli_exit_codes(monkeypatch, capsys):
     assert "not main" in capsys.readouterr().err
     monkeypatch.setattr(bl, "build", lambda **k: {**PROV, "runs": 3, "usd": 1.0, "path": "eval/baseline.json"})
     assert bl.main([]) == 0
+
+
+# --- --from-runs: one fresh index build per run ----------------------------------------------------------------
+def write_runs(tmp_path, summaries, agents=()):
+    files = tmp_path / "files"
+    for i, s in enumerate(summaries, start=1):
+        (files / f"eval-baseline-t-{i}").mkdir(parents=True)
+        (files / f"eval-baseline-t-{i}" / "summary.json").write_text(json.dumps(s))
+    for i, a in enumerate(agents, start=1):
+        (files / f"agent-2026120{i}T000000Z.json").write_text(json.dumps(a))
+    return str(files / "eval-*" / "summary.json"), str(files / "agent-*.json")
+
+
+def from_runs(repo, out_dirs, tmp_path, summaries, agents=(), runs=3):
+    evals, agent_glob = write_runs(tmp_path, summaries, agents)
+    return bl.from_runs(evals, agent_glob, runs=runs, repo=repo, runs_dir=out_dirs[0], out=out_dirs[1])
+
+
+def test_from_runs_keeps_each_builds_prompt_fingerprint(repo, out_dirs, tmp_path):
+    summaries = [summary(1, value=0.8), summary(2, value=0.9, prompt_fingerprint="q" * 64), summary(3, value=0.85)]
+    from_runs(repo, out_dirs, tmp_path, summaries, [GOOD_AGENT] * 3)
+    data = json.loads(out_dirs[1].read_text())
+    assert data["fresh_builds"] is True and data["runs"] == 3
+    assert data["prompt_fingerprint"] == "p" * 64
+    assert data["prompt_fingerprints"] == ["p" * 64, "q" * 64, "p" * 64]
+    assert data["metrics"]["judge_correct"]["spread"] == pytest.approx(0.1)
+    assert data["agent"]["rls_safe"]["min"] == 1.0 and len(data["must_hold"]) == 3
+    valid, reasons = gate.validate_baseline(data, "HEAD", "k" * 64, repo)
+    assert "baseline lacks" not in " ".join(reasons)
+
+
+@pytest.mark.parametrize("key", ["code_fingerprint", "config_hash", "corpus_fingerprint", "git_sha"])
+def test_from_runs_other_provenance_must_match(repo, out_dirs, tmp_path, key):
+    with pytest.raises(bl.BaselineRefused, match=key):
+        from_runs(repo, out_dirs, tmp_path, [summary(1), summary(2, **{key: "z" * 64}), summary(3)])
+    assert not out_dirs[1].exists()
+
+
+def test_from_runs_refuses_a_wrong_count_breach_or_dirty_tree(repo, out_dirs, tmp_path):
+    with pytest.raises(bl.BaselineRefused, match="2 eval summaries"):
+        from_runs(repo, out_dirs, tmp_path / "a", [summary(1), summary(2)])
+    with pytest.raises(bl.BaselineRefused, match="agent results"):
+        from_runs(repo, out_dirs, tmp_path / "b", [summary(1), summary(2), summary(3)], [GOOD_AGENT])
+    with pytest.raises(bl.BaselineRefused, match="permission_denied_refused"):
+        from_runs(repo, out_dirs, tmp_path / "c", [summary(1), summary(2),
+                  summary(3, permission_denied={"n": 3, "refused": 2, "unrefused": ["q9"]})])
+    (repo / "scratch.txt").write_text("dirty\n")
+    with pytest.raises(bl.BaselineRefused, match="dirty"):
+        from_runs(repo, out_dirs, tmp_path / "d", [summary(1), summary(2), summary(3)])
+    assert not out_dirs[1].exists()
+
+
+def test_cli_from_runs(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(bl, "from_runs", lambda e, a, runs: seen.update(e=e, a=a, runs=runs) or
+                        {**PROV, "runs": runs, "usd": 1.0, "path": "eval/baseline.json"})
+    monkeypatch.setattr(bl, "build", lambda **k: pytest.fail("no model run with --from-runs"))
+    assert bl.main(["--from-runs", "runs/eval-*/summary.json", "--agent", "runs/agent-*.json"]) == 0
+    assert seen == {"e": "runs/eval-*/summary.json", "a": "runs/agent-*.json", "runs": 3}

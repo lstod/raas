@@ -2,7 +2,6 @@ name: ci
 
 on:
   pull_request:
-    paths: ['**', '!**/*.md', '!docs/**', '!.tollpoint/**', 'config/**', 'eval/**']
   push:
     branches: [main]
     paths: ['**', '!**/*.md', '!docs/**', '!.tollpoint/**', 'config/**', 'eval/**']
@@ -38,16 +37,25 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 -m scripts.ci_scope --base-ref "$BASE_REF" --event "$EVENT_NAME"
+
       - uses: astral-sh/setup-uv@v6
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           enable-cache: true
           python-version: "3.12"
 
       - name: uv sync
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv sync --locked
 
       - name: restore embedding caches
         id: emb
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -57,30 +65,36 @@ jobs:
           restore-keys: emb-
 
       - name: corpus.generate --check
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv run python -m corpus.generate --check
 
       - name: corpus.generate
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv run python -m corpus.generate
 
       - name: app.db migrate
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv run python -m app.db migrate
 
       - name: embedding_cache import
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           if [ -f .cache/embeddings.npz ]; then
             uv run python -m scripts.embedding_cache import
           fi
 
       - name: indexer.run
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv run python -m indexer.run
 
       - name: embedding_cache export
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           mkdir -p .cache
           uv run python -m scripts.embedding_cache export
 
       - name: save embedding caches
-        if: steps.emb.outputs.cache-hit != 'true'
+        if: steps.scope.outputs.docs_only != 'true' && steps.emb.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -89,6 +103,7 @@ jobs:
           key: ${{ steps.emb.outputs.cache-primary-key }}
 
       - name: per-run app secrets
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           for name in RAAS_TOKEN_SECRET RAAS_SQL_SECRET; do
             value="$(openssl rand -hex 32)"
@@ -97,20 +112,24 @@ jobs:
           done
 
       - name: cost ledger
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           mkdir -p runs
           touch runs/costs.jsonl
 
       - name: biz.seed
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           if [ -f biz/seed.py ]; then
             uv run python -m biz.seed
           fi
 
       - name: pytest
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv run pytest -q
 
       - name: leak sweep
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           SHA: ${{ github.sha }}
@@ -122,15 +141,17 @@ jobs:
           uv run python -m eval.leak_sweep --sample 300 --seed "$seed"
 
       - name: eval.retrieval
+        if: steps.scope.outputs.docs_only != 'true'
         run: uv run python -m eval.retrieval
 
       - name: eval.fingerprint
         id: fp
+        if: steps.scope.outputs.docs_only != 'true'
         continue-on-error: true
         run: uv run python -m eval.fingerprint --ci --base-ref "$BASE_REF"
 
       - name: paid eval
-        if: steps.fp.outputs.paid != 'false'
+        if: steps.scope.outputs.docs_only != 'true' && steps.fp.outputs.paid != 'false'
         continue-on-error: true
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -143,7 +164,7 @@ jobs:
           exit "$status"
 
       - name: upload costs
-        if: always()
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: costs
@@ -151,7 +172,7 @@ jobs:
           if-no-files-found: warn
 
       - name: eval.gate
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         env:
           EXPECT_PAID: ${{ steps.fp.outputs.paid || 'true' }}
           SKIP_REASON: ${{ steps.fp.outputs.skip_reason }}
@@ -161,13 +182,14 @@ jobs:
           --eval 'runs/eval-*/summary.json' --agent 'runs/agent-*.json'
 
       - name: upload gate-results
-        if: always()
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: gate-results
           path: |
             runs/gate-*.json
             runs/eval-*/summary.json
+            runs/eval-*/results.jsonl
             runs/retrieval-*.json
             runs/leak-*.json
             runs/agent-*.json

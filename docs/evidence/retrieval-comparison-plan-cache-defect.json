@@ -11,7 +11,7 @@
   },
   "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
   "database": "raas",
-  "source_dir": "/Users/mikaylastewart/Brain/Liam/raas/source",
+  "source_dir": "source",
   "index_embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
   "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
   "n_questions": 90,

@@ -15,7 +15,7 @@
   "judge_mode": "real",
   "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
   "database": "raas",
-  "source_dir": "/Users/mikaylastewart/Brain/Liam/raas/source",
+  "source_dir": "source",
   "usd": 0.6897321,
   "complete": true,
   "capped": false,

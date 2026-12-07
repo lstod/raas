@@ -1,7 +1,7 @@
 validated_at: '2026-12-06T21:26:12Z'
 judge_prompt_sha: 6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242
 iteration: 1
-calls: /Users/mikaylastewart/Brain/Liam/raas-wt/eval-gate/runs/judge-validate-2026-12-06T212612Z/calls.jsonl
+calls: runs/judge-validate-2026-12-06T212612Z/calls.jsonl
 verdicts:
 - case_id: case-001
   blind_id: c-e741971e
