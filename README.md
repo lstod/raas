@@ -15,6 +15,10 @@ over a seeded synthetic company. Every number below links to the run artifact it
 
 ## Design
 
+The [design document](docs/design.md) ([PDF](docs/design.pdf)) explains the decisions and trade-offs, how the
+design would serve 4 TB and 3 million files with its monthly cost, and for each part what breaks first at ten
+times the data, how a job that fails halfway recovers, and how the result is proved correct.
+
 ```mermaid
 flowchart LR
   subgraph sources [Simulated sources]
