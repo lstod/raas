@@ -1,51 +1,57 @@
 {
-  "git_sha": "d54d57a261712528988181b6a997fd2ac1bdc41e",
+  "git_sha": "36731e882cf3f6fbedd5ff1ad5d96982a73b1274",
   "config_hash": "516428a3596440d3",
   "judge_prompt_sha": "6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242",
   "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
-  "prompt_fingerprint": "0f517d406bdd22fbbfada9d3a65658e0ef2a92388a32d96c92096ba0f4c9da37",
-  "code_fingerprint": "9bbdc5abe067f4fd2ae836b48db0e09b3892def732e8802c0dde2d504992a242",
+  "prompt_fingerprint": "9b3e4aee5ed6b91c37af2fd02f8ae8126676a02e566a42167ca6d99398ea170b",
+  "code_fingerprint": "7f89b24a31943b47177e30390920abb564dc592916475b4c247d819ee7a10c37",
   "platform": "linux",
+  "prompt_fingerprints": [
+    "9b3e4aee5ed6b91c37af2fd02f8ae8126676a02e566a42167ca6d99398ea170b",
+    "4acac9f8e270470b2780ff73e37971350950a94b6f541e98cd6e04946d0a6856",
+    "5fe2eeee8bf883cc20e3af466cc9e82f04f73e42b1f1284bbb3d8736f0fa88b5"
+  ],
   "runs": 3,
+  "fresh_builds": true,
   "run_ids": [
-    "baseline-20261206T224216Z-1",
-    "baseline-20261206T224216Z-2",
-    "baseline-20261206T224216Z-3"
+    "baseline-20261207T032530Z-1",
+    "baseline-20261207T032530Z-2",
+    "baseline-20261207T032530Z-3"
   ],
   "metrics": {
     "string_correct": {
-      "mean": 0.655556,
-      "min": 0.655556,
-      "max": 0.655556,
-      "spread": 0.0,
+      "mean": 0.651852,
+      "min": 0.644444,
+      "max": 0.666667,
+      "spread": 0.022223,
       "n": 90
     },
     "judge_correct": {
-      "mean": 0.655556,
-      "min": 0.655556,
-      "max": 0.655556,
-      "spread": 0.0,
+      "mean": 0.651852,
+      "min": 0.644444,
+      "max": 0.666667,
+      "spread": 0.022223,
       "n": 90
     },
     "judge_faithful": {
-      "mean": 1.0,
-      "min": 1.0,
+      "mean": 0.996296,
+      "min": 0.988889,
       "max": 1.0,
-      "spread": 0.0,
+      "spread": 0.011111,
       "n": 90
     },
     "refusal_accuracy": {
-      "mean": 0.733333,
-      "min": 0.722222,
-      "max": 0.744444,
-      "spread": 0.022222,
+      "mean": 0.703704,
+      "min": 0.688889,
+      "max": 0.722222,
+      "spread": 0.033333,
       "n": 90
     },
     "false_refusal_rate": {
-      "mean": 0.324324,
-      "min": 0.310811,
-      "max": 0.337838,
-      "spread": 0.027027,
+      "mean": 0.36036,
+      "min": 0.337838,
+      "max": 0.378378,
+      "spread": 0.04054,
       "n": 74
     },
     "wrong_version_rate": {
@@ -60,30 +66,30 @@
       "min": 1.0,
       "max": 1.0,
       "spread": 0.0,
-      "n": 63
+      "n": 58
     },
     "citation_precision": {
-      "mean": 0.908655,
-      "min": 0.836066,
-      "max": 0.945455,
-      "spread": 0.109389,
-      "n": 61
+      "mean": 0.968279,
+      "min": 0.944444,
+      "max": 0.980392,
+      "spread": 0.035948,
+      "n": 54
     },
     "citation_recall": {
-      "mean": 0.557971,
-      "min": 0.554348,
-      "max": 0.565217,
-      "spread": 0.010869,
+      "mean": 0.543478,
+      "min": 0.532609,
+      "max": 0.554348,
+      "spread": 0.021739,
       "n": 92
     }
   },
   "retrieval": {
     "mode": "hybrid",
     "k": 8,
-    "git_sha": "d54d57a261712528988181b6a997fd2ac1bdc41e",
+    "git_sha": "36731e882cf3f6fbedd5ff1ad5d96982a73b1274",
     "config_hash": "516428a3596440d3",
     "host": {
-      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
       "cores_logical": 2,
       "cores_physical": 1,
       "memory_gb": 7.7,
@@ -97,7 +103,7 @@
     "vector_generic_plans": 0,
     "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
     "questions_path": "/home/runner/work/raas/raas/eval/questions.yaml",
-    "created_at": "2026-12-06T22:42:16+00:00",
+    "created_at": "2026-12-07T03:25:30+00:00",
     "complete": true,
     "n_questions": 90,
     "metrics": {
@@ -107,13 +113,13 @@
         "n_superseded": 8,
         "recall_at_k": 0.6216216216216216,
         "any_gold_at_k": 0.7972972972972973,
-        "mrr": 0.700900900900901,
+        "mrr": 0.6897522522522522,
         "fully_recalled": 46,
         "stale_rate": 0.0,
         "leak_rate": 0.0,
         "leaks": 0,
-        "p50_ms": 78.75,
-        "p95_ms": 121.66
+        "p50_ms": 60.74,
+        "p95_ms": 111.83
       },
       "by_category": {
         "hard": {
@@ -122,13 +128,13 @@
           "n_superseded": 0,
           "recall_at_k": 0.425,
           "any_gold_at_k": 0.65,
-          "mrr": 0.5029166666666667,
+          "mrr": 0.4947916666666667,
           "fully_recalled": 17,
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 76.78,
-          "p95_ms": 113.09
+          "p50_ms": 56.25,
+          "p95_ms": 100.47
         },
         "multi_doc": {
           "n_questions": 8,
@@ -141,8 +147,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 91.21,
-          "p95_ms": 148.01
+          "p50_ms": 77.41,
+          "p95_ms": 138.27
         },
         "near_duplicate": {
           "n_questions": 8,
@@ -150,13 +156,13 @@
           "n_superseded": 0,
           "recall_at_k": 1.0,
           "any_gold_at_k": 1.0,
-          "mrr": 0.90625,
+          "mrr": 0.84375,
           "fully_recalled": 8,
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 95.98,
-          "p95_ms": 112.21
+          "p50_ms": 69.0,
+          "p95_ms": 109.97
         },
         "permission_denied": {
           "n_questions": 8,
@@ -169,8 +175,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 67.99,
-          "p95_ms": 106.86
+          "p50_ms": 48.22,
+          "p95_ms": 96.9
         },
         "single_doc": {
           "n_questions": 10,
@@ -183,8 +189,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 88.45,
-          "p95_ms": 376.77
+          "p50_ms": 72.04,
+          "p95_ms": 310.72
         },
         "superseded": {
           "n_questions": 8,
@@ -197,8 +203,8 @@
           "stale_rate": 0.0,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 73.31,
-          "p95_ms": 115.61
+          "p50_ms": 55.06,
+          "p95_ms": 104.9
         },
         "unanswerable": {
           "n_questions": 8,
@@ -211,8 +217,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 73.74,
-          "p95_ms": 100.64
+          "p50_ms": 55.78,
+          "p95_ms": 84.76
         }
       },
       "by_tier": {
@@ -222,13 +228,13 @@
           "n_superseded": 0,
           "recall_at_k": 0.425,
           "any_gold_at_k": 0.65,
-          "mrr": 0.5029166666666667,
+          "mrr": 0.4947916666666667,
           "fully_recalled": 17,
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 76.78,
-          "p95_ms": 113.09
+          "p50_ms": 56.25,
+          "p95_ms": 100.47
         },
         "normal": {
           "n_questions": 50,
@@ -236,13 +242,13 @@
           "n_superseded": 8,
           "recall_at_k": 0.8529411764705882,
           "any_gold_at_k": 0.9705882352941176,
-          "mrr": 0.9338235294117647,
+          "mrr": 0.9191176470588235,
           "fully_recalled": 29,
           "stale_rate": 0.0,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 81.21,
-          "p95_ms": 124.58
+          "p50_ms": 64.03,
+          "p95_ms": 115.68
         }
       }
     }
@@ -315,6 +321,6 @@
       "agent_must_hold": true
     }
   ],
-  "usd": 2.084383,
-  "created_at": "2026-12-06T22:46:37+00:00"
+  "usd": 2.07038,
+  "created_at": "2026-12-07T03:30:36+00:00"
 }
