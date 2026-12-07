@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import ci_scope
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 PATHS = ["**", "!**/*.md", "!docs/**", "!.tollpoint/**", "config/**", "eval/**"]
@@ -16,6 +18,7 @@ CACHE_KEY = "emb-${{ hashFiles('corpus/**', 'config/deployment.yaml', 'indexer/c
 BUILD = ["corpus.generate --check", "corpus.generate", "app.db migrate", "scripts.embedding_cache import",
          "indexer.run", "scripts.embedding_cache export"]
 LEAK_FULL_EVIDENCE = ROOT / "docs" / "evidence" / "leak-sweep-full.json"
+IN_SCOPE = "steps.scope.outputs.docs_only != 'true'"
 
 
 def load(name: str) -> dict:
@@ -122,19 +125,35 @@ def test_build_steps_caches_secrets_ledger_and_seed(name):
     assert i_save < i_sec < i_ledger < i_seed
 
     costs = upload(wf, "costs")
-    assert costs["if"] == "always()" and costs["with"]["path"] == "runs/costs.jsonl"
+    assert costs["if"] in ("always()", f"always() && {IN_SCOPE}") and costs["with"]["path"] == "runs/costs.jsonl"
 
 
 # --- ci.yml ----------------------------------------------------------------------------------------------------
 def test_ci_triggers_concurrency_and_job(ci):
     on = triggers(ci)
     assert set(on) == {"pull_request", "push"}
-    assert on["pull_request"]["paths"] == PATHS and on["push"]["paths"] == PATHS
+    assert not on["pull_request"]                                    # every PR reports the required check
+    assert on["push"]["paths"] == PATHS
     assert on["push"]["branches"] == ["main"]
     assert ci["concurrency"] == {"group": "ci-${{ github.ref }}", "cancel-in-progress": True}
     assert list(ci["jobs"]) == ["gate"] and ci["jobs"]["gate"]["timeout-minutes"] == 40
     assert ci["jobs"]["gate"]["env"]["BASE_REF"] == \
         "${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}"
+
+
+def test_ci_scope_step_gates_every_later_step(ci):
+    i_checkout, _ = find(ci, uses="actions/checkout")
+    i_scope, scope = find(ci, name="scope")
+    assert i_scope == i_checkout + 1 and scope["id"] == "scope"
+    assert scope["run"].strip() == 'python3 -m scripts.ci_scope --base-ref "$BASE_REF" --event "$EVENT_NAME"'
+    assert scope["env"] == {"EVENT_NAME": "${{ github.event_name }}"}
+    assert "if" not in scope and "continue-on-error" not in scope
+    for s in steps(ci)[i_scope + 1:]:
+        assert IN_SCOPE in s.get("if", ""), s.get("name", s.get("uses"))
+
+
+def test_ci_scope_patterns_match_the_push_filter(ci):
+    assert list(ci_scope.PATTERNS) == triggers(ci)["push"]["paths"] == PATHS
 
 
 def test_ci_free_checks_in_order(ci):
@@ -155,24 +174,24 @@ def test_ci_paid_step(ci):
     i_fp, _ = find(ci, run="eval.fingerprint")
     i_paid, paid = find(ci, run="eval.run")
     assert i_paid == i_fp + 1
-    assert paid["if"] == "steps.fp.outputs.paid != 'false'" and paid["continue-on-error"] is True
+    assert paid["if"] == f"{IN_SCOPE} && steps.fp.outputs.paid != 'false'" and paid["continue-on-error"] is True
     assert "--model real --judge real --max-usd 1.5" in paid["run"]
     assert "if [ -f agent/live_eval.py ]; then" in paid["run"] and "agent.live_eval --max-usd 0.3" in paid["run"]
 
 
 def test_ci_gate_last_with_env_and_artifacts(ci):
     i_gate, gate = find(ci, name="eval.gate")
-    assert gate["if"] == "${{ !cancelled() }}"
+    assert gate["if"] == f"${{{{ !cancelled() && {IN_SCOPE} }}}}"
     assert gate["env"] == {"EXPECT_PAID": "${{ steps.fp.outputs.paid || 'true' }}",
                            "SKIP_REASON": "${{ steps.fp.outputs.skip_reason }}"}
     for needle in ('--base-ref "$BASE_REF"', "--retrieval 'runs/retrieval-*.json'", "--leak 'runs/leak-*.json'",
                    "--eval 'runs/eval-*/summary.json'", "--agent 'runs/agent-*.json'"):
         assert needle in gate["run"]
     after = steps(ci)[i_gate + 1:]
-    assert all(s.get("uses", "").startswith("actions/upload-artifact") and s["if"] == "always()" for s in after)
+    assert all(s.get("uses", "").startswith("actions/upload-artifact") and s["if"] == f"always() && {IN_SCOPE}"
+               for s in after)
     assert all("run" not in s for s in after)                        # the gate is the last step that runs code
     results = upload(ci, "gate-results")
-    assert results["if"] == "always()"
     assert results["with"]["path"].split() == ["runs/gate-*.json", "runs/eval-*/summary.json",
                                                "runs/retrieval-*.json", "runs/leak-*.json", "runs/agent-*.json"]
     i_costs = steps(ci).index(upload(ci, "costs"))
