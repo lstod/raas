@@ -10,7 +10,10 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
+from collections import Counter
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -59,6 +62,14 @@ RECURSIVE = ("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHE
              "SELECT count(*) FROM n")
 
 CROSS_JOIN = "SELECT a.order_id, b.order_id FROM biz.order_lines a CROSS JOIN biz.order_lines b"
+
+# Both EXCEPT ALL directions in one statement (spec §4 Tests); ORIGINAL runs once inside it.
+PROOF = (f"WITH o AS MATERIALIZED ({ORIGINAL}), r AS MATERIALIZED ({REWRITE})\n"
+         "SELECT 'o_minus_r' AS side, d1.* FROM (SELECT * FROM o EXCEPT ALL SELECT * FROM r) d1\n"
+         "UNION ALL\n"
+         "SELECT 'r_minus_o' AS side, d2.* FROM (SELECT * FROM r EXCEPT ALL SELECT * FROM o) d2")
+REPEATED_TABLE = {"SHIP": "shipments", "OL": "order_lines"}[SUMMARY["test_pair"]]
+PROOF_CAP, PROOF_TIMEOUT_MS = 10_000, 60_000
 SCOPE_QUERY = "SELECT biz.my_regions(), biz.full_access(), biz.has_group_role('g_grp_operations')"
 TIMER = "<timer started>"
 
@@ -429,3 +440,77 @@ def test_migration_003_adds_cost_columns_and_keeps_rows(agent_db_url, tmp_path, 
         assert db.migrate(url) == []
     finally:
         _drop_database(agent_db_url, name)
+
+
+# --- AC-16: the margins hold through all five layers ----------------------------------------------------
+@pytest.mark.parametrize("who", ["leadership", "sales_na"])
+def test_original_refused_and_rewrite_allowed_with_margin(biz_db, sample_users, who):
+    original = sql_exec.run_sql(ORIGINAL, sample_users[who], url=biz_db)
+    rewrite = sql_exec.run_sql(REWRITE, sample_users[who], url=biz_db)
+    assert original["decision"] == "too_expensive" and original["cost"]["capped"] >= M * LIMIT
+    assert rewrite["decision"] == "allowed" and rewrite["cost"]["capped"] <= LIMIT / M
+
+
+# --- AC-17: the original reads the repeated table three times, the rewrite once ---------------------------
+def _nodes(plan: dict | list):
+    if isinstance(plan, list):
+        plan = plan[0]
+    stack = [plan["Plan"] if "Plan" in plan and "Node Type" not in plan else plan]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(node.get("Plans") or [])
+
+
+@pytest.mark.parametrize("who", ["leadership", "sales_na"])
+def test_repeated_table_scans(biz_db, sample_users, who):
+    original = sql_exec.estimate(ORIGINAL, sample_users[who], url=biz_db)
+    rewrite = sql_exec.estimate(REWRITE, sample_users[who], url=biz_db)
+    assert cal.relation_scans(original.plan)[REPEATED_TABLE] >= 3
+    assert cal.relation_scans(rewrite.plan)[REPEATED_TABLE] == 1
+    if SUMMARY["test_pair"] == "OL":
+        assert any(n["Node Type"] == "Bitmap Index Scan" and "Relation Name" not in n for n in _nodes(original.plan))
+
+
+# --- AC-18: the rewrite returns exactly the original's rows ---------------------------------------------
+def _proof_run(sql: str, user: str, url: str) -> sql_exec.ExecResult:
+    return sql_exec.execute(sql, user, url=url, row_cap=PROOF_CAP, timeout_ms=PROOF_TIMEOUT_MS,
+                            server_timeout_ms=PROOF_TIMEOUT_MS)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("who", ["leadership", "sales_na"])
+def test_rewrite_returns_the_same_rows_as_original(biz_db, sample_users, spy, who):
+    user = sample_users[who]
+    assert sql_guard.parse_check(PROOF).allowed
+    visible = _proof_run(f"SELECT count(*) FROM biz.{REPEATED_TABLE}", user, biz_db).rows[0][0]
+    original, rewrite = _proof_run(ORIGINAL, user, biz_db), _proof_run(REWRITE, user, biz_db)
+    for res in (original, rewrite):
+        assert (res.decision, res.truncated, len(res.rows)) == ("allowed", False, visible)
+    counts = Counter(map(tuple, original.rows))
+    assert counts == Counter(map(tuple, rewrite.rows))
+    diff = _proof_run(PROOF, user, biz_db)
+    assert (diff.decision, diff.rows) == ("allowed", [])
+    assert sum(ORIGINAL in s for s in spy) == 2
+    col = original.columns.index("delivered_at")
+    assert any(row[col] is None for row in original.rows)
+    assert any(n >= 2 and None in t for t, n in counts.items())
+    assert any(n >= 2 and None not in t for t, n in counts.items())
+    assert ("NOT" + " IN") not in Path(__file__).read_text()
+
+
+# --- AC-19: the statement timeout stays the backstop ----------------------------------------------------
+def test_sleep_is_cheap_and_still_cancelled_by_the_timeout(biz_db, sample_users):
+    t0 = time.perf_counter()
+    res = sql_exec.execute("SELECT pg_sleep(10)", sample_users["sales_na"], url=biz_db, cost_limit=LIMIT)
+    elapsed = time.perf_counter() - t0
+    assert (res.decision, res.sqlstate) == ("invalid", "57014") and elapsed < 4.5
+    assert res.plan_cost_capped is not None and res.plan_cost_capped < LIMIT
+
+
+def test_recursive_is_cheap_and_still_cancelled_by_the_timeout(biz_db, sample_users):
+    t0 = time.perf_counter()
+    res = sql_exec.run_sql(RECURSIVE, sample_users["sales_na"], url=biz_db)
+    elapsed = time.perf_counter() - t0
+    assert (res["decision"], res["sqlstate"]) == ("invalid", "57014") and elapsed < 4.5
+    assert res["cost"]["capped"] < res["cost"]["limit"] == LIMIT

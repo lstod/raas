@@ -29,5 +29,5 @@ testpaths = ["tests", "agent/tests"]
 pythonpath = ["."]
 addopts = "-ra"
 markers = [
-    "slow: long-running tests (none marked yet); CI runs every test, deselect locally with -m 'not slow'",
+    "slow: long-running tests (the cost-guard row-equality proof in agent/tests/test_cost_guard.py); CI runs every test, deselect locally with -m 'not slow'",
 ]
