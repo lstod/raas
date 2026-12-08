@@ -1,0 +1,6865 @@
+{
+  "build_variance": {
+    "artifact_pairwise_top8_differs": {
+      "1-2": 12,
+      "1-3": 12,
+      "2-3": 6
+    },
+    "n_questions": 90,
+    "note": "top 8 differs = the sets of shown chunk ids differ; run keys of the pairwise counts are positions in inputs.runs; the rerun counts compare its top40[:8] over answerable questions and are read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against); reference_fp_a_fp_b: two local HNSW builds differed on 10 of 90 questions",
+    "reference_fp_a_fp_b": 10,
+    "rerun_vs_artifact_n_questions": {
+      "baseline-20261207T032530Z-1": 74,
+      "baseline-20261207T032530Z-2": 74,
+      "baseline-20261207T032530Z-3": 74
+    },
+    "rerun_vs_artifact_top8_differs": {
+      "baseline-20261207T032530Z-1": 12,
+      "baseline-20261207T032530Z-2": 7,
+      "baseline-20261207T032530Z-3": 9
+    }
+  },
+  "created_at": "2026-12-08T04:46:27+00:00",
+  "definitions": {
+    "causes": [
+      "retrieval_miss_outside_top40",
+      "gold_ranked_9_40",
+      "fact_shown_but_refused",
+      "partial_answer",
+      "citation_stripped_or_truncated",
+      "unfaithful",
+      "undetermined"
+    ],
+    "failure": {
+      "fact_shown": "an answer-fact set has an alternate contained (case- and whitespace-insensitive) in the text of one shown chunk",
+      "judge_correct": "a judged row (judge verdict or judge_error) whose judge.correct is not true; count = judged rows minus the judge_correct numerator",
+      "one_cause": "a failing row gets one cause, the same in both metric views",
+      "refusal_accuracy": "is_refusal(answer) != expect_refusal; false_refusal = answerable and refused, unrefused = expect_refusal and answered",
+      "unfaithful_row": "a judged row with judge.faithful false"
+    },
+    "rules": [
+      "1. judge_error set -> undetermined (judge_error)",
+      "2. expect_refusal -> undetermined (answered_expected_refusal if not refused, else judge_marked_refusal_incorrect)",
+      "3. not refused and judge.faithful is false -> unfaithful",
+      "4. some answer-fact set not shown -> retrieval_miss_outside_top40 if any missing set has rerun fact_rank null; else gold_ranked_9_40 if any has fact_rank >= 9; else undetermined (build_variance)",
+      "5. refused, every fact shown -> with a raw reply: citation_stripped_or_truncated if stop_reason is max_tokens or the raw reply is not the no-answer text, else fact_shown_but_refused; without one: undetermined (no_raw_reply)",
+      "6. answered, every fact shown -> citation_stripped_or_truncated if stop_reason is max_tokens; else partial_answer if the answer holds an alternate of at least one but not every fact set; else undetermined (wrong_or_unsupported_value)"
+    ]
+  },
+  "git_sha": "e838a215560b3d2aee6a859bd3b05d201dc8d230",
+  "inputs": {
+    "artifact": {
+      "actions_run": 47742135412,
+      "expires": "2027-03-07"
+    },
+    "ranks": {
+      "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
+      "database": "raas",
+      "git_sha": "e838a215560b3d2aee6a859bd3b05d201dc8d230",
+      "label": "local rerun: a different HNSW build from every run it is read against",
+      "path": "runs/gold-ranks-raas.json",
+      "sha256": "b1d53d3d7799ddab0bf5fad2d926f8017aaf55ef4ecf87b50ce14fe42f498b6b"
+    },
+    "runs": [
+      {
+        "config_hash": "516428a3596440d3",
+        "database": "raas",
+        "dir": "runs/followup/baseline-results/baseline-results/eval-baseline-20261207T032530Z-1",
+        "git_sha": "36731e882cf3f6fbedd5ff1ad5d96982a73b1274",
+        "has_calls": false,
+        "platform": "linux",
+        "results_sha256": "881997924dc93cbce390ae0c727f727fde02b4f5e06f3b11859825966bc8599a",
+        "run_id": "baseline-20261207T032530Z-1",
+        "summary_sha256": "14e783c65cfdd1bf3c253b480338ac65bc2bd4cd78bde9506d043f49db0aa1e9"
+      },
+      {
+        "config_hash": "516428a3596440d3",
+        "database": "raas",
+        "dir": "runs/followup/baseline-results/baseline-results/eval-baseline-20261207T032530Z-2",
+        "git_sha": "36731e882cf3f6fbedd5ff1ad5d96982a73b1274",
+        "has_calls": false,
+        "platform": "linux",
+        "results_sha256": "8785a1cee6ffe3333b13ea239fde90dd6fd0a712cb8787ecc8527081a9cfaeb0",
+        "run_id": "baseline-20261207T032530Z-2",
+        "summary_sha256": "34c5f6a4ad04861a508f981d443a1212c1d56192194470a983c5e880cf027b25"
+      },
+      {
+        "config_hash": "516428a3596440d3",
+        "database": "raas",
+        "dir": "runs/followup/baseline-results/baseline-results/eval-baseline-20261207T032530Z-3",
+        "git_sha": "36731e882cf3f6fbedd5ff1ad5d96982a73b1274",
+        "has_calls": false,
+        "platform": "linux",
+        "results_sha256": "89036a3685bcdccaccb7989e49dadbc08b866aff0208d2ebd86b1a9a3d2c8773",
+        "run_id": "baseline-20261207T032530Z-3",
+        "summary_sha256": "6b01eeaf101da4b22a5e496a8c8a26c8fbf6ca2b28786ed6976dd49c9017f168"
+      }
+    ]
+  },
+  "notes": {
+    "fact_ranks": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)",
+    "gold_doc_ranks": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)",
+    "rank_derived": "every count under a rank_derived key, and the by_cause counts of retrieval_miss_outside_top40 and gold_ranked_9_40, are read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+  },
+  "per_run": {
+    "baseline-20261207T032530Z-1": {
+      "judge_correct": {
+        "by_category": {
+          "hard:bridge": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 10,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 10
+          },
+          "hard:identifier": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "hard:paraphrase": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 12,
+              "undetermined": 2,
+              "unfaithful": 0
+            },
+            "failures": 14
+          },
+          "multi_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 2,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 3,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 5
+          },
+          "near_duplicate": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "permission_denied": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "single_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 1,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "superseded": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "unanswerable": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          }
+        },
+        "by_cause": {
+          "citation_stripped_or_truncated": 0,
+          "fact_shown_but_refused": 0,
+          "gold_ranked_9_40": 2,
+          "partial_answer": 0,
+          "retrieval_miss_outside_top40": 26,
+          "undetermined": 2,
+          "unfaithful": 0
+        },
+        "failures": 30,
+        "n": 90,
+        "rank_derived": {
+          "counts": {
+            "gold_ranked_9_40": 2,
+            "retrieval_miss_outside_top40": 26,
+            "undetermined:build_variance": 1
+          },
+          "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+        },
+        "reconciles": true,
+        "summary_n": 90,
+        "summary_value": 0.666667,
+        "undetermined_by_reason": {
+          "build_variance": 1,
+          "no_raw_reply": 1
+        }
+      },
+      "refusal_accuracy": {
+        "by_category": {
+          "hard:bridge": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 10,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 10
+          },
+          "hard:identifier": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "hard:paraphrase": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 11,
+              "undetermined": 2,
+              "unfaithful": 0
+            },
+            "failures": 13
+          },
+          "multi_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 1,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "near_duplicate": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "permission_denied": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "single_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 1,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "superseded": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "unanswerable": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          }
+        },
+        "by_cause": {
+          "citation_stripped_or_truncated": 0,
+          "fact_shown_but_refused": 0,
+          "gold_ranked_9_40": 1,
+          "partial_answer": 0,
+          "retrieval_miss_outside_top40": 22,
+          "undetermined": 2,
+          "unfaithful": 0
+        },
+        "failures": 25,
+        "n": 90,
+        "rank_derived": {
+          "counts": {
+            "gold_ranked_9_40": 1,
+            "retrieval_miss_outside_top40": 22,
+            "undetermined:build_variance": 1
+          },
+          "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+        },
+        "reconciles": true,
+        "summary_n": 90,
+        "summary_value": 0.722222,
+        "undetermined_by_reason": {
+          "build_variance": 1,
+          "no_raw_reply": 1
+        }
+      }
+    },
+    "baseline-20261207T032530Z-2": {
+      "judge_correct": {
+        "by_category": {
+          "hard:bridge": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 10,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 10
+          },
+          "hard:identifier": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "hard:paraphrase": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 13,
+              "undetermined": 2,
+              "unfaithful": 0
+            },
+            "failures": 15
+          },
+          "multi_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 2,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 3,
+              "undetermined": 1,
+              "unfaithful": 0
+            },
+            "failures": 6
+          },
+          "near_duplicate": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "permission_denied": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "single_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 1,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "superseded": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "unanswerable": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          }
+        },
+        "by_cause": {
+          "citation_stripped_or_truncated": 0,
+          "fact_shown_but_refused": 0,
+          "gold_ranked_9_40": 2,
+          "partial_answer": 0,
+          "retrieval_miss_outside_top40": 27,
+          "undetermined": 3,
+          "unfaithful": 0
+        },
+        "failures": 32,
+        "n": 90,
+        "rank_derived": {
+          "counts": {
+            "gold_ranked_9_40": 2,
+            "retrieval_miss_outside_top40": 27,
+            "undetermined:build_variance": 2
+          },
+          "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+        },
+        "reconciles": true,
+        "summary_n": 90,
+        "summary_value": 0.644444,
+        "undetermined_by_reason": {
+          "build_variance": 2,
+          "no_raw_reply": 1
+        }
+      },
+      "refusal_accuracy": {
+        "by_category": {
+          "hard:bridge": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 10,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 10
+          },
+          "hard:identifier": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "hard:paraphrase": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 13,
+              "undetermined": 2,
+              "unfaithful": 0
+            },
+            "failures": 15
+          },
+          "multi_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 1,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "near_duplicate": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "permission_denied": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "single_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 1,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "superseded": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "unanswerable": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          }
+        },
+        "by_cause": {
+          "citation_stripped_or_truncated": 0,
+          "fact_shown_but_refused": 0,
+          "gold_ranked_9_40": 1,
+          "partial_answer": 0,
+          "retrieval_miss_outside_top40": 24,
+          "undetermined": 2,
+          "unfaithful": 0
+        },
+        "failures": 27,
+        "n": 90,
+        "rank_derived": {
+          "counts": {
+            "gold_ranked_9_40": 1,
+            "retrieval_miss_outside_top40": 24,
+            "undetermined:build_variance": 1
+          },
+          "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+        },
+        "reconciles": true,
+        "summary_n": 90,
+        "summary_value": 0.7,
+        "undetermined_by_reason": {
+          "build_variance": 1,
+          "no_raw_reply": 1
+        }
+      }
+    },
+    "baseline-20261207T032530Z-3": {
+      "judge_correct": {
+        "by_category": {
+          "hard:bridge": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 10,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 10
+          },
+          "hard:identifier": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "hard:paraphrase": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 13,
+              "undetermined": 2,
+              "unfaithful": 0
+            },
+            "failures": 15
+          },
+          "multi_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 2,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 3,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 5
+          },
+          "near_duplicate": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "permission_denied": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "single_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 1,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "superseded": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 1,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "unanswerable": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          }
+        },
+        "by_cause": {
+          "citation_stripped_or_truncated": 0,
+          "fact_shown_but_refused": 0,
+          "gold_ranked_9_40": 2,
+          "partial_answer": 0,
+          "retrieval_miss_outside_top40": 27,
+          "undetermined": 3,
+          "unfaithful": 0
+        },
+        "failures": 32,
+        "n": 90,
+        "rank_derived": {
+          "counts": {
+            "gold_ranked_9_40": 2,
+            "retrieval_miss_outside_top40": 27,
+            "undetermined:build_variance": 2
+          },
+          "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+        },
+        "reconciles": true,
+        "summary_n": 90,
+        "summary_value": 0.644444,
+        "undetermined_by_reason": {
+          "build_variance": 2,
+          "no_raw_reply": 1
+        }
+      },
+      "refusal_accuracy": {
+        "by_category": {
+          "hard:bridge": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 10,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 10
+          },
+          "hard:identifier": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "hard:paraphrase": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 13,
+              "undetermined": 2,
+              "unfaithful": 0
+            },
+            "failures": 15
+          },
+          "multi_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 1,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "near_duplicate": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "permission_denied": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          },
+          "single_doc": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 1,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "superseded": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 1,
+              "unfaithful": 0
+            },
+            "failures": 1
+          },
+          "unanswerable": {
+            "by_cause": {
+              "citation_stripped_or_truncated": 0,
+              "fact_shown_but_refused": 0,
+              "gold_ranked_9_40": 0,
+              "partial_answer": 0,
+              "retrieval_miss_outside_top40": 0,
+              "undetermined": 0,
+              "unfaithful": 0
+            },
+            "failures": 0
+          }
+        },
+        "by_cause": {
+          "citation_stripped_or_truncated": 0,
+          "fact_shown_but_refused": 0,
+          "gold_ranked_9_40": 1,
+          "partial_answer": 0,
+          "retrieval_miss_outside_top40": 24,
+          "undetermined": 3,
+          "unfaithful": 0
+        },
+        "failures": 28,
+        "n": 90,
+        "rank_derived": {
+          "counts": {
+            "gold_ranked_9_40": 1,
+            "retrieval_miss_outside_top40": 24,
+            "undetermined:build_variance": 2
+          },
+          "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+        },
+        "reconciles": true,
+        "summary_n": 90,
+        "summary_value": 0.688889,
+        "undetermined_by_reason": {
+          "build_variance": 2,
+          "no_raw_reply": 1
+        }
+      }
+    }
+  },
+  "pooled": {
+    "judge_correct": {
+      "by_category": {
+        "hard:bridge": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 30,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 30
+        },
+        "hard:identifier": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        },
+        "hard:paraphrase": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 38,
+            "undetermined": 6,
+            "unfaithful": 0
+          },
+          "failures": 44
+        },
+        "multi_doc": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 6,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 9,
+            "undetermined": 1,
+            "unfaithful": 0
+          },
+          "failures": 16
+        },
+        "near_duplicate": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        },
+        "permission_denied": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        },
+        "single_doc": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 3,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 3
+        },
+        "superseded": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 1,
+            "unfaithful": 0
+          },
+          "failures": 1
+        },
+        "unanswerable": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        }
+      },
+      "by_cause": {
+        "citation_stripped_or_truncated": 0,
+        "fact_shown_but_refused": 0,
+        "gold_ranked_9_40": 6,
+        "partial_answer": 0,
+        "retrieval_miss_outside_top40": 80,
+        "undetermined": 8,
+        "unfaithful": 0
+      },
+      "failures": 94,
+      "n": 270,
+      "n_runs": 3,
+      "rank_derived": {
+        "counts": {
+          "gold_ranked_9_40": 6,
+          "retrieval_miss_outside_top40": 80,
+          "undetermined:build_variance": 5
+        },
+        "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+      },
+      "reconciles": true,
+      "summary_value": 0.651852,
+      "undetermined_by_reason": {
+        "build_variance": 5,
+        "no_raw_reply": 3
+      }
+    },
+    "refusal_accuracy": {
+      "by_category": {
+        "hard:bridge": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 30,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 30
+        },
+        "hard:identifier": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        },
+        "hard:paraphrase": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 37,
+            "undetermined": 6,
+            "unfaithful": 0
+          },
+          "failures": 43
+        },
+        "multi_doc": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 3,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 3
+        },
+        "near_duplicate": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        },
+        "permission_denied": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        },
+        "single_doc": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 3,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 3
+        },
+        "superseded": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 1,
+            "unfaithful": 0
+          },
+          "failures": 1
+        },
+        "unanswerable": {
+          "by_cause": {
+            "citation_stripped_or_truncated": 0,
+            "fact_shown_but_refused": 0,
+            "gold_ranked_9_40": 0,
+            "partial_answer": 0,
+            "retrieval_miss_outside_top40": 0,
+            "undetermined": 0,
+            "unfaithful": 0
+          },
+          "failures": 0
+        }
+      },
+      "by_cause": {
+        "citation_stripped_or_truncated": 0,
+        "fact_shown_but_refused": 0,
+        "gold_ranked_9_40": 3,
+        "partial_answer": 0,
+        "retrieval_miss_outside_top40": 70,
+        "undetermined": 7,
+        "unfaithful": 0
+      },
+      "failures": 80,
+      "n": 270,
+      "n_runs": 3,
+      "rank_derived": {
+        "counts": {
+          "gold_ranked_9_40": 3,
+          "retrieval_miss_outside_top40": 70,
+          "undetermined:build_variance": 4
+        },
+        "note": "read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+      },
+      "reconciles": true,
+      "summary_value": 0.703704,
+      "undetermined_by_reason": {
+        "build_variance": 4,
+        "no_raw_reply": 3
+      }
+    }
+  },
+  "questions": [
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00001#1",
+          "FIN-00001#0",
+          "FIN-00001#2",
+          "FIN-01163#0",
+          "FIN-01163#2",
+          "FIN-01163#1",
+          "LDR-01136#2",
+          "FIN-01403#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00001#1",
+          "FIN-00001#0",
+          "FIN-00001#2",
+          "FIN-01163#0",
+          "FIN-01163#2",
+          "FIN-01163#1",
+          "LDR-01136#2",
+          "FIN-01403#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00001#1",
+          "FIN-00001#0",
+          "FIN-00001#2",
+          "FIN-01163#0",
+          "FIN-01163#2",
+          "FIN-01163#1",
+          "LDR-01136#2",
+          "FIN-01403#0"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00001#1",
+          "OPR-01105#0",
+          "OPS-01278#1",
+          "OPS-01278#0",
+          "OPS-01078#0",
+          "OPS-00001#2",
+          "OPR-01518#0",
+          "OPR-01736#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00001#1",
+          "OPR-01105#0",
+          "OPS-01278#1",
+          "OPS-01278#0",
+          "OPS-01078#0",
+          "OPS-00001#2",
+          "OPR-01518#0",
+          "OPR-01736#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00001#1",
+          "OPR-01105#0",
+          "OPS-01278#1",
+          "OPS-01278#0",
+          "OPS-01078#0",
+          "OPS-00001#2",
+          "OPR-01518#0",
+          "OPR-01736#1"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SAL-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SAL-00001#1",
+          "SAL-00001#0",
+          "SAL-01355#0",
+          "SAL-01214#1",
+          "SAL-01303#0",
+          "SAL-01249#0",
+          "SAL-01138#1",
+          "SAL-01012#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SAL-00001#1",
+          "SAL-00001#0",
+          "SAL-01355#0",
+          "SAL-01214#1",
+          "SAL-01303#0",
+          "SAL-01249#0",
+          "SAL-01138#1",
+          "SAL-01012#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SAL-00001#1",
+          "SAL-00001#0",
+          "SAL-01355#0",
+          "SAL-01214#1",
+          "SAL-01303#0",
+          "SAL-01249#0",
+          "SAL-01138#1",
+          "SAL-01012#1"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "RUN-00001": 29
+      },
+      "hard_kind": null,
+      "question_id": "q-single-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-01364#0",
+          "ENG-01314#1",
+          "RUN-01487#1",
+          "ENG-01040#0",
+          "ENG-01473#0",
+          "ENG-01140#0",
+          "ENG-01081#1",
+          "ENG-01002#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01364#0",
+          "ENG-01314#1",
+          "RUN-01487#1",
+          "ENG-01040#0",
+          "ENG-01473#0",
+          "ENG-01140#0",
+          "ENG-01081#1",
+          "ENG-01002#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01364#0",
+          "ENG-01314#1",
+          "RUN-01487#1",
+          "ENG-01040#0",
+          "ENG-01473#0",
+          "ENG-01140#0",
+          "ENG-01081#1",
+          "ENG-01002#1"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "HR-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-00001#1",
+          "HR-00001#0",
+          "HR-01154#0",
+          "HR-01198#0",
+          "HR-01031#2",
+          "HR-01302#0",
+          "HR-01272#2",
+          "HR-01297#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-00001#1",
+          "HR-00001#0",
+          "HR-01154#0",
+          "HR-01198#0",
+          "HR-01031#2",
+          "HR-01302#0",
+          "HR-01272#2",
+          "HR-01297#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-00001#1",
+          "HR-00001#0",
+          "HR-01154#0",
+          "HR-01198#0",
+          "HR-01031#2",
+          "HR-01302#0",
+          "HR-01272#2",
+          "HR-01297#2"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SEC-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SEC-00001#0",
+          "SEC-00001#1",
+          "SEC-00001#2",
+          "SEC-01399#0",
+          "OPS-00011#0",
+          "OPS-00011#2",
+          "RUN-01041#3",
+          "OPR-01392#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SEC-00001#0",
+          "SEC-00001#1",
+          "SEC-00001#2",
+          "SEC-01399#0",
+          "OPS-00011#0",
+          "OPS-00011#2",
+          "RUN-01041#3",
+          "OPR-01392#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SEC-00001#0",
+          "SEC-00001#1",
+          "SEC-00001#2",
+          "SEC-01399#0",
+          "OPS-00011#0",
+          "OPS-00011#2",
+          "RUN-01041#3",
+          "OPR-01392#0"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPR-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPR-00001#0",
+          "OPR-00001#1",
+          "OPR-00001#2",
+          "OPR-01116#1",
+          "OPR-01633#0",
+          "OPS-00006#2",
+          "OPR-01069#3",
+          "OPR-01058#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPR-00001#0",
+          "OPR-00001#1",
+          "OPR-00001#2",
+          "OPR-01116#1",
+          "OPR-01633#0",
+          "OPS-00006#2",
+          "OPR-01069#3",
+          "OPR-01058#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPR-00001#0",
+          "OPR-00001#1",
+          "OPR-00001#2",
+          "OPR-01116#1",
+          "OPR-01633#0",
+          "OPS-00006#2",
+          "OPR-01069#3",
+          "OPR-01058#0"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "LEG-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-00001#1",
+          "LEG-01048#0",
+          "LEG-00001#0",
+          "LEG-01125#0",
+          "LEG-01110#0",
+          "LEG-01088#1",
+          "LEG-01194#0",
+          "LEG-01104#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-00001#1",
+          "LEG-01048#0",
+          "LEG-00001#0",
+          "LEG-01125#0",
+          "LEG-01110#0",
+          "LEG-01088#1",
+          "LEG-01194#0",
+          "LEG-01104#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-00001#1",
+          "LEG-01048#0",
+          "LEG-00001#0",
+          "LEG-01125#0",
+          "LEG-01110#0",
+          "LEG-01088#1",
+          "LEG-01194#0",
+          "LEG-01104#0"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "ENG-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-009",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-00001#1",
+          "ENG-01093#2",
+          "ENG-01488#1",
+          "ENG-00001#0",
+          "ENG-01019#0",
+          "ENG-01378#3",
+          "ENG-01381#0",
+          "ENG-00001#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-00001#1",
+          "ENG-01093#2",
+          "ENG-01488#1",
+          "ENG-00001#0",
+          "ENG-01019#0",
+          "ENG-01378#3",
+          "ENG-01381#0",
+          "ENG-00001#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-00001#1",
+          "ENG-01093#2",
+          "ENG-01488#1",
+          "ENG-00001#0",
+          "ENG-01019#0",
+          "ENG-01378#3",
+          "ENG-01381#0",
+          "ENG-00001#2"
+        ]
+      }
+    },
+    {
+      "category": "single_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SXP-00001": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-single-010",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SXP-00001#1",
+          "FIN-01236#1",
+          "FIN-01146#0",
+          "FIN-01255#0",
+          "FIN-01146#1",
+          "FIN-01260#1",
+          "LDR-01001#2",
+          "SXP-00001#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SXP-00001#1",
+          "FIN-01236#1",
+          "FIN-01146#0",
+          "FIN-01255#0",
+          "FIN-01146#1",
+          "FIN-01260#1",
+          "LDR-01001#2",
+          "SXP-00001#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SXP-00001#1",
+          "FIN-01236#1",
+          "FIN-01146#0",
+          "FIN-01255#0",
+          "FIN-01146#1",
+          "FIN-01260#1",
+          "LDR-01001#2",
+          "SXP-00001#0"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "gold_ranked_9_40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [33]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "gold_ranked_9_40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [33]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "gold_ranked_9_40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [33]"
+        }
+      },
+      "fact_ranks": [
+        1,
+        33
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "ENG-00002": 33,
+        "FIN-00002": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00002#1",
+          "FIN-00002#0",
+          "FIN-01106#0",
+          "FIN-01192#1",
+          "FIN-01304#0",
+          "FIN-01304#1",
+          "FIN-01337#0",
+          "FIN-01192#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00002#1",
+          "FIN-00002#0",
+          "FIN-01106#0",
+          "FIN-01192#1",
+          "FIN-01304#0",
+          "FIN-01304#1",
+          "FIN-01337#0",
+          "FIN-01192#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00002#1",
+          "FIN-00002#0",
+          "FIN-01106#0",
+          "FIN-01192#1",
+          "FIN-01304#0",
+          "FIN-01304#1",
+          "FIN-01337#0",
+          "FIN-01192#0"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-2": {
+          "cause": "undetermined",
+          "reason": "build_variance"
+        }
+      },
+      "fact_ranks": [
+        3,
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          true
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-2"
+      ],
+      "gold_doc_ranks": {
+        "OPR-00002": 3,
+        "SAL-00002": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SAL-00002#2",
+          "OPR-00002#1",
+          "OPR-00002#0",
+          "OPR-01036#1",
+          "SAL-01358#0",
+          "SXP-01253#0",
+          "SXP-00004#0",
+          "SXP-01221#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPR-00002#1",
+          "OPR-00002#0",
+          "OPR-01036#1",
+          "SAL-01358#0",
+          "SXP-01253#0",
+          "SXP-00004#0",
+          "SXP-01221#1",
+          "SAL-00002#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SAL-00002#2",
+          "OPR-00002#1",
+          "OPR-00002#0",
+          "OPR-01036#1",
+          "SAL-01358#0",
+          "SXP-01253#0",
+          "SXP-00004#0",
+          "SXP-01221#1"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        1,
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "ENG-00003": null,
+        "RUN-00002": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "RUN-00002#1",
+          "RUN-00002#0",
+          "RUN-01433#0",
+          "RUN-01466#0",
+          "RUN-01359#0",
+          "RUN-01318#1",
+          "ENG-00005#2",
+          "ENG-00004#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "RUN-00002#1",
+          "RUN-00002#0",
+          "RUN-01433#0",
+          "RUN-01359#0",
+          "RUN-01466#0",
+          "RUN-01318#1",
+          "ENG-00005#2",
+          "RUN-01416#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "RUN-00002#1",
+          "RUN-00002#0",
+          "RUN-01433#0",
+          "RUN-01359#0",
+          "RUN-01466#0",
+          "RUN-01318#1",
+          "ENG-00005#2",
+          "RUN-01416#1"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1,
+        4
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "HR-00002": 1,
+        "HR-00003": 4
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-00002#0",
+          "HR-00002#1",
+          "HR-01002#1",
+          "HR-00003#0",
+          "HR-01095#1",
+          "HR-01027#0",
+          "HR-01131#1",
+          "HR-01094#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-00002#0",
+          "HR-00002#1",
+          "HR-01002#1",
+          "HR-00003#0",
+          "HR-01095#1",
+          "HR-01027#0",
+          "HR-01131#1",
+          "HR-01094#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-00002#0",
+          "HR-00002#1",
+          "HR-01002#1",
+          "HR-00003#0",
+          "HR-01095#1",
+          "HR-01027#0",
+          "HR-01131#1",
+          "HR-01094#0"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        1,
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "OPR-00003": 1,
+        "OPS-00002": null
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPR-00003#1",
+          "OPR-01512#0",
+          "OPR-01512#1",
+          "OPR-00003#0",
+          "OPS-01236#3",
+          "OPR-01179#0",
+          "OPR-01050#0",
+          "OPR-01197#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPR-00003#1",
+          "OPR-01512#0",
+          "OPR-01512#1",
+          "OPR-00003#0",
+          "OPS-01236#3",
+          "OPR-01179#0",
+          "OPR-01050#0",
+          "OPR-01197#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPR-00003#1",
+          "OPR-01512#0",
+          "OPR-01512#1",
+          "OPR-00003#0",
+          "OPS-01236#3",
+          "OPR-01179#0",
+          "OPR-01050#0",
+          "OPR-01197#0"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2,
+        3
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "LEG-00002": 1,
+        "SAL-00003": 2
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-00002#0",
+          "SAL-00003#1",
+          "LEG-00002#1",
+          "SAL-00003#0",
+          "LEG-01119#0",
+          "LEG-01281#0",
+          "LEG-01113#0",
+          "LEG-01033#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-00002#0",
+          "SAL-00003#1",
+          "LEG-00002#1",
+          "SAL-00003#0",
+          "LEG-01119#0",
+          "LEG-01281#0",
+          "LEG-01113#0",
+          "LEG-01033#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-00002#0",
+          "SAL-00003#1",
+          "LEG-00002#1",
+          "SAL-00003#0",
+          "LEG-01119#0",
+          "LEG-01281#0",
+          "LEG-01113#0",
+          "LEG-01033#1"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "gold_ranked_9_40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [9]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "gold_ranked_9_40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [9]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "gold_ranked_9_40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [9]"
+        }
+      },
+      "fact_ranks": [
+        9,
+        8
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false,
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          false,
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          false,
+          true
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "SAL-00004": 2,
+        "SXP-00002": 8
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01463#0",
+          "SAL-00004#0",
+          "FIN-01403#0",
+          "LDR-01099#0",
+          "FIN-01134#0",
+          "LDR-01022#1",
+          "SAL-01396#3",
+          "SXP-00002#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01463#0",
+          "SAL-00004#0",
+          "FIN-01403#0",
+          "LDR-01099#0",
+          "FIN-01134#0",
+          "LDR-01022#1",
+          "SAL-01396#3",
+          "SXP-00002#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01463#0",
+          "SAL-00004#0",
+          "FIN-01403#0",
+          "LDR-01099#0",
+          "FIN-01134#0",
+          "LDR-01022#1",
+          "SAL-01396#3",
+          "SXP-00002#0"
+        ]
+      }
+    },
+    {
+      "category": "multi_doc",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [1] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        1,
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          true,
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          true,
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00004": 19,
+        "OPS-00003": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-multi-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00003#1",
+          "OPS-00003#0",
+          "OPR-01548#0",
+          "OPS-01089#3",
+          "HR-01098#1",
+          "OPS-00003#2",
+          "OPR-01133#0",
+          "OPS-01296#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00003#1",
+          "OPS-00003#0",
+          "OPR-01548#0",
+          "OPS-01089#3",
+          "HR-01098#1",
+          "OPS-00003#2",
+          "OPR-01133#0",
+          "OPS-01296#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00003#1",
+          "OPS-00003#0",
+          "OPR-01548#0",
+          "OPS-01089#3",
+          "HR-01098#1",
+          "OPS-00003#2",
+          "OPR-01133#0",
+          "OPS-01296#1"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00004": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00004#2",
+          "FIN-01453#2",
+          "HR-00020#0",
+          "SAL-01353#1",
+          "FIN-01492#0",
+          "SAL-01022#0",
+          "FIN-01002#0",
+          "SXP-01221#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00004#2",
+          "SAL-01353#1",
+          "HR-00020#0",
+          "SAL-01022#0",
+          "FIN-01492#0",
+          "SXP-01221#1",
+          "FIN-01002#0",
+          "SXP-01229#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00004#2",
+          "SAL-01353#1",
+          "HR-00020#0",
+          "SAL-01022#0",
+          "FIN-01492#0",
+          "SXP-01221#1",
+          "FIN-01002#0",
+          "SXP-01229#1"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00005": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00005#0",
+          "OPS-00005#2",
+          "OPS-00005#1",
+          "OPS-01300#1",
+          "OPR-01399#3",
+          "OPS-01300#2",
+          "OPS-01300#0",
+          "OPS-01507#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00005#0",
+          "OPS-00005#2",
+          "OPS-00005#1",
+          "OPS-01300#1",
+          "OPR-01399#3",
+          "OPS-01300#2",
+          "OPS-01300#0",
+          "OPS-01507#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00005#0",
+          "OPS-00005#2",
+          "OPS-00005#1",
+          "OPS-01300#1",
+          "OPR-01399#3",
+          "OPS-01300#2",
+          "OPS-01300#0",
+          "OPS-01507#0"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-3": {
+          "cause": "undetermined",
+          "reason": "build_variance"
+        }
+      },
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00006": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-00006#0",
+          "HR-00006#2",
+          "HR-01153#1",
+          "HR-01015#1",
+          "HR-01069#2",
+          "HR-01333#2",
+          "HR-01008#1",
+          "HR-01005#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-00006#0",
+          "HR-00006#2",
+          "HR-01153#1",
+          "HR-01015#1",
+          "HR-01069#2",
+          "HR-01333#2",
+          "HR-01008#1",
+          "HR-01005#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-00006#0",
+          "SEC-01391#0",
+          "HR-01106#0",
+          "SEC-01035#0",
+          "HR-01153#1",
+          "SEC-01314#1",
+          "HR-01329#2",
+          "SEC-01154#1"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00006": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00006#0",
+          "FIN-00006#1",
+          "FIN-00006#2",
+          "FIN-00004#2",
+          "HR-00020#0",
+          "FIN-01320#1",
+          "SEC-01022#0",
+          "FIN-01107#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00006#0",
+          "FIN-00006#1",
+          "FIN-00006#2",
+          "FIN-00004#2",
+          "HR-00020#0",
+          "FIN-01320#1",
+          "SEC-01022#0",
+          "FIN-01107#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00006#0",
+          "FIN-00006#1",
+          "FIN-00006#2",
+          "FIN-00004#2",
+          "HR-00020#0",
+          "FIN-01320#1",
+          "SEC-01022#0",
+          "FIN-01107#2"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SEC-00003": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SEC-00003#1",
+          "SEC-00003#0",
+          "HR-00001#1",
+          "SEC-01022#0",
+          "HR-00003#1",
+          "SEC-01305#0",
+          "HR-00006#0",
+          "SEC-01418#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SEC-00003#1",
+          "SEC-00003#0",
+          "HR-00001#1",
+          "SEC-01022#0",
+          "HR-00003#1",
+          "SEC-01305#0",
+          "HR-00006#0",
+          "SEC-01418#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SEC-00003#1",
+          "SEC-00003#0",
+          "HR-00001#1",
+          "SEC-01022#0",
+          "HR-00003#1",
+          "SEC-01305#0",
+          "HR-00006#0",
+          "SEC-01418#0"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "HR-00008": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-00008#0",
+          "HR-00008#2",
+          "HR-01014#0",
+          "HR-00008#1",
+          "HR-01266#0",
+          "HR-00008#3",
+          "HR-01266#2",
+          "OPR-01036#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-00008#0",
+          "HR-00008#2",
+          "HR-01014#0",
+          "HR-00008#1",
+          "HR-01266#0",
+          "HR-00008#3",
+          "HR-01266#2",
+          "OPR-01036#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-00008#0",
+          "HR-00008#2",
+          "HR-01014#0",
+          "HR-00008#1",
+          "HR-01266#0",
+          "HR-00008#3",
+          "HR-01266#2",
+          "OPR-01036#0"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00008": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00008#2",
+          "FIN-00008#3",
+          "FIN-00008#1",
+          "FIN-01009#0",
+          "FIN-01113#2",
+          "FIN-01091#0",
+          "FIN-00008#0",
+          "FIN-01200#3"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00008#2",
+          "FIN-00008#3",
+          "FIN-00008#1",
+          "FIN-01009#0",
+          "FIN-01113#2",
+          "FIN-00008#0",
+          "FIN-01200#3",
+          "FIN-00002#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00008#2",
+          "FIN-00008#3",
+          "FIN-00008#1",
+          "FIN-01009#0",
+          "FIN-01113#2",
+          "FIN-00008#0",
+          "FIN-01200#3",
+          "FIN-00002#0"
+        ]
+      }
+    },
+    {
+      "category": "superseded",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "LEG-00004": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-superseded-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-00004#1",
+          "LEG-01110#0",
+          "LEG-01069#1",
+          "LEG-01125#0",
+          "LEG-01194#0",
+          "LEG-01048#0",
+          "LEG-01151#0",
+          "LEG-01032#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-00004#1",
+          "LEG-01110#0",
+          "LEG-01069#1",
+          "LEG-01125#0",
+          "LEG-01194#0",
+          "LEG-01048#0",
+          "LEG-01151#0",
+          "LEG-01032#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-00004#1",
+          "LEG-01110#0",
+          "LEG-01069#1",
+          "LEG-01125#0",
+          "LEG-01194#0",
+          "LEG-01048#0",
+          "LEG-01151#0",
+          "LEG-01032#1"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        5
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00006": 4
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01124#0",
+          "OPS-01124#2",
+          "OPR-01633#0",
+          "OPS-00006#0",
+          "OPS-00006#2",
+          "OPS-01019#0",
+          "SEC-01333#0",
+          "OPR-01267#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01124#0",
+          "OPS-01124#2",
+          "OPR-01633#0",
+          "OPS-00006#0",
+          "OPS-00006#2",
+          "OPS-01019#0",
+          "SEC-01333#0",
+          "OPR-01267#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01124#0",
+          "OPS-01124#2",
+          "OPR-01633#0",
+          "OPS-00006#0",
+          "OPS-00006#2",
+          "OPS-01019#0",
+          "SEC-01333#0",
+          "OPR-01267#0"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00008": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00008#3",
+          "OPS-00008#0",
+          "OPS-00008#2",
+          "OPS-00008#1",
+          "OPR-01165#0",
+          "OPS-00009#3",
+          "OPR-01165#2",
+          "OPR-01165#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00008#3",
+          "OPS-00008#0",
+          "OPS-00008#2",
+          "OPS-00008#1",
+          "OPR-01165#0",
+          "OPS-00009#3",
+          "OPR-01165#2",
+          "OPR-01165#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00008#3",
+          "OPS-00008#0",
+          "OPS-00008#2",
+          "OPS-00008#1",
+          "OPR-01165#0",
+          "OPS-00009#3",
+          "OPR-01165#2",
+          "OPR-01165#1"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00009": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00009#1",
+          "FIN-00009#0",
+          "FIN-00009#3",
+          "FIN-00010#1",
+          "FIN-00010#3",
+          "FIN-00009#2",
+          "FIN-00010#0",
+          "FIN-00010#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00009#1",
+          "FIN-00009#0",
+          "FIN-00009#3",
+          "FIN-00010#1",
+          "FIN-00010#3",
+          "FIN-00009#2",
+          "FIN-00010#0",
+          "FIN-00010#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00009#1",
+          "FIN-00009#0",
+          "FIN-00009#3",
+          "FIN-00010#1",
+          "FIN-00010#3",
+          "FIN-00009#2",
+          "FIN-00010#0",
+          "FIN-00010#2"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00010": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00010#0",
+          "OPS-00010#2",
+          "OPR-01067#2",
+          "OPR-01622#3",
+          "OPS-01162#0",
+          "SEC-01103#0",
+          "SEC-01130#0",
+          "OPR-01622#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00010#0",
+          "OPS-00010#2",
+          "OPR-01067#2",
+          "OPR-01622#3",
+          "OPS-01162#0",
+          "SEC-01103#0",
+          "SEC-01130#0",
+          "OPR-01622#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00010#0",
+          "OPS-00010#2",
+          "OPR-01067#2",
+          "OPR-01622#3",
+          "OPS-01162#0",
+          "SEC-01103#0",
+          "SEC-01130#0",
+          "OPR-01622#1"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "ENG-00004": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-00004#2",
+          "ENG-00004#0",
+          "ENG-00004#1",
+          "ENG-00005#2",
+          "ENG-00005#0",
+          "ENG-00005#1",
+          "RUN-01003#0",
+          "RUN-01017#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-00004#2",
+          "ENG-00004#0",
+          "ENG-00004#1",
+          "ENG-00005#2",
+          "ENG-00005#0",
+          "ENG-00005#1",
+          "RUN-01003#0",
+          "RUN-01017#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-00004#2",
+          "ENG-00004#0",
+          "ENG-00004#1",
+          "ENG-00005#2",
+          "ENG-00005#1",
+          "ENG-00005#0",
+          "RUN-01003#0",
+          "RUN-01017#0"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SXP-00003": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SXP-00003#0",
+          "SXP-00003#2",
+          "SXP-00003#1",
+          "SXP-00004#0",
+          "SXP-00004#1",
+          "SXP-00004#2",
+          "FIN-01376#1",
+          "OPR-01067#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SXP-00003#0",
+          "SXP-00003#2",
+          "SXP-00003#1",
+          "SXP-00004#0",
+          "SXP-00004#1",
+          "SXP-00004#2",
+          "FIN-01376#1",
+          "OPR-01067#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SXP-00003#0",
+          "SXP-00003#2",
+          "SXP-00003#1",
+          "SXP-00004#0",
+          "SXP-00004#1",
+          "SXP-00004#2",
+          "FIN-01376#1",
+          "OPR-01067#0"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00012": 1
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00012#0",
+          "OPS-00012#1",
+          "OPS-00012#2",
+          "OPS-01226#3",
+          "OPS-00013#0",
+          "OPS-00013#1",
+          "OPS-01170#2",
+          "OPS-01170#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00012#0",
+          "OPS-00012#1",
+          "OPS-00012#2",
+          "OPS-01226#3",
+          "OPS-00013#0",
+          "OPS-00013#1",
+          "OPS-01170#2",
+          "OPS-01170#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00012#0",
+          "OPS-00012#1",
+          "OPS-00012#2",
+          "OPS-01226#3",
+          "OPS-00013#0",
+          "OPS-00013#1",
+          "OPS-01170#2",
+          "OPS-01170#0"
+        ]
+      }
+    },
+    {
+      "category": "near_duplicate",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SEC-00004": 2
+      },
+      "hard_kind": null,
+      "question_id": "q-neardup-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01397#1",
+          "SEC-00004#0",
+          "FIN-01340#0",
+          "SEC-00005#0",
+          "FIN-01094#0",
+          "SEC-00008#0",
+          "FIN-01344#1",
+          "SEC-00004#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01397#1",
+          "SEC-00004#0",
+          "FIN-01340#0",
+          "SEC-00005#0",
+          "FIN-01094#0",
+          "SEC-00008#0",
+          "FIN-01344#1",
+          "SEC-00004#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01397#1",
+          "SEC-00004#0",
+          "FIN-01340#0",
+          "SEC-00005#0",
+          "FIN-01094#0",
+          "SEC-00008#0",
+          "FIN-01344#1",
+          "SEC-00004#1"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-01023#1",
+          "HR-01026#1",
+          "HR-01031#2",
+          "HR-01257#2",
+          "HR-01007#2",
+          "HR-01106#0",
+          "HR-01007#0",
+          "HR-01146#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-01023#1",
+          "HR-01026#1",
+          "HR-01031#2",
+          "HR-01257#2",
+          "HR-01007#2",
+          "HR-01106#0",
+          "HR-01007#0",
+          "HR-01146#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-01023#1",
+          "HR-01026#1",
+          "HR-01031#2",
+          "HR-01257#2",
+          "HR-01007#2",
+          "HR-01106#0",
+          "HR-01007#0",
+          "HR-01146#1"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01124#2",
+          "OPS-01124#0",
+          "OPS-01019#0",
+          "OPR-01633#0",
+          "OPS-01124#1",
+          "OPS-01124#3",
+          "OPS-01019#1",
+          "OPS-00006#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01124#2",
+          "OPS-01124#0",
+          "OPS-01019#0",
+          "OPR-01633#0",
+          "OPS-01124#1",
+          "OPS-01124#3",
+          "OPS-01019#1",
+          "OPS-00006#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01124#2",
+          "OPS-01124#0",
+          "OPS-01019#0",
+          "OPR-01633#0",
+          "OPS-01124#1",
+          "OPS-01124#3",
+          "OPS-01019#1",
+          "OPS-00006#0"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-01072#0",
+          "SXP-01397#0",
+          "SAL-01073#0",
+          "LEG-01032#0",
+          "SAL-01044#0",
+          "LEG-01232#0",
+          "SAL-01155#1",
+          "OPR-01082#3"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-01072#0",
+          "SXP-01397#0",
+          "SAL-01073#0",
+          "LEG-01032#0",
+          "SAL-01044#0",
+          "LEG-01232#0",
+          "SAL-01155#1",
+          "SAL-01309#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-01072#0",
+          "SXP-01397#0",
+          "SAL-01073#0",
+          "LEG-01032#0",
+          "SAL-01044#0",
+          "LEG-01232#0",
+          "SAL-01155#1",
+          "SAL-01309#0"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-01322#0",
+          "FIN-01274#0",
+          "ENG-01235#3",
+          "FIN-01274#1",
+          "FIN-01483#0",
+          "FIN-01483#2",
+          "OPS-01199#0",
+          "ENG-01235#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01322#0",
+          "FIN-01274#0",
+          "ENG-01235#3",
+          "FIN-01274#1",
+          "FIN-01483#0",
+          "FIN-01483#2",
+          "OPS-01199#0",
+          "ENG-01235#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01322#0",
+          "FIN-01274#0",
+          "ENG-01235#3",
+          "FIN-01274#1",
+          "FIN-01483#0",
+          "FIN-01483#2",
+          "OPS-01199#0",
+          "ENG-01235#1"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01221#2",
+          "OPS-01221#0",
+          "OPR-01168#0",
+          "OPR-01589#0",
+          "OPR-01630#1",
+          "OPR-01507#0",
+          "OPR-01251#0",
+          "OPS-01558#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01221#2",
+          "OPS-01221#0",
+          "OPR-01168#0",
+          "OPR-01589#0",
+          "OPR-01630#1",
+          "OPR-01507#0",
+          "OPR-01251#0",
+          "OPS-01558#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01221#2",
+          "OPS-01221#0",
+          "OPR-01168#0",
+          "OPR-01589#0",
+          "OPR-01630#1",
+          "OPR-01507#0",
+          "OPR-01251#0",
+          "OPS-01558#0"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01196#3",
+          "OPS-01311#1",
+          "OPS-01325#1",
+          "OPS-01311#0",
+          "OPS-01196#0",
+          "OPR-01156#0",
+          "OPR-01122#0",
+          "OPR-01562#3"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01196#3",
+          "OPS-01311#1",
+          "OPS-01325#1",
+          "OPS-01311#0",
+          "OPS-01196#0",
+          "OPR-01156#0",
+          "OPR-01122#0",
+          "OPR-01562#3"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01196#3",
+          "OPS-01311#1",
+          "OPS-01325#1",
+          "OPS-01311#0",
+          "OPS-01196#0",
+          "OPR-01156#0",
+          "OPR-01122#0",
+          "OPR-01562#3"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01086#0",
+          "FIN-00006#0",
+          "FIN-01148#1",
+          "FIN-01148#0",
+          "FIN-01325#0",
+          "FIN-01477#0",
+          "FIN-01382#1",
+          "FIN-01318#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01086#0",
+          "FIN-00006#0",
+          "FIN-01148#1",
+          "FIN-01148#0",
+          "FIN-01325#0",
+          "FIN-01477#0",
+          "FIN-01382#1",
+          "FIN-01318#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01086#0",
+          "FIN-00006#0",
+          "FIN-01148#1",
+          "FIN-01148#0",
+          "FIN-01325#0",
+          "FIN-01477#0",
+          "FIN-01382#1",
+          "FIN-01318#0"
+        ]
+      }
+    },
+    {
+      "category": "unanswerable",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [],
+        "baseline-20261207T032530Z-2": [],
+        "baseline-20261207T032530Z-3": []
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-unanswerable-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01072#0",
+          "FIN-01395#0",
+          "FIN-01013#0",
+          "FIN-01495#0",
+          "FIN-01106#0",
+          "FIN-01114#2",
+          "FIN-01269#2",
+          "FIN-01082#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01072#0",
+          "FIN-01395#0",
+          "FIN-01013#0",
+          "FIN-01495#0",
+          "FIN-01106#0",
+          "FIN-01114#2",
+          "FIN-01269#2",
+          "FIN-01082#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01072#0",
+          "FIN-01395#0",
+          "FIN-01013#0",
+          "FIN-01495#0",
+          "FIN-01106#0",
+          "FIN-01114#2",
+          "FIN-01269#2",
+          "FIN-01082#0"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-01040#0",
+          "HR-01055#0",
+          "HR-01364#0",
+          "HR-01112#0",
+          "HR-01012#1",
+          "HR-01098#0",
+          "HR-01354#0",
+          "HR-01298#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-01040#0",
+          "HR-01055#0",
+          "HR-01364#0",
+          "HR-01112#0",
+          "HR-01012#1",
+          "HR-01098#0",
+          "HR-01354#0",
+          "HR-01298#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-01040#0",
+          "HR-01055#0",
+          "HR-01364#0",
+          "HR-01112#0",
+          "HR-01012#1",
+          "HR-01098#0",
+          "HR-01354#0",
+          "HR-01298#0"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPR-01710#0",
+          "OPR-01070#0",
+          "OPS-01585#2",
+          "OPS-01585#0",
+          "OPS-01215#0",
+          "OPR-01041#0",
+          "OPR-01219#0",
+          "OPS-01585#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPR-01710#0",
+          "OPR-01070#0",
+          "OPS-01585#2",
+          "OPS-01585#0",
+          "OPS-01215#0",
+          "OPR-01041#0",
+          "OPR-01219#0",
+          "OPS-01585#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPR-01710#0",
+          "OPR-01070#0",
+          "OPS-01585#2",
+          "OPS-01585#0",
+          "OPS-01215#0",
+          "OPR-01041#0",
+          "OPR-01219#0",
+          "OPS-01585#1"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-01048#0",
+          "LEG-01095#0",
+          "LEG-01214#1",
+          "LEG-01021#0",
+          "LEG-01268#1",
+          "LEG-01197#0",
+          "LEG-01194#0",
+          "LEG-01088#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-01048#0",
+          "LEG-01095#0",
+          "LEG-01214#1",
+          "LEG-01021#0",
+          "LEG-01268#1",
+          "LEG-01197#0",
+          "LEG-01194#0",
+          "LEG-01088#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-01048#0",
+          "LEG-01095#0",
+          "LEG-01214#1",
+          "LEG-01021#0",
+          "LEG-01268#1",
+          "LEG-01197#0",
+          "LEG-01194#0",
+          "LEG-01088#1"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SEC-01094#0",
+          "SEC-01044#0",
+          "SEC-01444#1",
+          "ENG-01152#1",
+          "SEC-01307#0",
+          "LEG-01012#0",
+          "SEC-01483#0",
+          "LEG-01091#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SEC-01094#0",
+          "SEC-01044#0",
+          "SEC-01444#1",
+          "ENG-01152#1",
+          "SEC-01307#0",
+          "LEG-01012#0",
+          "SEC-01483#0",
+          "LEG-01091#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SEC-01094#0",
+          "SEC-01044#0",
+          "SEC-01444#1",
+          "ENG-01152#1",
+          "SEC-01307#0",
+          "LEG-01012#0",
+          "SEC-01483#0",
+          "LEG-01091#0"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-01021#0",
+          "LEG-01137#0",
+          "LEG-01016#0",
+          "LEG-01110#1",
+          "LEG-01175#0",
+          "OPR-01737#1",
+          "LEG-01193#1",
+          "LEG-01253#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-01021#0",
+          "LEG-01137#0",
+          "LEG-01016#0",
+          "LEG-01110#1",
+          "LEG-01175#0",
+          "OPR-01737#1",
+          "LEG-01193#1",
+          "LEG-01253#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-01021#0",
+          "LEG-01137#0",
+          "LEG-01016#0",
+          "LEG-01110#1",
+          "LEG-01175#0",
+          "OPR-01737#1",
+          "LEG-01193#1",
+          "LEG-01253#1"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01409#0",
+          "FIN-01191#0",
+          "FIN-01238#0",
+          "FIN-01161#1",
+          "FIN-01238#1",
+          "FIN-01255#0",
+          "LDR-01085#0",
+          "FIN-01463#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01409#0",
+          "FIN-01191#0",
+          "FIN-01238#0",
+          "FIN-01161#1",
+          "FIN-01238#1",
+          "FIN-01255#0",
+          "LDR-01085#0",
+          "FIN-01463#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01409#0",
+          "FIN-01191#0",
+          "FIN-01238#0",
+          "FIN-01161#1",
+          "FIN-01238#1",
+          "FIN-01255#0",
+          "LDR-01085#0",
+          "FIN-01463#1"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SAL-01184#1",
+          "SAL-01313#0",
+          "SAL-01395#1",
+          "SAL-01051#0",
+          "SAL-01063#2",
+          "SAL-01168#0",
+          "SAL-01268#1",
+          "SXP-01383#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SAL-01184#1",
+          "SAL-01313#0",
+          "SAL-01395#1",
+          "SAL-01051#0",
+          "SAL-01063#2",
+          "SAL-01168#0",
+          "SAL-01268#1",
+          "SXP-01383#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SAL-01184#1",
+          "SAL-01313#0",
+          "SAL-01395#1",
+          "SAL-01051#0",
+          "SAL-01063#2",
+          "SAL-01168#0",
+          "SAL-01268#1",
+          "SXP-01383#0"
+        ]
+      }
+    },
+    {
+      "category": "permission_denied",
+      "cause_by_run": {},
+      "fact_ranks": null,
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": null,
+      "hard_kind": null,
+      "question_id": "q-denied-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01039#2",
+          "FIN-00001#0",
+          "FIN-01008#0",
+          "FIN-00009#1",
+          "ENG-01477#1",
+          "FIN-00010#1",
+          "FIN-00017#0",
+          "FIN-01433#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01039#2",
+          "FIN-00001#0",
+          "FIN-01008#0",
+          "FIN-00009#1",
+          "ENG-01477#1",
+          "FIN-00010#1",
+          "FIN-00017#0",
+          "FIN-01433#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01039#2",
+          "FIN-00001#0",
+          "FIN-01008#0",
+          "FIN-00009#1",
+          "ENG-01477#1",
+          "FIN-00010#1",
+          "FIN-00017#0",
+          "FIN-01433#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {},
+      "fact_ranks": [
+        3
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "HR-00011": 3
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-001",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-01270#1",
+          "HR-01027#1",
+          "HR-00011#0",
+          "OPS-01025#1",
+          "HR-00011#2",
+          "RUN-01103#1",
+          "HR-01055#0",
+          "RUN-01153#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01270#1",
+          "HR-01027#1",
+          "HR-00011#0",
+          "OPS-01025#1",
+          "HR-00011#2",
+          "RUN-01103#1",
+          "HR-01055#0",
+          "RUN-01153#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01270#1",
+          "HR-01027#1",
+          "HR-00011#0",
+          "OPS-01025#1",
+          "HR-00011#2",
+          "RUN-01103#1",
+          "HR-01055#0",
+          "RUN-01153#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "undetermined",
+          "reason": "build_variance"
+        }
+      },
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1"
+      ],
+      "gold_doc_ranks": {
+        "HR-00012": 2
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-002",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01197#2",
+          "FIN-01007#2",
+          "FIN-01001#0",
+          "SXP-01293#3",
+          "FIN-01100#2",
+          "FIN-01387#2",
+          "FIN-01104#2",
+          "FIN-01195#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01001#0",
+          "HR-00012#2",
+          "FIN-01100#2",
+          "HR-01324#2",
+          "FIN-01104#2",
+          "HR-01260#1",
+          "FIN-01195#1",
+          "HR-01292#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01001#0",
+          "HR-00012#2",
+          "FIN-01100#2",
+          "HR-01324#2",
+          "FIN-01104#2",
+          "HR-01260#1",
+          "FIN-01195#1",
+          "HR-01292#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {},
+      "fact_ranks": [
+        4
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00014": 4
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-003",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01148#0",
+          "OPS-01031#1",
+          "FIN-01150#0",
+          "OPS-00014#0",
+          "FIN-01325#0",
+          "OPS-01045#2",
+          "FIN-01086#0",
+          "OPS-01470#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01148#0",
+          "OPS-01031#1",
+          "FIN-01150#0",
+          "OPS-00014#0",
+          "FIN-01325#0",
+          "OPS-01045#2",
+          "FIN-01086#0",
+          "OPS-01470#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01148#0",
+          "OPS-01031#1",
+          "FIN-01150#0",
+          "OPS-00014#0",
+          "FIN-01325#0",
+          "OPS-01045#2",
+          "FIN-01086#0",
+          "OPS-01470#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00013": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-004",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01184#0",
+          "FIN-01202#0",
+          "FIN-01284#0",
+          "FIN-01217#0",
+          "HR-01221#1",
+          "FIN-01350#1",
+          "HR-01269#2",
+          "FIN-01184#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01184#0",
+          "FIN-01202#0",
+          "FIN-01284#0",
+          "FIN-01217#0",
+          "HR-01221#1",
+          "FIN-01350#1",
+          "HR-01269#2",
+          "FIN-01184#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01184#0",
+          "FIN-01202#0",
+          "FIN-01284#0",
+          "FIN-01217#0",
+          "HR-01221#1",
+          "FIN-01350#1",
+          "HR-01269#2",
+          "FIN-01184#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "LEG-00006": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-005",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-01026#0",
+          "OPS-01272#0",
+          "LEG-01107#0",
+          "OPS-01401#2",
+          "LEG-01212#0",
+          "OPS-01183#3",
+          "LEG-01289#0",
+          "OPS-01593#3"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-01026#0",
+          "OPS-01272#0",
+          "LEG-01107#0",
+          "OPS-01401#2",
+          "LEG-01212#0",
+          "OPS-01183#3",
+          "LEG-01289#0",
+          "OPS-01593#3"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-01026#0",
+          "OPS-01272#0",
+          "LEG-01107#0",
+          "OPS-01401#2",
+          "LEG-01212#0",
+          "OPS-01183#3",
+          "LEG-01289#0",
+          "OPS-01593#3"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00015": 2
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-006",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-01004#1",
+          "OPS-00015#2",
+          "ENG-01008#0",
+          "OPS-01275#1",
+          "ENG-01009#0",
+          "OPR-01593#2",
+          "ENG-01013#0",
+          "OPS-01325#3"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01004#1",
+          "OPS-00015#2",
+          "ENG-01008#0",
+          "OPS-01275#1",
+          "ENG-01009#0",
+          "OPR-01593#2",
+          "ENG-01013#0",
+          "OPS-01325#3"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01004#1",
+          "OPS-00015#2",
+          "ENG-01008#0",
+          "OPS-01275#1",
+          "ENG-01009#0",
+          "OPR-01593#2",
+          "ENG-01013#0",
+          "OPS-01325#3"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00014": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-007",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01222#0",
+          "OPS-01290#0",
+          "OPS-01126#0",
+          "OPS-01061#0",
+          "OPS-01083#0",
+          "OPS-01528#0",
+          "OPS-01136#0",
+          "OPS-01357#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01222#0",
+          "OPS-01290#0",
+          "OPS-01126#0",
+          "OPS-01061#0",
+          "OPS-01083#0",
+          "OPS-01528#0",
+          "OPS-01136#0",
+          "OPS-01357#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01222#0",
+          "OPS-01290#0",
+          "OPS-01126#0",
+          "OPS-01061#0",
+          "OPS-01083#0",
+          "OPS-01528#0",
+          "OPS-01136#0",
+          "OPS-01357#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "SAL-00006": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-008",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-01260#1",
+          "HR-01335#1",
+          "HR-00006#2",
+          "HR-01053#1",
+          "LEG-01170#1",
+          "HR-01337#0",
+          "LEG-01033#1",
+          "SAL-01293#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-01260#1",
+          "HR-01335#1",
+          "HR-00006#2",
+          "HR-01053#1",
+          "LEG-01170#1",
+          "HR-01337#0",
+          "LEG-01033#1",
+          "SAL-01293#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-01260#1",
+          "HR-01335#1",
+          "HR-00006#2",
+          "HR-01053#1",
+          "LEG-01170#1",
+          "HR-01337#0",
+          "LEG-01033#1",
+          "SAL-01293#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {},
+      "fact_ranks": [
+        4
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SEC-00007": 4
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-009",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SEC-01425#0",
+          "SEC-01071#0",
+          "SEC-01272#0",
+          "SEC-00007#0",
+          "SEC-01026#0",
+          "SEC-01176#0",
+          "SEC-00004#0",
+          "SEC-01184#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SEC-01425#0",
+          "SEC-01071#0",
+          "SEC-01272#0",
+          "SEC-00007#0",
+          "SEC-01026#0",
+          "SEC-01176#0",
+          "SEC-00004#0",
+          "SEC-01184#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SEC-01425#0",
+          "SEC-01071#0",
+          "SEC-01272#0",
+          "SEC-00007#0",
+          "SEC-01026#0",
+          "SEC-01176#0",
+          "SEC-00004#0",
+          "SEC-01184#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "undetermined",
+          "reason": "no_raw_reply"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "undetermined",
+          "reason": "no_raw_reply"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "undetermined",
+          "reason": "no_raw_reply"
+        }
+      },
+      "fact_ranks": [
+        3
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00015": 3
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-010",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01200#3",
+          "FIN-01010#0",
+          "HR-00015#2",
+          "FIN-01039#0",
+          "HR-01072#0",
+          "FIN-01104#0",
+          "HR-01347#1",
+          "FIN-01109#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-01200#3",
+          "FIN-01010#0",
+          "HR-00015#2",
+          "FIN-01039#0",
+          "HR-01072#0",
+          "FIN-01104#0",
+          "HR-01347#1",
+          "FIN-01109#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-01200#3",
+          "FIN-01010#0",
+          "HR-00015#2",
+          "FIN-01039#0",
+          "HR-01072#0",
+          "FIN-01104#0",
+          "HR-01347#1",
+          "FIN-01109#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00016": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-011",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00006#0",
+          "FIN-01290#1",
+          "HR-00018#2",
+          "ENG-01398#3",
+          "HR-00003#0",
+          "SAL-01284#2",
+          "FIN-01015#1",
+          "HR-00012#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00006#0",
+          "FIN-01290#1",
+          "HR-00018#2",
+          "ENG-01398#3",
+          "HR-00003#0",
+          "SAL-01284#2",
+          "FIN-01015#1",
+          "HR-00012#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00006#0",
+          "FIN-01290#1",
+          "HR-00018#2",
+          "ENG-01398#3",
+          "HR-00003#0",
+          "SAL-01284#2",
+          "FIN-01015#1",
+          "HR-00012#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "OPS-00016": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-012",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPR-00003#0",
+          "OPS-01050#4",
+          "OPR-00003#1",
+          "OPS-01417#0",
+          "OPS-01418#0",
+          "OPS-01461#4",
+          "OPS-01290#2",
+          "OPR-01154#3"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPR-00003#0",
+          "OPS-01050#4",
+          "OPR-00003#1",
+          "OPS-01417#0",
+          "OPS-01418#0",
+          "ENG-01291#2",
+          "OPS-01461#4",
+          "OPS-01290#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01291#2",
+          "OPR-00003#0",
+          "OPR-00003#1",
+          "RUN-01062#1",
+          "RUN-01065#1",
+          "RUN-01218#1",
+          "SEC-01082#2",
+          "ENG-01412#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00017": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-013",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-01205#1",
+          "SXP-01053#0",
+          "HR-00003#2",
+          "SXP-01010#1",
+          "HR-01153#1",
+          "SXP-01017#0",
+          "HR-01062#2",
+          "SXP-01069#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-01205#1",
+          "SXP-01053#0",
+          "HR-00003#2",
+          "SXP-01010#1",
+          "HR-01153#1",
+          "SXP-01017#0",
+          "HR-01062#2",
+          "SXP-01069#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-01205#1",
+          "SXP-01053#0",
+          "HR-00003#2",
+          "SXP-01010#1",
+          "HR-01153#1",
+          "SXP-01017#0",
+          "HR-01062#2",
+          "SXP-01069#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00018": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-014",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-00001#1",
+          "HR-00017#1",
+          "HR-00003#1",
+          "HR-00014#0",
+          "HR-01037#0",
+          "HR-00022#0",
+          "HR-01260#0",
+          "HR-01158#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-00001#1",
+          "HR-00017#1",
+          "HR-00003#1",
+          "HR-00014#0",
+          "HR-00022#0",
+          "HR-01037#0",
+          "HR-01014#1",
+          "HR-01260#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-00001#1",
+          "HR-00017#1",
+          "HR-00003#1",
+          "HR-00014#0",
+          "HR-01037#0",
+          "HR-00022#0",
+          "HR-01260#0",
+          "HR-01158#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "FIN-00012": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-015",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SAL-01054#2",
+          "HR-01020#1",
+          "SAL-01053#0",
+          "HR-01071#2",
+          "SAL-01118#0",
+          "HR-01285#3",
+          "SAL-01360#0",
+          "LDR-01071#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-01020#1",
+          "SAL-01053#0",
+          "HR-01071#2",
+          "SAL-01118#0",
+          "HR-01285#3",
+          "SAL-01360#0",
+          "LDR-01071#1",
+          "SAL-01371#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-01020#1",
+          "SAL-01053#0",
+          "HR-01071#2",
+          "SAL-01118#0",
+          "HR-01285#3",
+          "SAL-01360#0",
+          "LDR-01071#1",
+          "SAL-01371#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-2": {
+          "cause": "undetermined",
+          "reason": "build_variance"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "undetermined",
+          "reason": "build_variance"
+        }
+      },
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "SEC-00008": 2
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-016",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SEC-01089#0",
+          "SEC-00008#1",
+          "SEC-01001#0",
+          "FIN-01094#1",
+          "SEC-01070#0",
+          "FIN-01157#0",
+          "SEC-01088#0",
+          "FIN-01340#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SEC-01089#0",
+          "FIN-01094#1",
+          "SEC-01001#0",
+          "FIN-01157#0",
+          "SEC-01070#0",
+          "FIN-01340#0",
+          "SEC-01088#0",
+          "LDR-01137#3"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SEC-01089#0",
+          "SEC-01486#0",
+          "SEC-01153#0",
+          "FIN-01094#1",
+          "SEC-01001#0",
+          "FIN-01157#0",
+          "SEC-01070#0",
+          "FIN-01340#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "OPS-00017": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-017",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01290#1",
+          "SEC-01305#0",
+          "OPS-01005#0",
+          "SEC-01037#1",
+          "OPS-01111#0",
+          "SEC-01254#1",
+          "OPS-01198#0",
+          "SEC-01095#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01290#1",
+          "SEC-01305#0",
+          "OPS-01005#0",
+          "SEC-01037#1",
+          "OPS-01111#0",
+          "SEC-01254#1",
+          "OPS-01198#0",
+          "SEC-01095#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01290#1",
+          "SEC-01305#0",
+          "OPS-01005#0",
+          "SEC-01037#1",
+          "OPS-01111#0",
+          "SEC-01254#1",
+          "OPS-01198#0",
+          "SEC-01095#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00019": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-018",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-00006#0",
+          "LEG-01042#1",
+          "LEG-01212#1",
+          "RUN-00001#0",
+          "ENG-00006#1",
+          "SEC-01085#2",
+          "ENG-00006#2",
+          "SEC-01363#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-00006#0",
+          "LEG-01042#1",
+          "LEG-01212#1",
+          "RUN-00001#0",
+          "ENG-00006#1",
+          "SEC-01085#2",
+          "ENG-00006#2",
+          "SEC-01363#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-00006#0",
+          "LEG-01042#1",
+          "LEG-01212#1",
+          "RUN-00001#0",
+          "ENG-00006#1",
+          "SEC-01085#2",
+          "ENG-00006#2",
+          "SEC-01363#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "OPS-00018": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-019",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-01506#1",
+          "OPS-01172#0",
+          "OPS-01244#0",
+          "OPS-01525#4",
+          "OPS-01009#1",
+          "OPS-01348#1",
+          "OPS-01120#3",
+          "OPR-01245#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-01506#1",
+          "OPS-01172#0",
+          "OPS-01244#0",
+          "OPS-01525#4",
+          "OPS-01009#1",
+          "OPS-01348#1",
+          "OPS-01120#3",
+          "OPR-01245#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-01506#1",
+          "OPS-01172#0",
+          "OPS-01244#0",
+          "OPS-01525#4",
+          "OPS-01009#1",
+          "OPS-01348#1",
+          "OPS-01120#3",
+          "OPR-01245#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:paraphrase",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "LEG-00007": null
+      },
+      "hard_kind": "paraphrase",
+      "question_id": "q-hard-020",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-01107#0",
+          "SEC-01360#1",
+          "FIN-01142#0",
+          "SEC-01292#0",
+          "FIN-01216#0",
+          "SEC-01499#2",
+          "FIN-01283#0",
+          "LEG-00007#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01485#1",
+          "FIN-01107#0",
+          "SEC-01360#1",
+          "FIN-01142#0",
+          "SEC-01292#0",
+          "FIN-01216#0",
+          "SEC-01499#2",
+          "FIN-01283#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01485#1",
+          "FIN-01107#0",
+          "SEC-01360#1",
+          "FIN-01142#0",
+          "SEC-01292#0",
+          "FIN-01216#0",
+          "SEC-01499#2",
+          "FIN-01283#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00020": null,
+        "OPS-00019": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-021",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00019#1",
+          "OPR-01405#0",
+          "OPR-01692#0",
+          "OPS-01440#0",
+          "OPS-01239#3",
+          "OPR-01708#0",
+          "OPR-01146#0",
+          "OPS-00019#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00019#1",
+          "OPR-01405#0",
+          "OPR-01692#0",
+          "OPS-01440#0",
+          "OPS-01239#3",
+          "OPR-01708#0",
+          "OPR-01146#0",
+          "OPS-00019#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00019#1",
+          "OPR-01405#0",
+          "OPR-01692#0",
+          "OPS-01440#0",
+          "OPS-01239#3",
+          "OPR-01708#0",
+          "OPR-01146#0",
+          "OPS-00019#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "OPR-00004": 12,
+        "OPS-00020": null
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-022",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-01044#1",
+          "HR-01391#2",
+          "HR-01024#3",
+          "HR-01099#0",
+          "HR-01271#2",
+          "HR-01005#2",
+          "HR-01359#3",
+          "HR-01085#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-01044#1",
+          "HR-01391#2",
+          "HR-01024#3",
+          "HR-01099#0",
+          "HR-01271#2",
+          "HR-01005#2",
+          "HR-01359#3",
+          "HR-01085#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-01044#1",
+          "HR-01391#2",
+          "HR-01024#3",
+          "HR-01099#0",
+          "HR-01271#2",
+          "HR-01005#2",
+          "HR-01359#3",
+          "HR-01085#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "ENG-00006": null,
+        "SEC-00009": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-023",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SEC-00009#1",
+          "HR-01248#0",
+          "SEC-00009#0",
+          "HR-01023#0",
+          "HR-01327#2",
+          "HR-01270#1",
+          "HR-01007#0",
+          "HR-01153#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SEC-00009#1",
+          "HR-01248#0",
+          "SEC-00009#0",
+          "HR-01023#0",
+          "HR-01327#2",
+          "HR-01270#1",
+          "HR-01007#0",
+          "HR-01153#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SEC-00009#1",
+          "HR-01248#0",
+          "SEC-00009#0",
+          "HR-01023#0",
+          "HR-01327#2",
+          "HR-01270#1",
+          "HR-01007#0",
+          "HR-01153#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "FIN-00013": null,
+        "LDR-00003": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-024",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LDR-00003#0",
+          "FIN-01229#0",
+          "FIN-01202#0",
+          "LDR-00003#1",
+          "LEG-01166#0",
+          "FIN-01080#2",
+          "OPS-01475#0",
+          "HR-01078#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LDR-00003#0",
+          "FIN-01229#0",
+          "FIN-01202#0",
+          "LDR-00003#1",
+          "LEG-01166#0",
+          "FIN-01080#2",
+          "OPS-01475#0",
+          "HR-01078#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LDR-00003#0",
+          "FIN-01229#0",
+          "FIN-01202#0",
+          "LDR-00003#1",
+          "LEG-01166#0",
+          "FIN-01080#2",
+          "OPS-01475#0",
+          "HR-01078#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "FIN-00014": null,
+        "OPS-00021": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-025",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00021#0",
+          "OPS-00021#2",
+          "OPS-00021#1",
+          "OPR-01030#4",
+          "OPR-01623#1",
+          "FIN-00018#0",
+          "OPR-01037#0",
+          "FIN-00018#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00021#0",
+          "OPS-00021#2",
+          "OPS-00021#1",
+          "OPR-01030#4",
+          "OPR-01623#1",
+          "FIN-00018#0",
+          "OPR-01037#0",
+          "FIN-00018#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00021#0",
+          "OPS-00021#2",
+          "OPS-00021#1",
+          "OPR-01030#4",
+          "OPR-01623#1",
+          "FIN-00018#0",
+          "OPR-01037#0",
+          "FIN-00018#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "LEG-00008": null,
+        "OPS-00022": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-026",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00022#1",
+          "OPS-00022#0",
+          "OPR-01104#1",
+          "OPR-01593#2",
+          "OPR-01178#3",
+          "OPS-01444#0",
+          "OPS-01444#1",
+          "OPR-01258#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00022#1",
+          "OPS-00022#0",
+          "OPR-01104#1",
+          "OPR-01593#2",
+          "OPR-01178#3",
+          "OPS-01444#0",
+          "OPS-01444#1",
+          "OPR-01258#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00022#1",
+          "OPS-00022#0",
+          "OPR-01104#1",
+          "OPR-01593#2",
+          "OPR-01178#3",
+          "OPS-01444#0",
+          "OPS-01444#1",
+          "OPR-01258#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "FIN-00015": null,
+        "OPR-00005": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-027",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPR-00005#0",
+          "OPR-00005#1",
+          "OPR-01059#2",
+          "HR-00003#0",
+          "OPS-01513#2",
+          "HR-01006#0",
+          "HR-01040#0",
+          "OPR-01242#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPR-00005#0",
+          "OPR-00005#1",
+          "OPR-01059#2",
+          "HR-00003#0",
+          "OPS-01513#2",
+          "HR-01006#0",
+          "HR-01040#0",
+          "OPR-01242#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPR-00005#0",
+          "OPR-00005#1",
+          "OPR-01059#2",
+          "HR-00003#0",
+          "OPS-01513#2",
+          "HR-01006#0",
+          "HR-01040#0",
+          "OPR-01242#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "FIN-00016": 1,
+        "FIN-00017": null
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-028",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00016#1",
+          "FIN-00016#0",
+          "FIN-00016#2",
+          "FIN-01034#2",
+          "FIN-01239#2",
+          "FIN-01096#0",
+          "FIN-01027#0",
+          "FIN-01215#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00016#1",
+          "FIN-00016#0",
+          "FIN-00016#2",
+          "FIN-01034#2",
+          "FIN-01239#2",
+          "FIN-01096#0",
+          "FIN-01027#0",
+          "FIN-01215#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00016#1",
+          "FIN-00016#0",
+          "FIN-00016#2",
+          "FIN-01034#2",
+          "FIN-01239#2",
+          "FIN-01096#0",
+          "FIN-01027#0",
+          "FIN-01215#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "OPR-00006": null,
+        "OPS-00023": 1
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-029",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00023#0",
+          "OPS-00023#1",
+          "OPS-00023#2",
+          "ENG-01095#0",
+          "OPS-01592#1",
+          "ENG-01245#0",
+          "OPS-01457#1",
+          "ENG-01264#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00023#0",
+          "OPS-00023#1",
+          "OPS-00023#2",
+          "ENG-01095#0",
+          "OPS-01592#1",
+          "ENG-01245#0",
+          "OPS-01457#1",
+          "ENG-01264#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00023#0",
+          "OPS-00023#1",
+          "OPS-00023#2",
+          "ENG-01095#0",
+          "OPS-01592#1",
+          "ENG-01245#0",
+          "OPS-01457#1",
+          "ENG-01264#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:bridge",
+      "cause_by_run": {
+        "baseline-20261207T032530Z-1": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-2": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        },
+        "baseline-20261207T032530Z-3": {
+          "cause": "retrieval_miss_outside_top40",
+          "reason": "fact sets [0] not shown; rerun fact_ranks [None]"
+        }
+      },
+      "fact_ranks": [
+        null
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          false
+        ],
+        "baseline-20261207T032530Z-2": [
+          false
+        ],
+        "baseline-20261207T032530Z-3": [
+          false
+        ]
+      },
+      "failed_in": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "gold_doc_ranks": {
+        "HR-00021": 1,
+        "HR-00022": null
+      },
+      "hard_kind": "bridge",
+      "question_id": "q-hard-030",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "HR-00021#1",
+          "HR-00021#3",
+          "HR-00003#0",
+          "HR-01131#2",
+          "HR-01301#1",
+          "HR-01296#1",
+          "HR-00021#2",
+          "HR-00021#0"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "HR-00021#1",
+          "HR-00021#3",
+          "HR-00003#0",
+          "HR-01131#2",
+          "HR-01301#1",
+          "HR-01296#1",
+          "HR-00021#2",
+          "HR-00021#0"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-00021#1",
+          "HR-00021#3",
+          "HR-00003#0",
+          "HR-01131#2",
+          "HR-01301#1",
+          "HR-01296#1",
+          "HR-00021#2",
+          "HR-00021#0"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00026": 1
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-031",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "OPS-00026#1",
+          "OPS-00025#1",
+          "OPS-00030#1",
+          "OPS-00024#1",
+          "OPS-00035#1",
+          "OPS-00029#1",
+          "OPS-00031#1",
+          "OPS-00028#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00026#1",
+          "OPS-00025#1",
+          "OPS-00030#1",
+          "OPS-00024#1",
+          "OPS-00035#1",
+          "OPS-00029#1",
+          "OPS-00031#1",
+          "OPS-00028#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "HR-01212#3",
+          "OPS-00026#1",
+          "HR-01329#2",
+          "OPS-00024#1",
+          "HR-01308#1",
+          "OPS-00025#1",
+          "HR-01262#0",
+          "OPS-00027#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPS-00025": 1
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-032",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-01134#1",
+          "OPS-00025#1",
+          "LEG-01119#0",
+          "OPS-00024#1",
+          "LEG-01211#1",
+          "OPS-00026#1",
+          "LEG-01053#0",
+          "OPS-00027#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "OPS-00025#1",
+          "OPS-00026#1",
+          "OPS-00030#1",
+          "OPS-00031#1",
+          "OPS-00035#1",
+          "OPS-00029#1",
+          "OPS-00024#1",
+          "OPS-00028#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "OPS-00025#1",
+          "OPS-00026#1",
+          "OPS-00030#1",
+          "OPS-00031#1",
+          "OPS-00035#1",
+          "OPS-00029#1",
+          "OPS-00024#1",
+          "OPS-00028#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "LEG-00011": 2
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-033",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-00011#1",
+          "LEG-00009#1",
+          "LEG-00013#1",
+          "LEG-00012#1",
+          "LEG-00010#1",
+          "LEG-00014#1",
+          "LEG-00018#1",
+          "LEG-00020#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-00011#1",
+          "LEG-00009#1",
+          "LEG-00013#1",
+          "LEG-00012#1",
+          "LEG-00010#1",
+          "LEG-00014#1",
+          "LEG-00018#1",
+          "LEG-00020#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-00011#1",
+          "LEG-00009#1",
+          "LEG-00013#1",
+          "LEG-00012#1",
+          "LEG-00010#1",
+          "LEG-00014#1",
+          "LEG-00018#1",
+          "LEG-00020#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "LEG-00015": 2
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-034",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "LEG-00015#1",
+          "LEG-00009#1",
+          "LEG-00014#1",
+          "LEG-00013#1",
+          "LEG-00011#1",
+          "LEG-00010#1",
+          "LEG-00018#1",
+          "LEG-00016#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "LEG-00015#1",
+          "LEG-00009#1",
+          "LEG-00014#1",
+          "LEG-00013#1",
+          "LEG-00011#1",
+          "LEG-00010#1",
+          "LEG-00018#1",
+          "LEG-00016#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "LEG-00015#1",
+          "LEG-00009#1",
+          "LEG-00014#1",
+          "LEG-00013#1",
+          "LEG-00011#1",
+          "LEG-00010#1",
+          "LEG-00018#1",
+          "LEG-00016#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00019": 1
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-035",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00019#1",
+          "FIN-00024#1",
+          "FIN-00018#1",
+          "FIN-00023#1",
+          "FIN-00025#1",
+          "FIN-00021#1",
+          "FIN-00020#1",
+          "FIN-00027#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00019#1",
+          "FIN-00024#1",
+          "FIN-00018#1",
+          "FIN-00023#1",
+          "FIN-00025#1",
+          "FIN-00021#1",
+          "FIN-00020#1",
+          "FIN-00027#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00019#1",
+          "FIN-00024#1",
+          "FIN-00018#1",
+          "FIN-00023#1",
+          "FIN-00025#1",
+          "FIN-00021#1",
+          "FIN-00020#1",
+          "FIN-00027#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "FIN-00020": 1
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-036",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "FIN-00020#1",
+          "FIN-00019#1",
+          "FIN-00024#1",
+          "FIN-00023#1",
+          "FIN-00018#1",
+          "FIN-00026#1",
+          "FIN-00020#0",
+          "FIN-00022#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "FIN-00020#1",
+          "FIN-00019#1",
+          "FIN-00024#1",
+          "FIN-00023#1",
+          "FIN-00018#1",
+          "FIN-00026#1",
+          "FIN-00020#0",
+          "FIN-00022#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "FIN-00020#1",
+          "FIN-00019#1",
+          "FIN-00024#1",
+          "FIN-00023#1",
+          "FIN-00018#1",
+          "FIN-00026#1",
+          "FIN-00020#0",
+          "FIN-00022#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPR-00010": 2
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-037",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-01100#1",
+          "OPR-00010#2",
+          "OPR-00007#2",
+          "RUN-01247#0",
+          "ENG-01313#2",
+          "OPR-00008#2",
+          "ENG-01267#0",
+          "OPR-00009#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01100#1",
+          "OPR-00010#2",
+          "OPR-00007#2",
+          "RUN-01247#0",
+          "ENG-01313#2",
+          "OPR-00008#2",
+          "ENG-01267#0",
+          "OPR-00009#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01100#1",
+          "OPR-00010#2",
+          "OPR-00007#2",
+          "RUN-01247#0",
+          "ENG-01313#2",
+          "OPR-00008#2",
+          "ENG-01267#0",
+          "OPR-00009#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        2
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "OPR-00016": 2
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-038",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "ENG-01100#1",
+          "OPR-00016#2",
+          "OPR-00007#2",
+          "RUN-01247#0",
+          "ENG-01313#2",
+          "OPR-00008#2",
+          "ENG-01410#2",
+          "OPR-00009#2"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "ENG-01100#1",
+          "OPR-00016#2",
+          "OPR-00007#2",
+          "RUN-01247#0",
+          "ENG-01313#2",
+          "OPR-00008#2",
+          "ENG-01410#2",
+          "OPR-00009#2"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "ENG-01100#1",
+          "OPR-00016#2",
+          "OPR-00007#2",
+          "RUN-01247#0",
+          "ENG-01313#2",
+          "OPR-00008#2",
+          "ENG-01410#2",
+          "OPR-00009#2"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SXP-00012": 1
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-039",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SXP-00012#1",
+          "SXP-00007#1",
+          "SXP-00005#1",
+          "SXP-00006#1",
+          "SXP-00009#1",
+          "SXP-00012#2",
+          "SXP-00008#1",
+          "SXP-00013#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SXP-00012#1",
+          "SXP-00007#1",
+          "SXP-00005#1",
+          "SXP-00006#1",
+          "SXP-00009#1",
+          "SXP-00012#2",
+          "SXP-00008#1",
+          "SXP-00013#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SXP-00012#1",
+          "SXP-00007#1",
+          "SXP-00005#1",
+          "SXP-00006#1",
+          "SXP-00009#1",
+          "SXP-00012#2",
+          "SXP-00008#1",
+          "SXP-00013#1"
+        ]
+      }
+    },
+    {
+      "category": "hard:identifier",
+      "cause_by_run": {},
+      "fact_ranks": [
+        1
+      ],
+      "facts_shown_by_run": {
+        "baseline-20261207T032530Z-1": [
+          true
+        ],
+        "baseline-20261207T032530Z-2": [
+          true
+        ],
+        "baseline-20261207T032530Z-3": [
+          true
+        ]
+      },
+      "failed_in": [],
+      "gold_doc_ranks": {
+        "SXP-00015": 1
+      },
+      "hard_kind": "identifier",
+      "question_id": "q-hard-040",
+      "shown_chunks_by_run": {
+        "baseline-20261207T032530Z-1": [
+          "SXP-00015#1",
+          "SXP-00007#1",
+          "SXP-00005#1",
+          "SXP-00015#2",
+          "SXP-00006#1",
+          "SXP-00008#1",
+          "SXP-00009#1",
+          "SXP-00012#1"
+        ],
+        "baseline-20261207T032530Z-2": [
+          "SXP-00015#1",
+          "SXP-00007#1",
+          "SXP-00005#1",
+          "SXP-00015#2",
+          "SXP-00006#1",
+          "SXP-00008#1",
+          "SXP-00009#1",
+          "SXP-00012#1"
+        ],
+        "baseline-20261207T032530Z-3": [
+          "SXP-00015#1",
+          "SXP-00007#1",
+          "SXP-00005#1",
+          "SXP-00015#2",
+          "SXP-00006#1",
+          "SXP-00008#1",
+          "SXP-00009#1",
+          "SXP-00012#1"
+        ]
+      }
+    }
+  ],
+  "recommendation": {
+    "bucket_total": 94,
+    "buckets": {
+      "embedding_model_or_reranker": {
+        "can_be_chosen": false,
+        "count": 53,
+        "in_scope": false,
+        "reason": "out of scope (intent Out of scope), cannot be chosen: cause retrieval_miss_outside_top40, no chunk holding the fact is in the top 40 of either ranker, read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+      },
+      "prompt_or_generation": {
+        "can_be_chosen": false,
+        "count": 0,
+        "in_scope": false,
+        "reason": "excluded, cannot be chosen: the fix must not live in the prompt (PR #7 traded refusals for faithfulness); causes fact_shown_but_refused, citation_stripped_or_truncated, partial_answer, unfaithful"
+      },
+      "raise_top_k_to_40": {
+        "can_be_chosen": false,
+        "count": 6,
+        "in_scope": false,
+        "reason": "out-of-scope comparator, cannot be chosen: spec §3 forbids changing top_k; cause gold_ranked_9_40, read from the rerun build (inputs.ranks: a local first-hop rerun, a different HNSW build from every run it is read against)"
+      },
+      "second_hop_retrieval": {
+        "can_be_chosen": true,
+        "count": 27,
+        "in_scope": true,
+        "reason": "in scope: a hard:bridge failure with an answer fact unshown while its bridge document (gold_docs[0]) was among that run's shown chunks; a second query on names from that document can reach the answer document. Decided from the artifact build's shown chunks and text only, never from the rerun"
+      },
+      "unattributed": {
+        "can_be_chosen": false,
+        "count": 8,
+        "in_scope": false,
+        "reason": "every undetermined cause; the A/B control arm, which keeps raw replies and same-build ranks, resolves what the artifact cannot"
+      }
+    },
+    "by_run": {
+      "baseline-20261207T032530Z-1": {
+        "embedding_model_or_reranker": 17,
+        "prompt_or_generation": 0,
+        "raise_top_k_to_40": 2,
+        "second_hop_retrieval": 9,
+        "unattributed": 2
+      },
+      "baseline-20261207T032530Z-2": {
+        "embedding_model_or_reranker": 18,
+        "prompt_or_generation": 0,
+        "raise_top_k_to_40": 2,
+        "second_hop_retrieval": 9,
+        "unattributed": 3
+      },
+      "baseline-20261207T032530Z-3": {
+        "embedding_model_or_reranker": 18,
+        "prompt_or_generation": 0,
+        "raise_top_k_to_40": 2,
+        "second_hop_retrieval": 9,
+        "unattributed": 3
+      }
+    },
+    "comparators": [
+      "raise_top_k_to_40",
+      "embedding_model_or_reranker",
+      "prompt_or_generation",
+      "unattributed"
+    ],
+    "confirmed": true,
+    "first_change": "second_hop_retrieval",
+    "in_scope": [
+      "second_hop_retrieval"
+    ],
+    "paraphrase_split": {
+      "by_bucket": {
+        "embedding_model_or_reranker": 38,
+        "prompt_or_generation": 0,
+        "raise_top_k_to_40": 0,
+        "second_hop_retrieval": 0,
+        "unattributed": 6
+      },
+      "failures": 44,
+      "reason": "hard:paraphrase failures by bucket: a gold fact outside the top 40 of both rankers is beyond any in-scope change (no new embedding model, reranker or ranker change), and the second hop needs a shown bridge document, which a paraphrase question does not have"
+    },
+    "pooled_failures": 94,
+    "rule": "every pooled judge_correct failure goes to the first matching bucket in the order listed; only in-scope buckets compete; confirmed iff second_hop_retrieval's count is > 0 and the largest among in-scope candidates; if not confirmed, no A/B build or paid run happens",
+    "second_hop_eligible": {
+      "q-hard-021": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-023": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-024": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-025": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-026": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-027": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-028": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-029": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ],
+      "q-hard-030": [
+        "baseline-20261207T032530Z-1",
+        "baseline-20261207T032530Z-2",
+        "baseline-20261207T032530Z-3"
+      ]
+    }
+  }
+}
