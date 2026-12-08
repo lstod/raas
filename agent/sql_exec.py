@@ -176,7 +176,8 @@ def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool 
 
     With `cost_limit`, the cost layer runs first on the same connection: a row-capped estimate above the limit,
     or an EXPLAIN that hits its own timeout (57014), returns `too_expensive` without sending the query; any
-    other EXPLAIN error is recorded in `cost_sqlstate` and real execution decides."""
+    other EXPLAIN error is recorded in `cost_sqlstate` and real execution decides, unless the savepoint can't be
+    rolled back: then the EXPLAIN error decides, mapped like a database error, and the query is not sent."""
     cap, default_timeout, default_grace = limits()
     cap = cap if row_cap is None else row_cap
     timeout_ms = default_timeout if timeout_ms is None else timeout_ms
