@@ -1417,6 +1417,157 @@ def test_recall_only_waits_on_lane_lock(cell_env, lock_dir):
     assert events(lock_dir) == [] and not (lock_dir / loadgate.WINDOW_LOCK).exists()
 
 
+# --- AC-10, AC-12, AC-14: snapshot, near-duplicates and displacement ----------------------------------
+def _db_npz(url, path, *, embedder=None, drop=0, shift=0.0):
+    import numpy as np
+
+    from indexer.run import recorded_embedder
+
+    with attrib.db.connect(url) as c:
+        rows = c.execute("SELECT DISTINCT ON (chunk_hash) chunk_hash, embedding FROM chunks ORDER BY chunk_hash").fetchall()
+        name = recorded_embedder(c)
+    rows = rows[drop:]
+    np.savez_compressed(path, chunk_hash=np.array([h for h, _ in rows], dtype="U64"),
+                        embedding=np.stack([attrib.as_vector(v) + shift for _, v in rows]),
+                        embedder=np.array(embedder or name))
+    return path
+
+
+def test_snapshot_fields(app_index, tmp_path):
+    name = attrib.url_database(app_index.url)
+    npz = _db_npz(app_index.url, tmp_path / "e.npz")
+    marker = tmp_path / "marker.json"
+    ctx = attrib.Ctx(root=tmp_path, databases={"1x": name, "10x": name}, npz={"1x": npz, "10x": npz},
+                     marker_path=marker)
+    guard = attrib.Guard()
+    with attrib.db.connect(app_index.url) as c:
+        docs, chunks = (c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("documents", "chunks"))
+    marker.write_text(json.dumps({"database": name, "documents": docs, "chunks": chunks}))
+    snap = attrib.snapshot(ctx, guard)
+    one = snap["databases"][name]
+    assert set(one) == {"chunks_embedding_oid", "relfilenode", "indexdef", "reloptions", "mb", "documents", "chunks",
+                        "embedding_cache"}
+    assert "hnsw" in one["indexdef"] and "vector_cosine_ops" in one["indexdef"] and one["reloptions"] == ""
+    assert one["chunks"] == chunks and one["documents"] == docs and one["mb"] is not None
+    assert snap["npz_sha256"]["1x"] == attrib.sha256_file(npz) and snap["marker_hit"] is True
+    assert attrib.snapshot_equal(snap, attrib.snapshot(ctx, guard))
+    marker.write_text(json.dumps({"database": name, "documents": docs + 1, "chunks": chunks}))
+    assert attrib.snapshot(ctx, guard)["marker_hit"] is False
+    assert guard.statements == [], "the snapshot only reads"
+
+
+def _unit(dim, i, j=None, c=1.0):
+    import numpy as np
+
+    v = np.zeros(dim, dtype=np.float32)
+    v[i] = c
+    if j is not None:
+        v[j] = (1 - c * c) ** 0.5
+    return v
+
+
+def _dup_fixture():
+    rows = [
+        ("A#0", "A", "hA0", _unit(64, 0)), ("A#1", "A", "hA1", _unit(64, 0, 1, 0.999)),  # same document: ignored
+        ("A#2", "A", "hA0", _unit(64, 9)),  # same hash, same document: ignored
+        ("B#0", "B", "hB", _unit(64, 2)), ("C#0", "C", "hC", _unit(64, 2, 3, 0.96)),  # cosine 0.96 across docs
+        ("F#0", "F", "hF", _unit(64, 2, 4, 0.94)),  # 0.94 to B, 0.90 to C: not a near-duplicate
+        ("D#0", "D", "h1", _unit(64, 5)), ("E#0", "E", "h1", _unit(64, 6)),  # same hash across documents
+        ("P#0", "P", "hP", _unit(64, 7)), ("G#0", "G", "hG", _unit(64, 7, 8, 0.99)),  # P is planted
+    ] + [(f"H{i:02d}#0", f"H{i:02d}", f"hH{i}", _unit(64, 10 + i)) for i in range(20)]
+    ids, docs, hashes, vecs = (list(x) for x in zip(*rows))
+    return ids, docs, hashes, vecs
+
+
+def test_near_duplicate_sets():
+    ids, docs, hashes, vecs = _dup_fixture()
+    out = attrib.near_duplicate_sets(ids, docs, hashes, vecs, {"P"}, block=3, base_docs={"B", "C", "D"})
+    assert sorted(out["excluded"]) == ["B#0", "C#0", "D#0", "E#0", "G#0"]
+    assert "P#0" not in out["excluded"], "planted chunks are never excluded"
+    c = out["counts"]
+    assert (c["n_chunks"], c["n_hash_dup"], c["n_cos_dup"], c["n_near_dup"], c["n_planted_near_dup"]) == (30, 2, 4, 6, 1)
+    assert c["n_excluded"] == 5 == c["n_control"] and c["n_excluded_by_origin"] == {"filler_1x": 3, "filler_new_10x": 2}
+    assert (c["threshold"], c["control_seed"]) == (0.95, 7)
+    whole = attrib.near_duplicate_sets(ids, docs, hashes, vecs, {"P"}, block=512)
+    assert whole["excluded"] == out["excluded"] and whole["control"] == out["control"], "blocking changes nothing"
+
+
+def test_control_set_disjoint():
+    ids, docs, hashes, vecs = _dup_fixture()
+    out = attrib.near_duplicate_sets(ids, docs, hashes, vecs, {"P"})
+    near = {"B#0", "C#0", "D#0", "E#0", "G#0", "P#0"}
+    assert len(out["control"]) == len(out["excluded"]) == 5 and len(set(out["control"])) == 5
+    assert not set(out["control"]) & near and "P#0" not in out["control"]
+    assert out["control"] == attrib.near_duplicate_sets(ids, docs, hashes, vecs, {"P"})["control"], "seed 7 fixed"
+    with pytest.raises(ValueError):
+        attrib.near_duplicate_sets(ids[:10], docs[:10], hashes[:10], vecs[:10], {"P"})
+
+
+def test_npz_check_rejects_missing_hash(app_index, tmp_path):
+    guard = attrib.Guard()
+    name = attrib.url_database(app_index.url)
+    with guard.connect(name) as conn:
+        ok = attrib.npz_check(conn, _db_npz(app_index.url, tmp_path / "ok.npz"))
+        assert ok["passed"] and ok["missing_hashes"] == 0 and ok["n_checked"] == 100 and ok["max_abs_diff"] <= 1e-6
+        missing = attrib.npz_check(conn, _db_npz(app_index.url, tmp_path / "missing.npz", drop=1))
+        assert not missing["passed"] and missing["missing_hashes"] >= 1 and "missing" in missing["reason"]
+        other = attrib.npz_check(conn, _db_npz(app_index.url, tmp_path / "other.npz", embedder="minilm"))
+        assert not other["passed"] and "embedder" in other["reason"]
+        shifted = attrib.npz_check(conn, _db_npz(app_index.url, tmp_path / "shift.npz", shift=1e-3))
+        assert not shifted["passed"] and shifted["max_abs_diff"] > 1e-6
+        assert not attrib.npz_check(conn, tmp_path / "absent.npz")["passed"]
+
+
+def test_displacement_fields():
+    import numpy as np
+
+    v = {k: _unit(16, i) for i, k in enumerate(["q", "g1", "n1", "n2", "g2", "g3"])}
+    near_g1 = _unit(16, 1, 0, 0.97)  # N1#0 is close to G1's best chunk
+    questions = [{"id": "q1", "question": "Q one", "gold_docs": ["G1"], "tier": "hard", "category": "c"},
+                 {"id": "q2", "question": "Q two", "gold_docs": ["G2"], "tier": "normal", "category": "c"},
+                 {"id": "q3", "question": "Q three", "gold_docs": ["G3"], "tier": "normal", "category": "c"}]
+    row = lambda ok, top8: {"answerable": True, "fully_recalled": ok, "top8": top8}  # noqa: E731
+    rows = {"1x": {"q1": row(True, ["G1#0"]), "q2": row(True, ["G2#0"]), "q3": row(False, ["N2#0"])},
+            "10x": {"q1": row(False, ["N1#0", "G9#0"]), "q2": row(False, ["N2#0"]), "q3": row(True, ["G3#0"])}}
+    lists = {"1x": {"S0": {"q1": {"vector": ["G1#0"], "keyword": [], "fused": ["G1#0"]},
+                           "q2": {"vector": ["G2#0"], "keyword": ["G2#0"], "fused": ["G2#0"]}},
+                    "X": {"q1": {"vector": ["G1#0"]}, "q2": {"vector": ["G2#0"]}}},
+             "10x": {"S0": {"q1": {"vector": ["N1#0"], "keyword": ["G1#0"], "fused": ["N1#0", "G1#0"]},
+                            "q2": {"vector": ["N2#0"], "keyword": [], "fused": ["N2#0"]}},
+                     "X": {"q1": {"vector": ["N1#0", "G1#0"]}, "q2": {"vector": ["N2#0"]}}}}
+    chunks = {"G1#0": ("G1", v["g1"], "alpha beta gamma"), "G1#1": ("G1", _unit(16, 9), "zeta"),
+              "N1#0": ("N1", near_g1, "alpha beta delta"), "G9#0": ("G9", _unit(16, 10), "x"),
+              "N2#0": ("N2", v["n2"], "other words"), "G2#0": ("G2", v["g2"], "two"), "G3#0": ("G3", v["g3"], "3")}
+
+    def doc_chunks(doc):
+        return [(c, vec, text) for c, (d, vec, text) in chunks.items() if d == doc]
+
+    def chunk_info(ids):
+        return {c: chunks[c] for c in ids if c in chunks}
+
+    def query_vec(text):
+        return {"Q one": _unit(16, 1, 0, 0.6), "Q two": v["g2"], "Q three": v["g3"]}[text]
+
+    questions[0]["gold_docs"] = ["G1", "G9"]  # G9 is gold and in the 10x top 8: not missing, not a displacer
+    out = attrib.displacement(questions, rows, lists, doc_chunks, chunk_info, query_vec, base_docs={"G1", "N2"},
+                              planted={"G1"})
+    assert [e["id"] for e in out["lost"]] == ["q1", "q2"] and [e["id"] for e in out["gained"]] == ["q3"]
+    (m,) = out["lost"][0]["missing"]
+    assert m["gold_doc"] == "G1" and m["best_chunk"] == "G1#0"
+    assert m["ranks"] == {"1x": {"hnsw_vector": 1, "exact_vector": 1, "keyword": None, "fused": 1},
+                          "10x": {"hnsw_vector": None, "exact_vector": 2, "keyword": 1, "fused": 2}}
+    (d,) = m["displacers"]
+    assert d["chunk_id"] == "N1#0" and d["origin"] == "filler_new_10x" and d["planted"] is False
+    assert d["cosine_to_gold"] == pytest.approx(0.97, abs=1e-3) and d["word_jaccard_to_gold"] == 0.5
+    assert set(d["ranks"]["10x"]) == {"hnsw_vector", "exact_vector", "keyword", "fused"}
+    assert out["lost"][0]["kind"] == "hnsw_miss" and out["lost"][1]["kind"] == "scale_competition"
+    assert out["lost"][1]["missing"][0]["displacers"][0]["origin"] == "filler_1x"
+    s = out["summary"]
+    assert (s["n_lost"], s["n_gained"], s["lost_hnsw_misses"], s["lost_scale_competition"]) == (2, 1, 1, 1)
+    assert s["displacers_by_origin"] == {"filler_1x": 1, "filler_new_10x": 1} and s["displacers_cosine_above_0_95"] == 1
+    assert np.isfinite(m["best_chunk_query_cosine"])
+
+
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):
     no_connect(monkeypatch)
     h = HarnessRepo(tmp_path)

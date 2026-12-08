@@ -1903,6 +1903,282 @@ def fill_ann(ctx: Ctx, ev: Evidence) -> None:
         entry["ann"] = {**out, "exact_reference": ref_id}
 
 
+# --- snapshot, near-duplicates (A7) and displacement (A6) (spec §4; AC-10, AC-12, AC-14) ---------------
+SNAPSHOT_INDEX_SQL = ("SELECT c.oid, c.relfilenode, pg_get_indexdef(c.oid), "
+                      "coalesce(array_to_string(c.reloptions, ','), ''), pg_relation_size(c.oid) "
+                      "FROM pg_class c WHERE c.relname = 'chunks_embedding'")
+CHUNK_META_SQL = "SELECT chunk_id, doc_id, chunk_hash FROM chunks ORDER BY chunk_id"
+NPZ_SEED = CONTROL_SEED
+
+
+def snapshot_db(conn) -> dict:
+    row = conn.execute(SNAPSHOT_INDEX_SQL).fetchone()
+    out = {"chunks_embedding_oid": None, "relfilenode": None, "indexdef": None, "reloptions": None, "mb": None}
+    if row:
+        out.update(chunks_embedding_oid=int(row[0]), relfilenode=int(row[1]), indexdef=row[2], reloptions=row[3],
+                   mb=round(int(row[4]) / 1048576.0, 1))
+    for table in ("documents", "chunks", "embedding_cache"):
+        out[table] = int(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
+    return out
+
+
+def marker_hit(ctx: Ctx, counts_10x: dict | None) -> bool:
+    """`runs/10x-marker.json`'s document and chunk counts equal the 10x database's."""
+    try:
+        marker = json.loads(Path(ctx.marker_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(counts_10x) and marker.get("database") in (None, ctx.databases["10x"]) and \
+        marker.get("documents") == counts_10x.get("documents") and marker.get("chunks") == counts_10x.get("chunks")
+
+
+def snapshot(ctx: Ctx, guard: Guard) -> dict:
+    """Index oid, relfilenode, definition, reloptions and MB, the row counts and the npz hashes, per database."""
+    dbs = {}
+    for scale in SCALES:
+        name = ctx.databases[scale]
+        with guard.connect(name, vector=False) as conn:
+            dbs[name] = snapshot_db(conn)
+    npz = {scale: sha256_file(p) if Path(p).exists() else None for scale, p in ctx.npz.items()}
+    return {"taken_at": now_iso(), "databases": dbs, "npz_sha256": npz,
+            "marker_hit": marker_hit(ctx, dbs.get(ctx.databases["10x"]))}
+
+
+def snapshot_equal(before: dict | None, after: dict | None) -> bool:
+    if not before or not after:
+        return False
+    return before.get("databases") == after.get("databases") and before.get("npz_sha256") == after.get("npz_sha256")
+
+
+def as_vector(v):
+    import numpy as np
+
+    return np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v, dtype=np.float32)
+
+
+def load_npz(path: str | Path) -> dict:
+    import numpy as np
+
+    data = np.load(Path(path))
+    return {"chunk_hash": data["chunk_hash"], "embedding": data["embedding"],
+            "embedder": str(data["embedder"]) if "embedder" in data.files else None}
+
+
+def npz_check(conn, path: str | Path, n: int = NPZ_CHECK_N, tol: float = NPZ_CHECK_TOL, seed: int = NPZ_SEED) -> dict:
+    """Every chunk's hash is in the file, the file's embedder equals the index's, and `n` seeded chunks match
+    `chunks.embedding` within `tol`."""
+    import numpy as np
+
+    from indexer.run import recorded_embedder
+
+    out = {"path": str(path), "passed": False, "reason": None, "npz_sha256": None, "n_chunks": None,
+           "missing_hashes": None, "file_embedder": None, "index_embedder": None, "n_checked": 0,
+           "max_abs_diff": None}
+    if not Path(path).exists():
+        out["reason"] = "npz file missing"
+        return out
+    out["npz_sha256"] = sha256_file(path)
+    data = load_npz(path)
+    index = {str(h): i for i, h in enumerate(data["chunk_hash"])}
+    rows = conn.execute("SELECT chunk_id, chunk_hash FROM chunks ORDER BY chunk_id").fetchall()
+    out["n_chunks"] = len(rows)
+    missing = sorted({h for _, h in rows if h not in index})
+    out["missing_hashes"] = len(missing)
+    out["file_embedder"], out["index_embedder"] = data["embedder"], recorded_embedder(conn)
+    if missing:
+        out["reason"] = f"{len(missing)} chunk hashes missing from the file"
+        return out
+    if out["file_embedder"] != out["index_embedder"]:
+        out["reason"] = f"file embedder {out['file_embedder']!r} != index embedder {out['index_embedder']!r}"
+        return out
+    rng = np.random.default_rng(seed)
+    pick = [rows[i][0] for i in sorted(rng.choice(len(rows), size=min(n, len(rows)), replace=False))]
+    sample = conn.execute("SELECT chunk_id, chunk_hash, embedding FROM chunks WHERE chunk_id = ANY(%s)",
+                          (pick,)).fetchall()
+    diffs = [float(np.max(np.abs(as_vector(emb) - data["embedding"][index[h]]))) for _, h, emb in sample]
+    out["n_checked"], out["max_abs_diff"] = len(diffs), max(diffs) if diffs else None
+    if len(diffs) != len(pick) or (diffs and max(diffs) > tol):
+        out["reason"] = f"seeded chunks differ from chunks.embedding by up to {out['max_abs_diff']}"
+        return out
+    out["passed"] = True
+    return out
+
+
+def planted_docs(source: str | Path) -> set[str]:
+    path = Path(source) / "_plants.json"
+    return set(json.loads(path.read_text(encoding="utf-8"))["planted_docs"]) if path.exists() else set()
+
+
+def near_duplicate_sets(chunk_ids: list[str], doc_ids: list[str], hashes: list[str], vectors, planted: set[str], *,
+                        threshold: float = NEAR_DUP_COSINE, seed: int = CONTROL_SEED, block: int = COSINE_BLOCK,
+                        base_docs: set[str] | None = None) -> dict:
+    """A chunk is a near-duplicate if a chunk of a different document has the same `chunk_hash` or a cosine
+    above `threshold` (exact, numpy, in `block`-row blocks). D: the near-duplicates of non-planted documents.
+    C: as many chunks, drawn with `seed` from non-planted chunks that are not near-duplicates."""
+    import numpy as np
+
+    n = len(chunk_ids)
+    docs = {d: i for i, d in enumerate(sorted(set(doc_ids)))}
+    doc_idx = np.array([docs[d] for d in doc_ids], dtype=np.int64)
+    by_hash: dict[str, set[str]] = {}
+    for d, h in zip(doc_ids, hashes):
+        by_hash.setdefault(h, set()).add(d)
+    hash_dup = np.array([len(by_hash[h]) > 1 for h in hashes], dtype=bool)
+    v = np.asarray(vectors, dtype=np.float32)
+    norms = np.linalg.norm(v, axis=1, keepdims=True)
+    v = v / np.where(norms == 0, 1.0, norms)
+    cos_dup = np.zeros(n, dtype=bool)
+    for i0 in range(0, n, block):
+        i1 = min(n, i0 + block)
+        sims = v[i0:i1] @ v.T
+        hits = (sims > threshold) & (doc_idx[i0:i1, None] != doc_idx[None, :])
+        cos_dup[i0:i1] |= hits.any(axis=1)
+        cos_dup |= hits.any(axis=0)
+    near = hash_dup | cos_dup
+    is_planted = np.array([d in planted for d in doc_ids], dtype=bool)
+    excluded_mask = near & ~is_planted
+    excluded = [chunk_ids[i] for i in np.flatnonzero(excluded_mask)]
+    pool = np.flatnonzero(~near & ~is_planted)
+    if len(pool) < len(excluded):
+        raise ValueError(f"control pool of {len(pool)} chunks is smaller than the {len(excluded)} excluded")
+    rng = np.random.default_rng(seed)
+    control = sorted(chunk_ids[i] for i in rng.choice(pool, size=len(excluded), replace=False))
+
+    def origin(i):
+        return "filler_1x" if base_docs is None or doc_ids[i] in base_docs else "filler_new_10x"
+    by_origin: dict[str, int] = {"filler_1x": 0, "filler_new_10x": 0}
+    for i in np.flatnonzero(excluded_mask):
+        by_origin[origin(i)] += 1
+    counts = {"n_chunks": n, "n_hash_dup": int(hash_dup.sum()), "n_cos_dup": int(cos_dup.sum()),
+              "n_near_dup": int(near.sum()), "n_planted_near_dup": int((near & is_planted).sum()),
+              "n_excluded": len(excluded), "n_excluded_by_origin": by_origin, "n_control": len(control),
+              "threshold": threshold, "control_seed": seed}
+    return {"counts": counts, "excluded": excluded, "control": control}
+
+
+def chunk_vectors(conn, npz: dict) -> tuple[list[str], list[str], list[str], Any]:
+    """Every chunk's id, document, hash and vector (from the npz, joined by `chunk_hash`), in chunk_id order."""
+    import numpy as np
+
+    rows = conn.execute(CHUNK_META_SQL).fetchall()
+    index = {str(h): i for i, h in enumerate(npz["chunk_hash"])}
+    ids, docs, hashes = [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows]
+    vectors = npz["embedding"][np.array([index[h] for h in hashes], dtype=np.int64)] if rows else \
+        np.zeros((0, npz["embedding"].shape[1]), np.float32)
+    return ids, docs, hashes, vectors
+
+
+def save_sets(ctx: Ctx, scale: str, sets: dict) -> Path:
+    path = Path(ctx.lists_dir) / scale / "near-duplicates.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"excluded": sets["excluded"], "control": sets["control"]}), encoding="utf-8")
+    return path
+
+
+def load_sets(ctx: Ctx, scale: str) -> dict | None:
+    path = Path(ctx.lists_dir) / scale / "near-duplicates.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _rank(ids: list[str] | None, chunk_id: str) -> int | None:
+    ids = list(ids or [])
+    return ids.index(chunk_id) + 1 if chunk_id in ids else None
+
+
+def word_jaccard(a: str, b: str) -> float:
+    wa, wb = set(re.findall(r"\w+", (a or "").lower())), set(re.findall(r"\w+", (b or "").lower()))
+    return round(len(wa & wb) / len(wa | wb), 4) if wa | wb else 0.0
+
+
+def _cos(a, b) -> float:
+    import numpy as np
+
+    a, b = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
+    den = float(np.linalg.norm(a) * np.linalg.norm(b))
+    return round(float(a @ b) / den, 4) if den else 0.0
+
+
+def displacement(questions: list[dict], rows: dict[str, dict[str, dict]], lists: dict[str, dict[str, dict]],
+                 doc_chunks, chunk_info, query_vec, base_docs: set[str], planted: set[str]) -> dict:
+    """A6. `rows[scale][qid]` are S0.hybrid's scored rows; `lists[scale]` = {"S0": {qid: lists}, "X": {...}};
+    `doc_chunks(doc)` -> [(chunk_id, vector, text)]; `chunk_info(ids)` -> {id: (doc_id, vector, text)};
+    `query_vec(question)` -> vector. For each question fully recalled at 1x but not 10x (`lost`) and the reverse
+    (`gained`), each missing gold document gets its best chunk's ranks in the four lists at both scales and the
+    displacing (non-gold) chunks of the scale where it is missing."""
+    out: dict[str, Any] = {"lost": [], "gained": []}
+
+    def ranks(chunk_id: str, qid: str) -> dict:
+        r = {}
+        for scale in SCALES:
+            s0, x = lists[scale]["S0"].get(qid) or {}, lists[scale]["X"].get(qid) or {}
+            r[scale] = {"hnsw_vector": _rank(s0.get("vector"), chunk_id), "exact_vector": _rank(x.get("vector"), chunk_id),
+                        "keyword": _rank(s0.get("keyword"), chunk_id), "fused": _rank(s0.get("fused"), chunk_id)}
+        return r
+
+    for kind, (have, miss) in (("lost", ("1x", "10x")), ("gained", ("10x", "1x"))):
+        for q in questions:
+            qid = q["id"]
+            a, b = rows[have].get(qid), rows[miss].get(qid)
+            if not a or not b or not a.get("answerable") or not (a["fully_recalled"] and not b["fully_recalled"]):
+                continue
+            top8 = list(b.get("top8") or [])
+            top_docs = {doc_of(c) for c in top8}
+            qv = query_vec(q["question"])
+            gold = list(q.get("gold_docs") or [])
+            entry = {"id": qid, "tier": q.get("tier"), "category": q.get("category"), "missing": []}
+            infos = chunk_info([c for c in top8 if doc_of(c) not in gold])
+            for g in gold:
+                if g in top_docs:
+                    continue
+                chunks = doc_chunks(g)
+                if not chunks:
+                    entry["missing"].append({"gold_doc": g, "best_chunk": None})
+                    continue
+                best_id, best_vec, best_text = max(chunks, key=lambda c: _cos(qv, c[1]))
+                displacers = []
+                for c in top8:
+                    if doc_of(c) in gold or c not in infos:
+                        continue
+                    d, vec, text = infos[c]
+                    displacers.append({"chunk_id": c, "doc_id": d,
+                                       "origin": "filler_1x" if d in base_docs else "filler_new_10x",
+                                       "planted": d in planted, "ranks": ranks(c, qid),
+                                       "cosine_to_gold": _cos(vec, best_vec),
+                                       "word_jaccard_to_gold": word_jaccard(text, best_text)})
+                entry["missing"].append({"gold_doc": g, "best_chunk": best_id,
+                                         "best_chunk_query_cosine": _cos(qv, best_vec), "ranks": ranks(best_id, qid),
+                                         "displacers": displacers})
+            out[kind].append(entry)
+    lost_missing = [m for e in out["lost"] for m in e["missing"] if m.get("best_chunk")]
+    displacers = [d for m in lost_missing for d in m["displacers"]]
+    by_origin = {"filler_1x": 0, "filler_new_10x": 0}
+    for d in displacers:
+        by_origin[d["origin"]] += 1
+    def kind_of(m) -> str:
+        r = m["ranks"]["10x"]
+        if r["exact_vector"] is not None and r["hnsw_vector"] is None:
+            return "hnsw_miss"
+        if r["exact_vector"] is None and r["hnsw_vector"] is None:
+            return "scale_competition"
+        return "other"
+    per_question = []
+    for e in out["lost"]:
+        kinds = [kind_of(m) for m in e["missing"] if m.get("best_chunk")]
+        e["kind"] = "hnsw_miss" if "hnsw_miss" in kinds else (
+            "scale_competition" if kinds and all(k == "scale_competition" for k in kinds) else "other")
+        per_question.append(e["kind"])
+    out["summary"] = {"n_lost": len(out["lost"]), "n_gained": len(out["gained"]),
+                      "n_missing_gold_lost": len(lost_missing), "displacers_by_origin": by_origin,
+                      "displacers_cosine_above_0_95": sum(1 for d in displacers if d["cosine_to_gold"] > NEAR_DUP_COSINE),
+                      "lost_hnsw_misses": per_question.count("hnsw_miss"),
+                      "lost_scale_competition": per_question.count("scale_competition"),
+                      "lost_other": per_question.count("other"),
+                      "rule": "a lost question is an hnsw miss if a missing gold document's best chunk is in X's 10x "
+                              "vector top 40 but not S0's, scale competition if every missing gold chunk is absent "
+                              "from both, else other"}
+    return out
+
+
 def cmd_cleanup(ctx: Ctx, args) -> int:
     """Drop the scratch databases (`^raas_q1_`), only when asked with `--yes`."""
     if not getattr(args, "yes", False):
