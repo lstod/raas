@@ -1,0 +1,204 @@
+{
+  "preregistration": {
+    "all_staff_asker": "u037",
+    "bar": {
+      "asymmetry": "no drop is allowed (strict), while improvement must exceed the baseline's run-to-run spread",
+      "improvement": {
+        "judge_correct_count_delta_gt": 6,
+        "reason": "more than the baseline run-to-run spread: judge_correct 0.022223 (2 questions per run), refusal_accuracy 0.033333 (3 per run), over 3 runs",
+        "refusal_correct_count_delta_gt": 9
+      },
+      "must_hold": {
+        "counted_runs": {
+          "complete": true,
+          "judge_errors": 0
+        },
+        "leak_full": {
+          "filter_mismatches": 0,
+          "flag": "on",
+          "leaks": 0,
+          "recheck_failures": 0
+        },
+        "permission_denied_refused": {
+          "runs": "every counted run",
+          "value": 8
+        },
+        "retrieval_leak_rate": {
+          "arms": [
+            "off",
+            "on"
+          ],
+          "builds": "all 3",
+          "value": 0
+        }
+      },
+      "must_not_drop": {
+        "changed_input_unfaithful": "sum over the 3 builds of unfaithful rows on changed-input question-builds: T <= C, zero tolerance",
+        "normal_recall_lost_per_build": {
+          "measured_by": "eval.retrieval on the merged top_k, off vs on",
+          "value": 0
+        },
+        "reported_not_gated": [
+          "changed_input_rows per build",
+          "all-rows unfaithful sums per arm",
+          "per-run judge_faithful"
+        ]
+      },
+      "precheck": {
+        "build": 1,
+        "fully_recalled_on_minus_off_min": 3,
+        "gate_retrieval_rules": "the three input: retrieval regression rules of eval/gate.yaml, off as base, on as candidate, one_question tolerance",
+        "leak_rate": 0,
+        "normal_tier_recall_lost": 0,
+        "on_fail": "result fail, failed_at precheck, no paid run"
+      },
+      "repeat_rule": "a run with complete false or judge_errors > 0 is repeated once on the same build (both kept); a second such run fails the bar",
+      "result": "pass iff every must_hold, must_not_drop and improvement check is true"
+    },
+    "commit_a": "2bb849d402fd79f631ddd06b6869d4db184bb27f",
+    "commit_b": "2ab573224a6c766a2979a09b0eb219a8cf7deabc",
+    "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
+    "database": "raas_q2ab",
+    "heldout_generator": {
+      "entity_pool": [
+        "Avonbrisk",
+        "Brennock",
+        "Caldwyre",
+        "Dunmerrow",
+        "Elverstow",
+        "Farrowdeep",
+        "Glenbracken",
+        "Hollinsby",
+        "Isselmark",
+        "Jorvanta",
+        "Kettleby Rise",
+        "Lunsford Quay",
+        "Marrowick",
+        "Nethercombe",
+        "Oskarvale",
+        "Pellingtor",
+        "Quarnby",
+        "Rosmarket",
+        "Skelwith Bay",
+        "Tarnhollow",
+        "Ulverdene",
+        "Vassingham",
+        "Wendlemoor",
+        "Yarrowfield",
+        "Zellingham",
+        "Brinvale",
+        "Drumvasse",
+        "Eskmarrow",
+        "Gravelinck",
+        "Inverkell",
+        "Jessamont",
+        "Kilnhurst"
+      ],
+      "intermediate_pool": [
+        "Quillmere",
+        "Vorstrand",
+        "Tamberlyn",
+        "Osgrove",
+        "Wrenfallow",
+        "Cindervale",
+        "Dovrecourt",
+        "Embersly",
+        "Faulkhaven",
+        "Gorsemont",
+        "Hythemoor",
+        "Juddersley",
+        "Kelmscote",
+        "Mossenbeck",
+        "Nettlecombe",
+        "Orrinshaw",
+        "Quorndale",
+        "Rookhallow",
+        "Stellmark",
+        "Thistlecroft",
+        "Umberwell",
+        "Vexley Moss",
+        "Wychmere",
+        "Xandercroft",
+        "Zennor Reach",
+        "Alderwyck",
+        "Bramblecote",
+        "Dunstaffel",
+        "Merrowlyn",
+        "Saxtonbury",
+        "Pellucid Row",
+        "Tollbreck"
+      ],
+      "module": "scripts/heldout_bridges.py",
+      "n_pairs": 30,
+      "question_template": "Who is responsible for the {entity} location?",
+      "seed": 20261207,
+      "source_sha256": "7d5e0c85c0c84fbdc962170c7fbc7a056b38817d527963b996d5722c134d3ba8",
+      "templates": {
+        "direction_from": "Staff at the {entity} location take their direction from {intermediate} supervisors.",
+        "falls_to": "At the {entity} location, day-to-day coordination falls to the {intermediate} group.",
+        "intermediate_first": "{intermediate} looks after everything that leaves the {entity} location.",
+        "questions_go_to": "For the {entity} location, every scheduling question goes to the {intermediate} group first.",
+        "relies_on": "Our {entity} location relies on {intermediate} for night cover.",
+        "two_sentences": "The {entity} location changed hands last spring. Since then the {intermediate} group runs it."
+      }
+    },
+    "latency_allowance": {
+      "allowance": 1.5,
+      "load_1m_start_max": 3.0,
+      "load_5m_start_max": 4.0,
+      "source": "_followup-brief.md:66-72 (single-client query window)",
+      "window_1m_max": 4.5
+    },
+    "max_df": 40,
+    "max_df_principle": "max_df equals retrieval.candidates, the number of chunks one ranker returns: a term matching more of the asker's chunks than that cannot single out a document within one ranker's candidate pool, so it adds no lead. Fixed before any precheck, not tuned on outcomes.",
+    "max_terms": 6,
+    "order": {
+      "arms_per_build": {
+        "1": [
+          "control",
+          "treatment"
+        ],
+        "2": [
+          "treatment",
+          "control"
+        ],
+        "3": [
+          "control",
+          "treatment"
+        ]
+      },
+      "build_steps": [
+        "scripts.fresh_db",
+        "scripts.embedding_cache import",
+        "indexer.run",
+        "eval.failure_breakdown ranks",
+        "eval.retrieval --second-hop off",
+        "eval.retrieval --second-hop on"
+      ],
+      "builds": 3,
+      "then": [
+        "precheck (build 1)",
+        "paid runs per build",
+        "leak (build 1, worktree B)",
+        "latency",
+        "report"
+      ]
+    },
+    "slots": 3,
+    "spend": {
+      "planned_usd": {
+        "ab": 4.14,
+        "pr_gate": 0.69,
+        "total": 4.83
+      },
+      "worst_case_usd": {
+        "ab_with_every_repeat": 8.28,
+        "pr_gate_with_one_infra_rerun": 1.38,
+        "total": 9.66
+      }
+    },
+    "stopwords": "a an the and or of to in on at for by with from is are was were be been do does did what which who whom whose when where why how can could should would will may might must i we you they he she it our your their my me us this that these those there here as into about over under per each every all any some no not than then so if",
+    "tuning_note": "The extractor rules were drafted after reading the shown chunks of the 90 eval questions, which are also the test set. The rare-term filter keeps rare filler person names, so the second query is not filler-free."
+  },
+  "preregistration_sha256": "43852ef6607cf509fb8911b64e3d8db0f0c7abc80c54004d0ed713a912103764"
+}
