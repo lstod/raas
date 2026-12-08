@@ -9,14 +9,22 @@ gets a temp `RAAS_LOCK_DIR`, so no test touches the real `raas/runs/locks/`.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
+import subprocess
 import threading
+from pathlib import Path
 
+import psycopg
 import pytest
 
+from scripts import attrib_10x as attrib
 from scripts import loadgate
+from tests.eval_support import git_repo
 
+ROOT = Path(__file__).resolve().parents[1]
 QUIET = (1.0, 1.0, 1.0)
 
 
@@ -25,6 +33,34 @@ def lock_dir(tmp_path, monkeypatch):
     d = tmp_path / "locks"
     monkeypatch.setenv("RAAS_LOCK_DIR", str(d))
     return d
+
+
+def no_connect(monkeypatch):
+    def refuse(*a, **k):
+        raise AssertionError("a refused subcommand must not open a database connection")
+    monkeypatch.setattr(psycopg, "connect", refuse)
+
+
+class HarnessRepo:
+    """A temp repo shaped like raas (harness scripts, questions file, evidence path) with a bare origin."""
+
+    def __init__(self, tmp_path: Path):
+        files = {rel: (ROOT / rel).read_text() for rel in attrib.SCRIPT_RELS}
+        files[attrib.QUESTIONS_REL] = (ROOT / attrib.QUESTIONS_REL).read_text()
+        self.repo = git_repo(tmp_path, files)
+        self.origin = tmp_path / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
+        self.repo.git("remote", "add", "origin", str(self.origin))
+        self.ctx = attrib.Ctx(root=self.repo.path, questions_path=self.repo.path / attrib.QUESTIONS_REL,
+                              run_lock_path=tmp_path / "run.lock", lists_dir=tmp_path / "lists")
+
+    def prereg_and_tag(self, push: bool = True) -> str:
+        assert attrib.main(["prereg"], self.ctx) == 0
+        sha = self.repo.commit("prereg")
+        self.repo.git("tag", attrib.TAG)
+        if push:
+            self.repo.git("push", "-q", "origin", "main", attrib.TAG)
+        return sha
 
 
 class FakeClock:
@@ -392,3 +428,131 @@ def test_no_lock_held_while_waiting_for_gate(lock_dir, monkeypatch):
     assert inside and not window.exists()
     assert {n for n, _ in seen} == {"wait_for_gate", "wait_for_lanes", "sleep"}
     assert all(held is False for _, held in seen)
+
+
+# --- AC-1, AC-2: pre-registration and refusal --------------------------------------------------------
+def test_prereg_block_fields(tmp_path):
+    h = HarnessRepo(tmp_path)
+    assert attrib.main(["prereg"], h.ctx) == 0
+    data = json.loads(h.ctx.evidence_path.read_text())
+    assert sorted(data) == ["prereg_sha256", "preregistration"]
+    block = data["preregistration"]
+    assert data["prereg_sha256"] == hashlib.sha256(
+        json.dumps(block, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    assert len(block["cells"]) == 23 and set(block["cells"]) == set(attrib.ALL_CELLS)
+    assert len(block["timed_cells"]) == 12 and len(block["recall_only_cells"]) == 11
+    assert {c["kind"] for c in block["cells"].values()} == {"timed", "recall_only"}
+    assert set(block["settings"]) == {"S0", "X", "S1-200", "S1-400", "PF", "D", "D.X", "C", "C.X", "S0R", "S2",
+                                      "S3", "S4", "X3"}
+    assert block["settings"]["S2"]["copy"]["m"] == 32 and block["settings"]["S2"]["copy"]["ef_construction"] == 200
+    assert block["pf"] == {"depth": 400, "ef_search": 100, "cut": 40} and block["control"]["seed"] == 7
+    assert set(block["ablations"]) >= {"A1", "A2", "A3", "A4", "A5", "A6", "A7"}
+    assert block["qualifying_10x_settings"] == ["S0", "S1-200", "S1-400", "S2"]
+    assert set(block["bar"]["clauses"]) == {"gain10", "no_drop1", "hard", "p95", "leaks"}
+    assert block["spreads"]["spread1"] == 1 and block["spreads"]["source"] == ".tollpoint/eval-gate/spec.md:347"
+    lg = block["load_gate"]
+    assert lg["thresholds"]["start_max_1m"] == 3.0 and lg["thresholds"]["start_max_5m"] == 4.0
+    assert lg["allowances"]["query"] == 1.5 and "max_parallel_maintenance_workers" in lg["allowances"]["build"]
+    assert (lg["attempts"], lg["max_wait_s_per_window"], lg["total_wait_budget_s"]) == (5, 28800, 86400)
+    assert lg["exclusive_patterns"] == ["latency_recheck", "scripts.scale_run", "eval.retrieval10x"]
+    assert lg["locks"]["names"] == {"own": "q1-window", "waits_on": ["q2-heavy", "q7-heavy"]}
+    assert lg["locks"]["event"]["shape"] == ["ts", "lane", "event", "lock", "owner"]
+    assert "backoff" in " ".join(lg["locks"]["gated_sequence"]) and "ProcessLookupError" in lg["locks"]["liveness"]
+    assert lg["template_wait"]["poll_s"] == 30 and lg["template_wait"]["max_s"] == 7200
+    assert {"step1", "build", "grid", "step2", "timed_order"} <= set(block["work_order"])
+    assert {"R1", "R2", "R3", "fallback", "scoring", "timed", "recall_only"} <= set(block["protocol"])
+    assert "gold_recall_at_8" in block["metrics"] and "ann_overlap_at_40" in block["metrics"]
+    assert "IDF" in block["s3_rule"]["disclosure"] and "5%" in block["s3_rule"]["keep"]
+    assert {"none", "S1-N", "S2"} == set(block["shipping_rule"]) and "s2mig" in block["shipping_rule"]["S2"]
+    assert {"plan_cache_mode", "enable_indexscan", "hnsw.ef_search"} <= set(block["allowed_settings"])
+    assert block["tuning_set"]["statement"] == "The 90 eval questions were also the tuning set."
+    assert block["tuning_set"]["questions_sha256"] == hashlib.sha256(
+        (ROOT / "eval" / "questions.yaml").read_bytes()).hexdigest()
+    assert block["scratch_db_pattern"] == "^raas_q1_" and block["written_at"]
+
+
+def test_prereg_refuses_existing(tmp_path, capsys):
+    h = HarnessRepo(tmp_path)
+    assert attrib.main(["prereg"], h.ctx) == 0
+    before = h.ctx.evidence_path.read_bytes()
+    assert attrib.main(["prereg"], h.ctx) == 2
+    assert h.ctx.evidence_path.read_bytes() == before and "exists" in capsys.readouterr().err
+
+
+def test_measure_refuses_without_tag(tmp_path, monkeypatch, capsys):
+    no_connect(monkeypatch)
+    h = HarnessRepo(tmp_path)
+    assert attrib.main(["prereg"], h.ctx) == 0
+    h.repo.commit("prereg")
+
+    def refused(expect: str):
+        for cmd in attrib.MEASURING:
+            assert attrib.main([cmd], h.ctx) == 2, cmd
+            assert expect in capsys.readouterr().err, cmd
+
+    refused("tag missing locally")
+    h.repo.git("tag", attrib.TAG)
+    refused("not on origin")
+    h.repo.git("push", "-q", "origin", "main", attrib.TAG)
+    assert attrib.refusal(h.ctx) is None
+
+    # a tag that is not an ancestor of HEAD
+    h.repo.git("checkout", "-q", "-b", "side")
+    h.repo.commit("side")
+    h.repo.git("tag", "-f", attrib.TAG)
+    h.repo.git("push", "-q", "-f", "origin", attrib.TAG)
+    h.repo.git("checkout", "-q", "main")
+    refused("not an ancestor of HEAD")
+    h.repo.git("tag", "-f", attrib.TAG, "main")
+    refused("differs from the local tag")
+    h.repo.git("push", "-q", "-f", "origin", attrib.TAG)
+    assert attrib.refusal(h.ctx) is None
+
+    # an edited block in the working copy
+    original = h.ctx.evidence_path.read_text()
+    data = json.loads(original)
+    data["preregistration"]["bar"]["clauses"]["gain10"] = "R(C,10x) - R(S0,10x) >= 1"
+    h.ctx.evidence_path.write_text(json.dumps(data))
+    refused("preregistration differs")
+    h.ctx.evidence_path.write_text(original)
+
+    # a dirty harness script
+    script = h.repo.path / "scripts" / "loadgate.py"
+    script.write_text(script.read_text() + "\n# edit\n")
+    refused("uncommitted changes")
+    h.repo.git("checkout", "--", "scripts/loadgate.py")
+
+    # the file at the tag holds more than the pre-registration
+    data = json.loads(original)
+    data["runs"] = []
+    h.repo.commit("extra key", {attrib.EVIDENCE_REL: json.dumps(data)})
+    h.repo.git("tag", "-f", attrib.TAG)
+    h.repo.git("push", "-q", "-f", "origin", attrib.TAG)
+    refused("must hold exactly")
+
+
+def test_prereg_hash_and_references():
+    path = ROOT / attrib.EVIDENCE_REL
+    if not path.exists():
+        pytest.skip("docs/evidence/attrib-10x.json not committed yet")
+    data = json.loads(path.read_text())
+    block = data["preregistration"]
+    sha = hashlib.sha256(json.dumps(block, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                         .encode()).hexdigest()
+    assert data["prereg_sha256"] == sha
+    assert all(r["prereg_sha256"] == sha for r in data.get("runs", []))
+    assert all(w["prereg_sha256"] == sha for w in data.get("windows", []))
+
+
+def test_second_instance_refused(tmp_path, monkeypatch, capsys):
+    no_connect(monkeypatch)
+    h = HarnessRepo(tmp_path)
+    h.prereg_and_tag()
+    monkeypatch.setattr(attrib, "refusal", lambda ctx: None)
+    fd = os.open(h.ctx.run_lock_path, os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert attrib.main(["calibrate"], h.ctx) == 2
+        assert "already_running" in capsys.readouterr().err
+    finally:
+        os.close(fd)
