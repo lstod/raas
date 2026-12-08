@@ -676,6 +676,20 @@
    "git_sha": "9078b0d3156b2c3efa49f3c56747b5f97b55ae29",
    "script_sha256": "a097d8861ddfc6d9c988112e2eb5dbc984f685be91a637cf3e84b9e122053015",
    "prereg_sha256": "80e8efac632b5074d3c38911afac0a974fea1a6f891fa2628c7a47bc0555f61e"
+  },
+  {
+   "cmd": "report --ruling-check calibration",
+   "started_at": "2026-12-08T08:15:53+00:00",
+   "git_sha": "a6e5da9baab6c816fd3f4bce5c474649867a75c6",
+   "script_sha256": "8c822fb87c95c63535e6ab76b533ab360c64d6d48c41aa7abb0585ea26d94fa4",
+   "prereg_sha256": "80e8efac632b5074d3c38911afac0a974fea1a6f891fa2628c7a47bc0555f61e"
+  },
+  {
+   "cmd": "report --ruling-check npz_check",
+   "started_at": "2026-12-08T08:15:53+00:00",
+   "git_sha": "a6e5da9baab6c816fd3f4bce5c474649867a75c6",
+   "script_sha256": "8c822fb87c95c63535e6ab76b533ab360c64d6d48c41aa7abb0585ea26d94fa4",
+   "prereg_sha256": "80e8efac632b5074d3c38911afac0a974fea1a6f891fa2628c7a47bc0555f61e"
   }
  ],
  "statements": [
@@ -33267,7 +33281,7 @@
   "foreign_cpu_mean": 307.9,
   "exceeds_allowance": true,
   "allowance_query": 1.5,
-  "note": "recorded, never used; the pre-registered allowance is never raised",
+  "note": "Redone per the 2026-12-07 ruling with other lanes' heavy jobs stopped (load at open 2.64); still invalid (max 1m 4.70 > 4.5). Own load 2.06 exceeds the pre-registered 1.5 allowance: Q1's own load, including Postgres serving its queries, is larger than allowed for. The allowance was not raised; the cost was more invalid windows (10x/X.hybrid 5/5 invalid, unconfirmed), never a figure from a window above 4.5. foreign_cpu here and in every window includes the OrbStack VM that hosts Postgres (not matched by DOCKER_VM_MARKERS), so it overstates foreign load; it is report-only and never gated. Recorded, never used; accepted by gate-keeper f39dede7, 2026-12-08.",
   "status": "measured",
   "load_at_open_1m": 2.64,
   "load_max_1m": 4.7,
@@ -33347,7 +33361,8 @@
    "file_embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
    "index_embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
    "n_checked": 100,
-   "max_abs_diff": 0.0
+   "max_abs_diff": 0.0,
+   "note": "path rewritten to checkout-relative in commit 9078b0d after step1 ran at bd027f5 (no absolute home path in the public repo); sha256 and check result unchanged."
   },
   "10x": {
    "path": ".cache/embeddings-10x.npz",
@@ -33359,7 +33374,8 @@
    "file_embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
    "index_embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
    "n_checked": 100,
-   "max_abs_diff": 0.0
+   "max_abs_diff": 0.0,
+   "note": "path rewritten to checkout-relative in commit 9078b0d after step1 ran at bd027f5 (no absolute home path in the public repo); sha256 and check result unchanged."
   }
  },
  "provenance": {
@@ -271842,7 +271858,12 @@
      "S1-400": {
       "1x": 6,
       "10x": 2,
-      "contribution": -4
+      "contribution": -4,
+      "search_used": {
+       "1x": "exact_by_planner",
+       "10x": "hnsw"
+      },
+      "note": "1x figure is exact search, so this contribution (-4) mixes exact (1x) with HNSW (10x) and is not an HNSW-settings effect."
      },
      "S2": {
       "1x": 3,
@@ -272026,7 +272047,11 @@
    "S1-400.hybrid": {
     "1x": 14.33,
     "10x": 13.82,
-    "reference": "S0.hybrid"
+    "reference": "S0.hybrid",
+    "search_used": {
+     "1x": "exact_by_planner",
+     "10x": "hnsw"
+    }
    },
    "S2.hybrid": {
     "1x": -4.288,
@@ -272162,7 +272187,12 @@
     "1x": "first_pass",
     "10x": "first_pass"
    },
-   "ships": true
+   "ships": true,
+   "search_used": {
+    "1x": "exact_by_planner",
+    "10x": "hnsw"
+   },
+   "note": "1x clause values (no_drop1, hard 1x, p95 1x) are exact-search figures; the result rests on gain10 at 10x, where S1-400 used HNSW. Its p95 failure is from 1x only (10x 296.9 <= 311.4)."
   },
   "S2": {
    "result": "fail",
@@ -272357,7 +272387,7 @@
  },
  "decision": {
   "shipped": "none",
-  "reason": "no ship candidate passes the bar; S4 pass but are reported only, as a next step",
+  "reason": "no ship candidate passes the bar; report-only settings that pass (S4) are reported as a next step",
   "passing": [],
   "post_ship_check": null
  },
@@ -272401,7 +272431,8 @@
       "10x": 13.82,
       "reference": "S0.hybrid",
       "search_used": {
-       "1x": "exact_by_planner"
+       "1x": "exact_by_planner",
+       "10x": "hnsw"
       }
      },
      "S2.hybrid": {
@@ -272796,6 +272827,24 @@
    "recorded_at": "2026-12-08T07:53:56+00:00",
    "git_sha": "7059edf01f4baf937d03a9967f7eb808dc56e06b",
    "script_sha256": "0ed22c34d0c3a81968e04f49d6be36273f5742813a56353c22dcd031225abf3d"
+  },
+  {
+   "ref": "gate-keeper f39dede7, 2026-12-08",
+   "cell": null,
+   "check": "calibration",
+   "note": "Redone per the 2026-12-07 ruling with other lanes' heavy jobs stopped (load at open 2.64); still invalid (max 1m 4.70 > 4.5). Own load 2.06 exceeds the pre-registered 1.5 allowance: Q1's own load, including Postgres serving its queries, is larger than allowed for. The allowance was not raised; the cost was more invalid windows (10x/X.hybrid 5/5 invalid, unconfirmed), never a figure from a window above 4.5. foreign_cpu here and in every window includes the OrbStack VM that hosts Postgres (not matched by DOCKER_VM_MARKERS), so it overstates foreign load; it is report-only and never gated. Recorded, never used; accepted by gate-keeper f39dede7, 2026-12-08.",
+   "recorded_at": "2026-12-08T08:15:53+00:00",
+   "git_sha": "a6e5da9baab6c816fd3f4bce5c474649867a75c6",
+   "script_sha256": "8c822fb87c95c63535e6ab76b533ab360c64d6d48c41aa7abb0585ea26d94fa4"
+  },
+  {
+   "ref": "gate-keeper f39dede7, 2026-12-08",
+   "cell": null,
+   "check": "npz_check",
+   "note": "path rewritten to checkout-relative in commit 9078b0d after step1 ran at bd027f5 (no absolute home path in the public repo); sha256 and check result unchanged.",
+   "recorded_at": "2026-12-08T08:15:53+00:00",
+   "git_sha": "a6e5da9baab6c816fd3f4bce5c474649867a75c6",
+   "script_sha256": "8c822fb87c95c63535e6ab76b533ab360c64d6d48c41aa7abb0585ea26d94fa4"
   }
  ]
 }
