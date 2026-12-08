@@ -290,7 +290,8 @@ def test_separation_cli_runs_four_settings_on_one_connection_and_exits_1_naming_
         rows = setting_rows(recalled[(mode, k)])
         return {"mode": mode, "k": k, "n_questions": len(rows), "metrics": rmod.metrics(
             [{**r, "asker": "u001", "retrieved_doc_ids": [], "any_gold": False, "first_gold_rank": None,
-              "stale": False, "leaked_doc_ids": [], "ms": 1.0} for r in rows]), "questions": rows}
+              "stale": False, "leaked_doc_ids": [], "ms": 1.0} for r in rows]), "questions": rows,
+                "second_hop": False}
 
     monkeypatch.setattr(cmod.db, "connect", connect)
     monkeypatch.setattr(cmod.rmod, "evaluate", evaluate)
@@ -328,7 +329,8 @@ def test_separation_cli_exits_1_when_the_vector_ranker_used_a_generic_plan(
         rows = setting_rows(recalled[(mode, k)])
         return {"mode": mode, "k": k, "n_questions": len(rows), "metrics": rmod.metrics(
             [{**r, "asker": "u001", "retrieved_doc_ids": [], "any_gold": False, "first_gold_rank": None,
-              "stale": False, "leaked_doc_ids": [], "ms": 1.0} for r in rows]), "questions": rows}
+              "stale": False, "leaked_doc_ids": [], "ms": 1.0} for r in rows]), "questions": rows,
+                "second_hop": False}
 
     monkeypatch.setattr(cmod.db, "connect", connect)
     monkeypatch.setattr(cmod.rmod, "evaluate", evaluate)
@@ -380,3 +382,90 @@ def test_separation_end_to_end_records_a_forced_generic_plan(tmp_path, hash_quer
         assert generic > 0 and f"vector_generic_plans is {generic}" in capsys.readouterr().err
     finally:
         eval_support.drop_index("eval")
+
+
+# --- second hop stays opt-in (AC-15) --------------------------------------------------------------------------
+def second_hop_config(monkeypatch, enabled: bool) -> None:
+    from app import config
+
+    data = json.loads(json.dumps(config.load()))
+    data["retrieval"]["second_hop"]["enabled"] = enabled
+    monkeypatch.setattr(config, "load", lambda: data)
+
+
+@pytest.fixture
+def stub_hop(monkeypatch):
+    from app.second_hop import SecondHop
+
+    calls = []
+
+    def search(user_id, question, k=None, *, mode=None, conn=None, source_dir=None, enabled=None, **kw):
+        calls.append({"user_id": user_id, "k": k, "mode": mode, "enabled": enabled})
+        return SecondHop([Hit("ENG-00001#0", "ENG-00001", "E", "t", 1.0, None),
+                          Hit("FIN-00004#2", "FIN-00004", "F", "t", 1.0, None)], [], fired=True, added=["FIN-00004#2"])
+
+    monkeypatch.setattr(rmod.hop, "search", search)
+    return calls
+
+
+def test_second_hop_true_scores_the_merged_list(source, stub_search, stub_hop):
+    res = rmod.evaluate([QUESTIONS[0]], mode="keyword", k=8, conn=None, source=source, second_hop=True)
+    row = res["questions"][0]
+    assert res["second_hop"] is True and not stub_search
+    assert stub_hop == [{"user_id": "u001", "k": 8, "mode": "keyword", "enabled": True}]
+    assert row["retrieved_chunk_ids"] == ["ENG-00001#0", "FIN-00004#2"] and row["first_gold_rank"] == 2
+    assert row["fully_recalled"] is True and row["ms"] >= 0
+
+
+def test_second_hop_false_scores_search_permitted(source, stub_search, stub_hop, monkeypatch):
+    second_hop_config(monkeypatch, True)
+    res = rmod.evaluate([QUESTIONS[0]], mode="keyword", k=8, conn=None, source=source)
+    assert res["second_hop"] is False and stub_hop == [] and len(stub_search) == 1
+    assert res["questions"][0]["retrieved_chunk_ids"] == ["FIN-00002#0", "FIN-00004#1", "FIN-00004#2"]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_second_hop_cli_config_follows_the_flag_and_on_off_override_it(monkeypatch, enabled, tmp_path):
+    second_hop_config(monkeypatch, enabled)
+    assert rmod.second_hop_flag("config") is enabled
+    assert rmod.second_hop_flag("on") is True and rmod.second_hop_flag("off") is False
+    with pytest.raises(ValueError):
+        rmod.second_hop_flag("yes")
+    seen = []
+    monkeypatch.setattr(rmod, "run", lambda **kw: seen.append(kw["second_hop"]) or {
+        "mode": "hybrid", "k": 8, "second_hop": kw["second_hop"], "vector_generic_plans": 0,
+        "metrics": {"overall": {"recall_at_k": 1, "mrr": 1, "stale_rate": 0, "leak_rate": 0, "p95_ms": 1},
+                    "by_tier": {}}})
+    for argv in ([], ["--second-hop", "config"], ["--second-hop", "on"], ["--second-hop", "off"]):
+        assert rmod.main(argv) == 0
+    assert seen == [enabled, enabled, True, False]
+
+
+def test_second_hop_output_records_the_setting(source, stub_search, stub_hop, monkeypatch, tmp_path,
+                                               hash_query_embedder):
+    qfile = tmp_path / "questions.yaml"
+    qfile.write_text(yaml.safe_dump(QUESTIONS))
+    monkeypatch.setattr(rmod.db, "connect", _fake_connect)
+    monkeypatch.setattr(rmod, "vector_generic_plans", lambda conn: 0)
+    for flag, expected in (("on", True), ("off", False)):
+        out = tmp_path / f"r-{flag}.json"
+        assert rmod.main(["--database", "raas_x", "--source", str(source), "--questions", str(qfile), "--out", str(out),
+                          "--second-hop", flag]) == 0
+        assert json.loads(out.read_text())["second_hop"] is expected
+
+
+def test_second_hop_compare_retrieval_stays_first_hop_with_the_flag_on(source, stub_search, monkeypatch, tmp_path,
+                                                                       hash_query_embedder):
+    from eval import compare_retrieval as cmod
+
+    second_hop_config(monkeypatch, True)
+    monkeypatch.setattr(rmod.hop, "search", lambda *a, **kw: pytest.fail("compare_retrieval used the second hop"))
+    monkeypatch.setattr(cmod.db, "connect", _fake_connect)
+    monkeypatch.setattr(cmod.rmod, "vector_generic_plans", lambda conn: 0)
+    qfile = tmp_path / "questions.yaml"
+    qfile.write_text(yaml.safe_dump(QUESTIONS))
+    out = tmp_path / "cmp.json"
+    cmod.main(["--database", "raas_x", "--source", str(source), "--questions", str(qfile), "--out", str(out)])
+    settings = json.loads(out.read_text())["settings"]
+    assert set(settings) == set(cmod.SETTINGS) and stub_search
+    assert all(s["second_hop"] is False for s in settings.values())
