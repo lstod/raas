@@ -74,6 +74,17 @@ def test_attrib_row_matches_evidence():
     assert ("The exact-search latency at 10x (X.hybrid) could not be confirmed under the load gate, so exact "
             "search as the reference holds for recall but not for 10x latency.") in row
 
+    cal = ev["calibration"]
+    assert [r["cell"] for r in ev["rulings"] if r["check"] == "calibration"] == [None]
+    assert cal["note"] == next(r["note"] for r in ev["rulings"] if r["check"] == "calibration")
+    allowance = ev["preregistration"]["load_gate"]["thresholds"]["own_allowance_query"]
+    assert cal["exceeds_allowance"] and cal["own_load_1m"] > allowance == cal["allowance_query"]
+    x_windows = set(cells["10x/X.hybrid"]["window_ids"])
+    assert x_windows and all(not w["valid"] for w in ev["windows"] if w["id"] in x_windows)
+    assert (f"The load gate's own-load allowance ({allowance}) proved too small: calibration measured "
+            f"{cal['own_load_1m']:.2f}, so some timing windows were discarded and the 10x exact-search p95 stayed "
+            "unconfirmed. The allowance was not raised after seeing results.") in row
+
     assert a["shipped"] == ev["decision"]["shipped"] == "none"
     gains = [bar[s]["clauses"]["gain10"]["value"]["gain"] for s in ("S1-200", "S1-400", "S2")]
     assert all(bar[s]["result"] == "fail" and "gain10" in bar[s]["failing"] for s in ("S1-200", "S1-400", "S2"))
