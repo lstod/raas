@@ -2406,7 +2406,8 @@ def decide(bar_out: dict) -> dict:
                 "post_ship_check": None}
     report_pass = [c for c in REPORT_CANDIDATES if (bar_out.get(c) or {}).get("result") == "pass"]
     reason = "no ship candidate passes the bar" + (
-        f"; {', '.join(report_pass)} pass but are reported only, as a next step" if report_pass else "")
+        f"; report-only settings that pass ({', '.join(report_pass)}) are reported as a next step"
+        if report_pass else "")
     return {"shipped": "none", "reason": reason, "passing": passing, "post_ship_check": None}
 
 
@@ -3084,26 +3085,130 @@ def finalize_decision(dec: dict, post: dict | None) -> dict:
 
 
 EXACT_BY_PLANNER = "exact_by_planner"
+CELL_LESS_RULINGS = ("calibration", "npz_check")
+
+
+def search_used(data: dict, key: str) -> dict:
+    """Per scale, what served the vector ranker for a ruled cell's id: `exact_by_planner` where a plan_check
+    ruling covers that scale, `hnsw` where every question's plan used the index."""
+    cell_id = key.split("/", 1)[1]
+    ruled = {r.get("cell") for r in data.get("rulings") or [] if r.get("check") == "plan_check"}
+    out = {}
+    for s in SCALES:
+        pc = (((data.get("cells") or {}).get(f"{s}/{cell_id}")) or {}).get("plan_check") or {}
+        if f"{s}/{cell_id}" in ruled:
+            out[s] = EXACT_BY_PLANNER
+        elif pc.get("n_hnsw") and pc["n_hnsw"] == sum(pc.get(k) or 0 for k in ("n_hnsw", "n_no_vector_index",
+                                                                            "n_other")):
+            out[s] = "hnsw"
+    return out
+
+
+def _bar_ruling_note(b: dict, scale: str, other: str, setting: str, used: dict) -> str:
+    own = {"1x": "no_drop1, hard 1x, p95 1x", "10x": "gain10, hard 10x, p95 10x"}[scale]
+    other_only = {"1x": "gain10", "10x": "no_drop1"}[scale]
+    failing = b.get("failing") or []
+    note = f"{scale} clause values ({own}) are exact-search figures"
+    if b.get("result") == "fail" and other_only in failing and used.get(other) == "hnsw":
+        note += f"; the result rests on {other_only} at {other}, where {setting} used HNSW."
+    else:
+        note += "."
+    p = ((b.get("clauses") or {}).get("p95") or {}).get("value") or {}
+    o = p.get(other) or {}
+    if "p95" in failing and _num(o.get("candidate")) and _num(o.get("S0")) \
+            and o["candidate"] <= P95_FACTOR * o["S0"]:
+        note += (f" Its p95 failure is from {scale} only ({other} {o['candidate']:.1f} <= "
+                 f"{P95_FACTOR * o['S0']:.1f}).")
+    return note
 
 
 def annotate_plan_ruling(data: dict, key: str) -> None:
-    """Label a ruled cell's `answer` rows as exact search: its `settings_at_<scale>` row and its
-    `hnsw_settings` p95 counterfactual (per scale, since the other scale may have used HNSW)."""
+    """Label everywhere a ruled hybrid cell's figures appear as exact search at the ruled scale: its
+    `settings_at_<scale>` row, the `hnsw_settings` recall effect and p95 counterfactuals, and its bar entry."""
     scale, cell_id = key.split("/", 1)
     cell = parse_cell(cell_id)
+    if cell.mode != "hybrid" or cell.acloff:
+        return
+    other = next(s for s in SCALES if s != scale)
+    used = search_used(data, key)
     ans = data.get("answer") or {}
     for row in ans.get(f"settings_at_{scale}") or []:
-        if row.get("setting") == cell.setting and cell.mode == "hybrid" and not cell.acloff:
+        if row.get("setting") == cell.setting:
             row["search_used"] = EXACT_BY_PLANNER
     for row in ans.get("attribution_table") or []:
         cf = (row.get("p95_counterfactuals") or {}).get(cell_id) if row.get("row") == "hnsw_settings" else None
         if cf is not None:
-            cf.setdefault("search_used", {})[scale] = EXACT_BY_PLANNER
+            cf["search_used"] = dict(used)
+    att = data.get("attribution") or {}
+    for rec in att.get("recall") or []:
+        also = (rec.get("also") or {}).get(cell.setting) if rec.get("candidate") == "hnsw_settings" else None
+        if also is not None:
+            also["search_used"] = dict(used)
+            if used.get(other) == "hnsw":
+                also["note"] = (f"{scale} figure is exact search, so this contribution ({also.get('contribution')}) "
+                                f"mixes exact ({scale}) with HNSW ({other}) and is not an HNSW-settings effect.")
+    cf = (att.get("p95_counterfactuals") or {}).get(cell_id)
+    if cf is not None:
+        cf["search_used"] = dict(used)
+    b = (data.get("bar") or {}).get(cell.setting)
+    if b is not None:
+        b["search_used"] = dict(used)
+        b["note"] = _bar_ruling_note(b, scale, other, cell.setting, used)
+
+
+def apply_rulings(data: dict) -> None:
+    """Write every recorded ruling's labels and notes into the evidence; idempotent."""
+    for r in data.get("rulings") or []:
+        if r.get("check") == "plan_check":
+            annotate_plan_ruling(data, r["cell"])
+        elif r.get("check") == "calibration":
+            data["calibration"]["note"] = r["note"]
+        elif r.get("check") == "npz_check":
+            for s in SCALES:
+                data["npz_check"][s]["note"] = r["note"]
+
+
+def annotate(ctx: Ctx, ev: Evidence, cmd: str) -> None:
+    """An annotation run, with no database: `decision.reason` regenerated from the recorded bar (the decision
+    itself must not move) and every ruling applied. Appends to `runs[]`."""
+    dec = ev.data.get("decision") or {}
+    fresh = finalize_decision(decide(ev.data.get("bar") or {}), dec.get("post_ship_check"))
+    if (fresh["shipped"], fresh["passing"]) != (dec.get("shipped"), dec.get("passing")):
+        raise Refused(f"refused: the recorded bar gives shipped {fresh['shipped']!r}, the evidence has "
+                      f"{dec.get('shipped')!r}; an annotation run never changes the decision")
+    record_run(ctx, ev, cmd)
+    dec["reason"] = fresh["reason"]
+    apply_rulings(ev.data)
+    ev.save()
+
+
+def _ruling_entry(ctx: Ctx, ref: str, cell: str | None, check: str, **fields) -> dict:
+    return {"ref": ref, "cell": cell, "check": check, **fields, "recorded_at": now_iso(),
+            "git_sha": head_sha(ctx.root), "script_sha256": script_sha(ctx.root)}
+
+
+def cell_less_ruling(ctx: Ctx, ev: Evidence, check: str, ref: str, note: str) -> dict:
+    """`report --ruling-check calibration|npz_check`: record a gate-keeper ruling whose `note` is written to
+    `calibration.note` or to each scale's `npz_check.note`."""
+    if check not in CELL_LESS_RULINGS:
+        raise Refused(f"refused: --ruling-check is one of {', '.join(CELL_LESS_RULINGS)}")
+    if not (ref and note):
+        raise Refused("refused: --ruling-check needs --ruling-ref and --note")
+    if check == "calibration" and not (ev.data.get("calibration") or {}).get("window_id"):
+        raise Refused("refused: no calibration recorded")
+    if check == "npz_check" and not all((ev.data.get("npz_check") or {}).get(s) for s in SCALES):
+        raise Refused("refused: npz_check is not recorded at both scales")
+    if any(r.get("check") == check for r in ev.data.get("rulings") or []):
+        raise Refused(f"refused: a {check} ruling is already recorded")
+    ev.data.setdefault("rulings", []).append(_ruling_entry(ctx, ref, None, check, note=note))
+    annotate(ctx, ev, f"report --ruling-check {check}")
+    ctx.say(f"{check} ruling recorded ({ref})")
+    return ev.data["rulings"][-1]
 
 
 def plan_ruling(ctx: Ctx, ev: Evidence, key: str, ref: str, finding: str, effect: str) -> dict:
     """`report --plan-ruling`: record a gate-keeper ruling that the planner served an HNSW-setting cell by exact
-    search. Appends to `rulings[]` and labels that cell and its `answer` rows; every other key is unchanged."""
+    search. Appends to `rulings[]` and `runs[]` and labels that cell and the rows its figures appear in."""
     cells = ev.data.get("cells") or {}
     if key not in cells:
         raise Refused(f"refused: no cell {key}")
@@ -3124,14 +3229,12 @@ def plan_ruling(ctx: Ctx, ev: Evidence, key: str, ref: str, finding: str, effect
     chunks = ((((ev.data.get("snapshot") or {}).get("before") or {}).get("databases") or {})
               .get(ctx.databases[scale]) or {}).get("chunks")
     overlap = (cells[key].get("ann") or {}).get("ann_overlap_at_40_mean")
-    entry = {"ref": ref, "cell": key, "check": "plan_check", "finding": finding, "effect": effect,
-             "recorded_at": now_iso(), "git_sha": head_sha(ctx.root), "script_sha256": script_sha(ctx.root)}
+    entry = _ruling_entry(ctx, ref, key, "plan_check", finding=finding, effect=effect)
     ev.data.setdefault("rulings", []).append(entry)
     cells[key]["search_used"] = EXACT_BY_PLANNER
     cells[key]["plan_note"] = (f"planner chose exact search at ef_search {cell.spec['ef_search']} on {chunks:,} "
                                f"chunks; overlap@40 = {overlap} is exact vs exact")
-    annotate_plan_ruling(ev.data, key)
-    ev.save()
+    annotate(ctx, ev, "report --plan-ruling")
     ctx.say(f"plan ruling recorded for {key} ({ref})")
     return entry
 
@@ -3147,9 +3250,7 @@ def report(ctx: Ctx, guard: Guard, ev: Evidence) -> dict:
     dec = finalize_decision(out["decision"], post)
     out["answer"]["shipped"] = dec["shipped"]
     ev.data.update(attribution=out["attribution"], bar=out["bar"], decision=dec, answer=out["answer"], complete=True)
-    for r in ev.data.get("rulings") or []:
-        if r.get("check") == "plan_check":
-            annotate_plan_ruling(ev.data, r["cell"])
+    apply_rulings(ev.data)
     ev.save()
     ctx.say(f"report: shipped {dec['shipped']} ({dec['reason']}); bar "
             + ", ".join(f"{c} {r}" for c, r in out["answer"]["bar_results"].items()))
@@ -3264,12 +3365,18 @@ def post_ship(ctx: Ctx, guard: Guard, ev: Evidence, args) -> None:
 def cmd_report(ctx: Ctx, args) -> int:
     if args.ruling and not args.post_ship:
         raise Refused("refused: --ruling goes with --post-ship")
-    if args.plan_ruling:
-        if args.post_ship or args.ruling:
-            raise Refused("refused: --plan-ruling goes alone (with --ruling-ref, --finding and --effect)")
+    modes = [m for m in ("plan_ruling", "ruling_check", "annotate") if getattr(args, m)]
+    if modes:
+        if len(modes) > 1 or args.post_ship or args.ruling:
+            raise Refused("refused: --plan-ruling, --ruling-check and --annotate each go alone")
         with single_process(ctx):
-            plan_ruling(ctx, Evidence.load(ctx.evidence_path), args.plan_ruling, args.ruling_ref, args.finding,
-                        args.effect)
+            ev = Evidence.load(ctx.evidence_path)
+            if args.plan_ruling:
+                plan_ruling(ctx, ev, args.plan_ruling, args.ruling_ref, args.finding, args.effect)
+            elif args.ruling_check:
+                cell_less_ruling(ctx, ev, args.ruling_check, args.ruling_ref, args.note)
+            else:
+                annotate(ctx, ev, "report --annotate")
         return 0
     with single_process(ctx):
         ev = Evidence.load(ctx.evidence_path)
@@ -3642,6 +3749,17 @@ def _v_cell_fields(v: VerifyView) -> str | None:
     return None
 
 
+EVIDENCE_MAX_BYTES = 5_000_000
+
+
+def _v_evidence_size(v: VerifyView) -> str | None:
+    size = os.path.getsize(v.ctx.evidence_path)
+    if size >= EVIDENCE_MAX_BYTES:
+        return f"{size:,} bytes, not under {EVIDENCE_MAX_BYTES:,}"
+    v.notes["evidence_size"] = f"{size:,} bytes"
+    return None
+
+
 VERIFY_CHECKS = [
     ("complete", _v_complete), ("cells", _v_cells), ("latency", _v_latency), ("generic_plans", _v_generic_plans),
     ("snapshot", _v_snapshot), ("statement_log", _v_statement_log), ("plan_check", _v_plan_check),
@@ -3649,6 +3767,7 @@ VERIFY_CHECKS = [
     ("embedded_texts", _v_embedded_texts), ("leaks", _v_leaks), ("bare_recall", _v_bare_recall),
     ("explain", _v_explain), ("load_gate", _v_load_gate), ("prereg", _v_prereg), ("shipped", _v_shipped),
     ("builds", _v_builds), ("near_duplicates", _v_near_duplicates), ("cell_fields", _v_cell_fields),
+    ("evidence_size", _v_evidence_size),
 ]
 
 
@@ -3738,6 +3857,9 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--plan-ruling", metavar="SCALE/CELL")
     rep.add_argument("--finding")
     rep.add_argument("--effect")
+    rep.add_argument("--ruling-check", choices=CELL_LESS_RULINGS)
+    rep.add_argument("--note")
+    rep.add_argument("--annotate", action="store_true")
     ver = sub.add_parser("verify")
     ver.add_argument("--files", metavar="BASE")
     clean = sub.add_parser("cleanup")

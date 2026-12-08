@@ -2025,7 +2025,9 @@ def test_decision_rule():
     assert attrib.decide(_bar_out(S2=("pass", 5)))["shipped"] == "S2"
     assert attrib.decide(_bar_out(S1_400=("undecided", 5), S2=("fail", 5)))["shipped"] == "none"
     only_s3 = attrib.decide(_bar_out(S3=("pass", 6)))
-    assert only_s3["shipped"] == "none" and "reported only" in only_s3["reason"]
+    assert only_s3["shipped"] == "none"
+    assert only_s3["reason"] == ("no ship candidate passes the bar; report-only settings that pass (S3) are "
+                                 "reported as a next step")
 
 
 def test_drives_p95_rule():
@@ -2379,6 +2381,7 @@ VIOLATIONS = [
     ("cell_fields", lambda d: d["cells"]["1x/S0.hybrid"].pop("ann")),
     ("cell_fields", lambda d: d["cells"]["10x/PF.vector"].pop("pf_underfilled")),
     ("cell_fields", lambda d: d["cells"]["1x/X.hybrid.acloff"].update(gold_not_openable=None)),
+    ("evidence_size", lambda d: d.update(padding="x" * attrib.EVIDENCE_MAX_BYTES)),
 ]
 
 
@@ -2419,22 +2422,40 @@ def ruled_base(verify_base):
 
     def untouched(d):
         d = json.loads(json.dumps(d))
-        d.pop("rulings", None)
-        d.pop("answer")
+        for k in ("rulings", "runs", "answer"):
+            d.pop(k, None)
         for k in ("search_used", "plan_note"):
             d["cells"][RULED].pop(k, None)
+        also = next(r for r in d["attribution"]["recall"] if r["candidate"] == "hnsw_settings")["also"]["S1-400"]
+        for entry in (also, d["attribution"]["p95_counterfactuals"]["S1-400.hybrid"], d["bar"]["S1-400"]):
+            entry.pop("search_used", None)
+            entry.pop("note", None)
         return d
     assert untouched(after) == untouched(data)
     assert [{k: r[k] for k in ("ref", "cell", "check", "finding", "effect")} for r in after["rulings"]] == [
         {"ref": "gate-keeper test", "cell": RULED, "check": "plan_check", "finding": "f", "effect": "e"}]
+    assert after["runs"][:-1] == data["runs"]
+    assert set(after["runs"][-1]) == {"cmd", "started_at", "git_sha", "script_sha256", "prereg_sha256"}
+    assert after["runs"][-1]["cmd"] == "report --plan-ruling"
     assert after["cells"][RULED]["search_used"] == "exact_by_planner"
     assert after["cells"][RULED]["plan_note"].startswith("planner chose exact search at ef_search 400 on ")
     row = next(r for r in after["answer"]["settings_at_1x"] if r["setting"] == "S1-400")
     assert row["search_used"] == "exact_by_planner"
     assert all("search_used" not in r for r in after["answer"]["settings_at_1x"] if r["setting"] != "S1-400")
     assert all("search_used" not in r for r in after["answer"]["settings_at_10x"])
+    per_scale = {"1x": "exact_by_planner", "10x": "hnsw"}
     hnsw = next(r for r in after["answer"]["attribution_table"] if r["row"] == "hnsw_settings")
-    assert hnsw["p95_counterfactuals"]["S1-400.hybrid"]["search_used"] == {"1x": "exact_by_planner"}
+    assert hnsw["p95_counterfactuals"]["S1-400.hybrid"]["search_used"] == per_scale
+    also = next(r for r in after["attribution"]["recall"] if r["candidate"] == "hnsw_settings")["also"]["S1-400"]
+    assert also["search_used"] == per_scale
+    assert also["note"] == (f"1x figure is exact search, so this contribution ({also['contribution']}) mixes exact "
+                            "(1x) with HNSW (10x) and is not an HNSW-settings effect.")
+    assert after["attribution"]["p95_counterfactuals"]["S1-400.hybrid"]["search_used"] == per_scale
+    bar = after["bar"]["S1-400"]
+    assert bar["search_used"] == per_scale
+    assert bar["note"].startswith("1x clause values (no_drop1, hard 1x, p95 1x) are exact-search figures")
+    assert {k: bar[k] for k in ("result", "failing")} == {k: data["bar"]["S1-400"][k] for k in ("result", "failing")}
+    assert "search_used" not in after["bar"]["S1-200"]
     return ctx, after
 
 
@@ -2475,6 +2496,60 @@ def test_plan_ruling_refuses_a_plan_that_is_not_uniformly_exact(verify_base, cap
                        ctx) == 2
     assert "not uniformly exact" in capsys.readouterr().err
     assert json.loads(ctx.evidence_path.read_text()) == data
+
+
+def _report(ctx, *argv) -> int:
+    import dataclasses
+    import io
+
+    return attrib.main(["report", *argv], dataclasses.replace(ctx, out=io.StringIO()))
+
+
+def test_annotate_records_a_run_and_rewrites_only_the_reason(verify_base):
+    ctx, base = verify_base
+    data = json.loads(json.dumps(base))
+    data["decision"]["reason"] = "stale wording"
+    ctx.evidence_path.write_text(json.dumps(data))
+    assert _report(ctx, "--annotate") == 0
+    after = json.loads(ctx.evidence_path.read_text())
+    assert after["decision"]["reason"] == attrib.decide(data["bar"])["reason"]
+    assert after["runs"][:-1] == data["runs"]
+    run = after["runs"][-1]
+    assert set(run) == {"cmd", "started_at", "git_sha", "script_sha256", "prereg_sha256"}
+    assert (run["cmd"], run["prereg_sha256"]) == ("report --annotate", data["prereg_sha256"])
+    for d in (after, data):
+        d.pop("runs")
+        d["decision"].pop("reason")
+    assert after == data
+
+
+def test_annotate_refuses_when_the_bar_gives_another_decision(verify_base, capsys):
+    ctx, base = verify_base
+    data = json.loads(json.dumps(base))
+    data["decision"]["shipped"] = "S2"
+    ctx.evidence_path.write_text(json.dumps(data))
+    assert _report(ctx, "--annotate") == 2
+    assert "never changes the decision" in capsys.readouterr().err
+    assert json.loads(ctx.evidence_path.read_text()) == data
+
+
+def test_cell_less_rulings_write_their_notes(verify_base):
+    ctx, base = verify_base
+    data = json.loads(json.dumps(base))
+    data.setdefault("npz_check", {s: {"path": f".cache/{s}.npz", "passed": True} for s in attrib.SCALES})
+    ctx.evidence_path.write_text(json.dumps(data))
+    assert _report(ctx, "--ruling-check", "calibration", "--ruling-ref", "gk", "--note", "cal note") == 0
+    assert _report(ctx, "--ruling-check", "npz_check", "--ruling-ref", "gk", "--note", "npz note") == 0
+    assert _report(ctx, "--ruling-check", "npz_check", "--ruling-ref", "gk", "--note", "again") == 2
+    after = json.loads(ctx.evidence_path.read_text())
+    assert [(r["cell"], r["check"], r["note"]) for r in after["rulings"]] == [
+        (None, "calibration", "cal note"), (None, "npz_check", "npz note")]
+    assert after["calibration"]["note"] == "cal note"
+    assert all(after["npz_check"][s]["note"] == "npz note" for s in attrib.SCALES)
+    assert [r["cmd"] for r in after["runs"][len(data["runs"]):]] == [
+        "report --ruling-check calibration", "report --ruling-check npz_check"]
+    code, out = run_verify(ctx, after)
+    assert code == 0, out
 
 
 def test_verify_files_allowed_list(tmp_path):
