@@ -48,6 +48,12 @@ def biz_db(agent_db_url: str, directory_source, directory_data: dict) -> str:
     from biz import seed
 
     seed.seed(agent_db_url, seed=7, scale=1, directory=directory_data)
+    with db.connect(agent_db_url, vector=False, autocommit=True) as conn:
+        for table in seed.TABLE_ORDER:
+            conn.execute(f"ANALYZE biz.{table}")
+        unanalysed = conn.execute(
+            "SELECT relname FROM pg_stat_user_tables WHERE schemaname = 'biz' AND last_analyze IS NULL").fetchall()
+    assert unanalysed == [], unanalysed
     return agent_db_url
 
 
