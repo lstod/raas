@@ -48,7 +48,7 @@
           "6. answered, every fact shown -> citation_stripped_or_truncated if stop_reason is max_tokens; else partial_answer if the answer holds an alternate of at least one but not every fact set; else undetermined (wrong_or_unsupported_value)"
         ]
       },
-      "git_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
+      "git_sha": "240d0962cce30cb92b03b9268c8b1359106e3ef5",
       "inputs": {
         "ranks_by_run": {
           "q2ab-control-b1": {
@@ -8639,7 +8639,7 @@
           "6. answered, every fact shown -> citation_stripped_or_truncated if stop_reason is max_tokens; else partial_answer if the answer holds an alternate of at least one but not every fact set; else undetermined (wrong_or_unsupported_value)"
         ]
       },
-      "git_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
+      "git_sha": "240d0962cce30cb92b03b9268c8b1359106e3ef5",
       "inputs": {
         "ranks_by_run": {
           "q2ab-treatment-b1": {
@@ -18068,6 +18068,8 @@
     "prereg_block_sha256": "43852ef6607cf509fb8911b64e3d8db0f0c7abc80c54004d0ed713a912103764",
     "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5"
   },
+  "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
+  "prereg_tag": "q2-prereg",
   "preregistration": {
     "all_staff_asker": "u037",
     "bar": {
@@ -18270,7 +18272,7 @@
     "tuning_note": "The extractor rules were drafted after reading the shown chunks of the 90 eval questions, which are also the test set. The rare-term filter keeps rare filler person names, so the second query is not filler-free."
   },
   "preregistration_sha256": "43852ef6607cf509fb8911b64e3d8db0f0c7abc80c54004d0ed713a912103764",
-  "reported_at": "2026-12-08T05:35:38+00:00",
+  "reported_at": "2026-12-08T05:41:22+00:00",
   "reported_metrics": {
     "C": {
       "citation_precision": 0.95696,
