@@ -2,6 +2,8 @@
 
     python -m scripts.second_hop_ab coord [--check] --step NAME -- CMD...
     python -m scripts.second_hop_ab preregister --commit-a SHA --commit-b SHA [--source DIR]
+    python -m scripts.second_hop_ab coord --step build-N -- python -m scripts.second_hop_ab build N
+    python -m scripts.second_hop_ab coord --step precheck -- python -m scripts.second_hop_ab precheck
 
 `coord` runs one heavy step under the cross-lane lock convention: locks are directories under
 `<dir of the git common dir>/runs/locks` (`RAAS_LOCK_DIR` overrides), created with `mkdir` and holding
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -400,6 +403,305 @@ def require_prereg(repo: Path | None = None, evidence: Path | None = None) -> Pr
     return state
 
 
+class Refused(Exception):
+    """A subcommand's precondition failed; `main` prints it and exits 2."""
+
+
+def _gate(evidence: Path | None, *, in_coord: bool) -> tuple[PreregState, dict]:
+    if in_coord:
+        reason = require_coord()
+        if reason:
+            raise Refused(reason)
+    state = prereg_state(evidence=evidence)
+    if state.error:
+        raise Refused(state.error)
+    return state, read_evidence(evidence)
+
+
+# --- build N --------------------------------------------------------------------------------------------------
+RUNS_DIR_REL = "runs/q2ab"
+WORK_ROOT = config.ROOT
+
+
+def database_name(url: str | None) -> str:
+    return urlsplit(url).path.lstrip("/") if url else ""
+
+
+def ranks_rel(n: int) -> str:
+    return f"{RUNS_DIR_REL}/ranks-b{n}.json"
+
+
+def retrieval_rel(n: int, flag: str) -> str:
+    return f"{RUNS_DIR_REL}/retrieval-b{n}-{flag}.json"
+
+
+def counted_runs(data: dict, build: int | None = None) -> list[dict]:
+    return [r for r in data.get("runs") or [] if r.get("counted") and (build is None or r["build"] == build)]
+
+
+def build_steps(n: int, source: str) -> list[list[str]]:
+    py = sys.executable
+    return [
+        [py, "-m", "scripts.fresh_db"],
+        [py, "-m", "scripts.embedding_cache", "import"],
+        [py, "-m", "indexer.run", "--source", source],
+        [py, "-m", "eval.failure_breakdown", "ranks", "--database", DATABASE, "--source", source,
+         "--out", str(WORK_ROOT / ranks_rel(n))],
+        [py, "-m", "eval.retrieval", "--second-hop", "off", "--database", DATABASE, "--source", source,
+         "--out", str(WORK_ROOT / retrieval_rel(n, "off"))],
+        [py, "-m", "eval.retrieval", "--second-hop", "on", "--database", DATABASE, "--source", source,
+         "--out", str(WORK_ROOT / retrieval_rel(n, "on"))],
+    ]
+
+
+def build_order_error(data: dict, n: int) -> str | None:
+    builds = data.get("builds") or []
+    if n not in range(1, N_BUILDS + 1):
+        return f"build must be 1..{N_BUILDS}"
+    if any(r["build"] == n for r in data.get("runs") or []):
+        return f"build {n} already has paid records"
+    if n not in (len(builds), len(builds) + 1):
+        return f"build {n} is out of order: {len(builds)} build(s) recorded"
+    if n > 1:
+        if not (data.get("precheck") or {}).get("passed"):
+            return "the precheck has not passed"
+        done = {r["arm"] for r in counted_runs(data, n - 1)}
+        if done != {"control", "treatment"}:
+            return f"build {n - 1} lacks a counted control and treatment run"
+    if data.get("result") == "fail":
+        return "the A/B has already failed"
+    return None
+
+
+def retrieval_summary(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    o = data["metrics"]["overall"]
+    return {"path": str(path.relative_to(WORK_ROOT)) if path.is_relative_to(WORK_ROOT) else str(path),
+            "second_hop": data.get("second_hop"), "leak_rate": o["leak_rate"], "fully_recalled": o["fully_recalled"],
+            "recall_at_k": o["recall_at_k"], "mrr": o["mrr"], "vector_generic_plans": data.get("vector_generic_plans")}
+
+
+def _run(cmd: list[str], env: dict) -> int:
+    return subprocess.run(cmd, env=env, cwd=config.ROOT).returncode
+
+
+def _chunk_count(url: str) -> int:
+    from app import db
+
+    with db.connect(url) as conn:
+        return int(conn.execute("SELECT count(*) FROM chunks").fetchone()[0])
+
+
+def build(n: int, *, evidence: Path | None = None, runner: Callable[[list[str], dict], int] | None = None,
+          chunk_count: Callable[[str], int] | None = None) -> int:
+    url = os.environ.get("DATABASE_URL")
+    if database_name(url) != DATABASE:
+        raise Refused(f"DATABASE_URL must name {DATABASE} (fresh_db drops what it names), got "
+                      f"{database_name(url) or 'nothing'!r}")
+    state, data = _gate(evidence, in_coord=True)
+    reason = build_order_error(data, n)
+    if reason:
+        raise Refused(reason)
+    from eval.common import require_source
+
+    source = str(require_source(None))
+    env = {**os.environ, "DATABASE_URL": url, "RAAS_SOURCE_DIR": source}
+    for cmd in build_steps(n, source):
+        code = (runner or _run)(cmd, env)
+        if code != 0:
+            print(f"build {n}: {' '.join(cmd[1:4])} exited {code}", file=sys.stderr)
+            return code
+    record = {
+        "n": n, "built_at": now(), "prereg_sha": state.tag_sha, "prereg_block_sha256": state.block_sha256,
+        "chunks": (chunk_count or _chunk_count)(url), "ranks_path": ranks_rel(n),
+        "retrieval": {flag: retrieval_summary(WORK_ROOT / retrieval_rel(n, flag)) for flag in ("off", "on")},
+        "changed_input_rows": [],
+    }
+    data = read_evidence(evidence)
+    data["builds"] = [b for b in data.get("builds") or [] if b["n"] != n] + [record]
+    write_evidence(data, evidence)
+    print(json.dumps({"build": n, "chunks": record["chunks"]}))
+    return 0
+
+
+# --- precheck -------------------------------------------------------------------------------------------------
+EPS = 1e-9
+
+
+def gate_retrieval_rules(off: dict, on: dict, gate_yaml: Path | None = None) -> list[dict]:
+    """The `input: retrieval` regression rules of eval/gate.yaml, flag off as base and flag on as candidate."""
+    from eval import gate
+
+    rules = yaml.safe_load((gate_yaml or config.ROOT / "eval" / "gate.yaml").read_text(encoding="utf-8"))
+    out = []
+    for r in rules.get("regression") or []:
+        if r.get("input") != "retrieval":
+            continue
+        base, cand, n = gate.get_path(off, r["path"]), gate.get_path(on, r["path"]), gate.get_path(on, r["n_path"])
+        tol = gate._tolerance("one_question", n, None)
+        ok = None not in (base, cand, tol) and (
+            float(cand) >= float(base) - tol - EPS if r["direction"] == "drop" else float(cand) <= float(base) + tol + EPS)
+        out.append({"name": r["name"], "path": r["path"], "base_off": base, "candidate_on": cand, "n": n,
+                    "tolerance": tol, "pass": bool(ok)})
+    return out
+
+
+def normal_recall_lost(off: dict, on: dict) -> list[str]:
+    """Normal-tier questions fully recalled with the flag off that are not with it on."""
+    on_rows = {r["question_id"]: r for r in on["questions"]}
+    return sorted(r["question_id"] for r in off["questions"]
+                  if r.get("tier") == "normal" and r["fully_recalled"] and not on_rows[r["question_id"]]["fully_recalled"])
+
+
+def precheck_checks(off: dict, on: dict, gate_yaml: Path | None = None) -> dict:
+    o_off, o_on = off["metrics"]["overall"], on["metrics"]["overall"]
+    lost = normal_recall_lost(off, on)
+    rules = gate_retrieval_rules(off, on, gate_yaml)
+    gain = o_on["fully_recalled"] - o_off["fully_recalled"]
+    checks = {
+        "leak_rate_zero": {"off": o_off["leak_rate"], "on": o_on["leak_rate"],
+                           "pass": o_off["leak_rate"] == 0 and o_on["leak_rate"] == 0},
+        "fully_recalled_gain": {"off": o_off["fully_recalled"], "on": o_on["fully_recalled"], "gain": gain,
+                                "min": BAR["precheck"]["fully_recalled_on_minus_off_min"],
+                                "pass": gain >= BAR["precheck"]["fully_recalled_on_minus_off_min"]},
+        "normal_recall_lost": {"questions": lost, "pass": not lost},
+        "gate_retrieval_rules": {"failed": [r["name"] for r in rules if not r["pass"]],
+                                 "pass": bool(rules) and all(r["pass"] for r in rules)},
+    }
+    failed = [name for name, c in checks.items() if not c["pass"]]
+    return {"checks": checks, "gate_retrieval_rules": rules, "passed": not failed, "failed_checks": failed}
+
+
+def _names_intermediate(term: str, intermediate: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(intermediate.casefold())}(?![\w-])", term.casefold()) is not None
+
+
+def _filter_and_cap(conn, asker: str, terms: list[str], extra: list[str], *, max_df: int, max_terms: int,
+                    df: Callable) -> tuple[list[str], dict]:
+    counts = df(conn, asker, list(dict.fromkeys([*terms, *extra])), max_df=max_df, exclude_superseded=True) \
+        if terms or extra else {}
+    return [t for t in terms if counts[t] <= max_df][:max_terms], counts
+
+
+def heldout_metrics(records: list[dict], conn, asker: str, *, max_df: int, max_terms: int,
+                    df: Callable | None = None) -> dict:
+    """The held-out extractor check over generated docs and their controls (spec §4, AC-25)."""
+    from indexer.chunking import chunk_document
+
+    df = df or hop.count_df
+    pairs, controls_fired = [], 0
+    for r in records:
+        doc_terms = hop.extract(r["question"], [{"text": c} for c in chunk_document(r["doc_text"])])
+        kept, counts = _filter_and_cap(conn, asker, doc_terms, [r["intermediate"]], max_df=max_df,
+                                       max_terms=max_terms, df=df)
+        ctrl_terms = hop.extract(r["question"], [{"text": c} for c in chunk_document(r["control_text"])])
+        ctrl_kept, _ = _filter_and_cap(conn, asker, ctrl_terms, [], max_df=max_df, max_terms=max_terms, df=df)
+        controls_fired += bool(ctrl_kept)
+        pairs.append({
+            "pair_id": r["pair_id"], "template_id": r["template_id"],
+            "intermediate_extracted": any(_names_intermediate(t, r["intermediate"]) for t in doc_terms),
+            "intermediate_kept": any(_names_intermediate(t, r["intermediate"]) for t in kept),
+            "n_terms": len(doc_terms), "n_kept": len(kept),
+            "surviving_non_intermediate": sum(not _names_intermediate(t, r["intermediate"]) for t in kept),
+            "intermediate_df": counts.get(r["intermediate"]),
+            "control_n_kept": len(ctrl_kept),
+        })
+    n = len(pairs)
+    df_max = max((p["intermediate_df"] or 0 for p in pairs), default=0)
+    if df_max == 0:
+        note = (f"Held-out intermediates have df 0 (max {df_max}) among the all-staff asker's chunks on build 1, so "
+                "the max_df filter removes none of them; the kept-after-filter rate measures only loss to the "
+                "max_terms cap")
+    else:
+        note = (f"Held-out intermediates reach df {df_max} among the all-staff asker's chunks on build 1, which is "
+                f"{'<=' if df_max <= max_df else '>'} max_df {max_df}; the kept-after-filter rate measures loss to "
+                f"the filter{' (none)' if df_max <= max_df else ''} and to the max_terms cap")
+    return {
+        "n_pairs": n,
+        "intermediate_extracted_rate": sum(p["intermediate_extracted"] for p in pairs) / n if n else None,
+        "intermediate_kept_rate": sum(p["intermediate_kept"] for p in pairs) / n if n else None,
+        "mean_surviving_non_intermediate": sum(p["surviving_non_intermediate"] for p in pairs) / n if n else None,
+        "control_fire_rate": controls_fired / n if n else None,
+        "intermediate_df_max": df_max,
+        "note": note,
+        "per_template": {t: {"n": sum(p["template_id"] == t for p in pairs),
+                             "extracted": sum(p["intermediate_extracted"] for p in pairs if p["template_id"] == t)}
+                         for t in sorted({p["template_id"] for p in pairs})},
+        "pairs": pairs,
+    }
+
+
+def bridge_intermediates() -> dict[str, str]:
+    """question id -> the planted intermediate of each bridge question."""
+    from corpus import plants
+
+    bridges = [q for q in plants.QUESTIONS if q.bridge_entity]
+    return {q.qid: inter for q, inter in zip(bridges, plants.INTERMEDIATES)}
+
+
+def eval_set_extraction(questions: list[dict], conn, source: str, *, max_df: int, max_terms: int,
+                        search: Callable | None = None, df: Callable | None = None) -> dict:
+    """For the bridge questions: is the intermediate extracted from the first hop's top doc, and kept?"""
+    from app import retrieval
+
+    search = search or retrieval._search_checked
+    df = df or hop.count_df
+    inter = bridge_intermediates()
+    rows = []
+    for q in questions:
+        if q.get("hard_kind") != "bridge":
+            continue
+        kept_hits, _ = search(q["asker"], q["question"], conn=conn, source_dir=source)
+        top = kept_hits[0].doc_id if kept_hits else None
+        terms = hop.extract(q["question"], [h for h in kept_hits if h.doc_id == top])
+        kept, _ = _filter_and_cap(conn, q["asker"], terms, [], max_df=max_df, max_terms=max_terms, df=df)
+        rows.append({"question_id": q["id"], "intermediate": inter.get(q["id"]), "top_doc": top,
+                     "extracted": any(_names_intermediate(t, inter.get(q["id"], "\0")) for t in terms),
+                     "kept": any(_names_intermediate(t, inter.get(q["id"], "\0")) for t in kept),
+                     "n_terms": len(terms), "n_kept": len(kept)})
+    n = len(rows)
+    return {"n": n, "extracted_rate": sum(r["extracted"] for r in rows) / n if n else None,
+            "kept_rate": sum(r["kept"] for r in rows) / n if n else None, "questions": rows}
+
+
+def precheck(*, evidence: Path | None = None, conn=None, source: str | None = None,
+             questions: list[dict] | None = None) -> int:
+    state, data = _gate(evidence, in_coord=True)
+    builds = {b["n"]: b for b in data.get("builds") or []}
+    if 1 not in builds or len(builds) != 1:
+        raise Refused("the precheck runs on build 1 only, before any other build")
+    if data.get("runs"):
+        raise Refused("paid records exist; the precheck comes before any paid run")
+    off = json.loads((WORK_ROOT / builds[1]["retrieval"]["off"]["path"]).read_text(encoding="utf-8"))
+    on = json.loads((WORK_ROOT / builds[1]["retrieval"]["on"]["path"]).read_text(encoding="utf-8"))
+    result = {"prereg_sha": state.tag_sha, "prereg_block_sha256": state.block_sha256, "at": now(),
+              **precheck_checks(off, on)}
+    block = data["preregistration"]
+    from app import db
+    from eval.common import load_questions, require_source
+
+    source = source or str(require_source(None))
+    own = conn is None
+    if own and database_name(config.database_url()) != DATABASE:
+        raise Refused(f"DATABASE_URL must name {DATABASE}, the build the precheck measures")
+    conn = db.connect() if own else conn
+    try:
+        result["heldout"] = heldout_metrics(hb.generate(), conn, block["all_staff_asker"], max_df=block["max_df"],
+                                            max_terms=block["max_terms"])
+        result["eval_set_extraction"] = eval_set_extraction(questions or load_questions(None), conn, source,
+                                                            max_df=block["max_df"], max_terms=block["max_terms"])
+    finally:
+        if own:
+            conn.close()
+    data = read_evidence(evidence)
+    data["precheck"] = result
+    if not result["passed"]:
+        data["result"], data["failed_at"] = "fail", "precheck"
+    write_evidence(data, evidence)
+    print(json.dumps({"passed": result["passed"], "failed_checks": result["failed_checks"]}))
+    return 0
+
+
 # --- CLI ------------------------------------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m scripts.second_hop_ab", description=__doc__.split("\n\n")[0])
@@ -412,12 +714,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--commit-a", required=True)
     p.add_argument("--commit-b", required=True)
     p.add_argument("--source", default=None, help="source dir (default RAAS_SOURCE_DIR, else source.dir)")
+    b = sub.add_parser("build", help="rebuild raas_q2ab and measure it (inside coord)")
+    b.add_argument("n", type=int)
+    sub.add_parser("precheck", help="the free precheck on build 1 (inside coord)")
     args = ap.parse_args(argv)
     if args.command == "coord":
         cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
         return coord(args.step, cmd, check=args.check)
     if args.command == "preregister":
         return preregister(args.commit_a, args.commit_b, source_dir=args.source)
+    try:
+        if args.command == "build":
+            return build(args.n)
+        if args.command == "precheck":
+            return precheck()
+    except Refused as exc:
+        print(f"{args.command}: refusing: {exc}", file=sys.stderr)
+        return 2
     return 2
 
 

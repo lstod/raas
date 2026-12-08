@@ -347,3 +347,328 @@ def test_prereg_state_refuses_a_local_tag_that_moved(ab_repo):
     git(ab_repo["repo"], "commit", "-q", "--allow-empty", "-m", "later")
     git(ab_repo["repo"], "tag", "-f", "-a", ab.PREREG_TAG, "-m", "moved")
     assert "differs from origin" in ab.prereg_state(ab_repo["repo"], ab_repo["evidence"]).error
+
+
+# --- build N and precheck (T12) -------------------------------------------------------------------------------
+Q2AB_URL = "postgresql://postgres:postgres@localhost:5435/raas_q2ab"
+BLOCK = {"max_df": 40, "max_terms": 6, "slots": 3, "all_staff_asker": "u099"}
+
+
+@pytest.fixture
+def stage(tmp_path, monkeypatch) -> dict:
+    """An evidence file with a block, a tag that checks out, coord's env, and runs/ under tmp."""
+    evidence = tmp_path / "second-hop-ab.json"
+    evidence.write_text(json.dumps({"preregistration": BLOCK, "preregistration_sha256": "b" * 64}))
+    monkeypatch.setattr(ab, "EVIDENCE", evidence)
+    monkeypatch.setattr(ab, "WORK_ROOT", tmp_path)
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState("a" * 40, "b" * 64))
+    monkeypatch.setenv(ab.COORD_ENV, "test")
+    monkeypatch.setenv("DATABASE_URL", Q2AB_URL)
+    source = tmp_path / "source"
+    make_source(source, **eval_support.MINI_SOURCE)
+    monkeypatch.setenv("RAAS_SOURCE_DIR", str(source))
+    return {"evidence": evidence, "root": tmp_path, "source": source}
+
+
+def evidence_of(stage) -> dict:
+    return json.loads(stage["evidence"].read_text())
+
+
+def set_evidence(stage, **fields) -> None:
+    data = evidence_of(stage)
+    data.update(fields)
+    stage["evidence"].write_text(json.dumps(data))
+
+
+def rq(qid, tier, fully, *, leak=False):
+    return {"question_id": qid, "tier": tier, "fully_recalled": fully, "leaked_doc_ids": ["X"] if leak else []}
+
+
+def retrieval_json(rows, *, flag="off", recall=None, hard_recall=None, mrr=0.5, leak_rate=0.0, n=20, n_hard=10):
+    fully = sum(r["fully_recalled"] for r in rows)
+    return {"second_hop": flag == "on", "vector_generic_plans": 0, "questions": rows,
+            "metrics": {"overall": {"leak_rate": leak_rate, "fully_recalled": fully,
+                                    "recall_at_k": fully / n if recall is None else recall, "mrr": mrr,
+                                    "n_answerable": n},
+                        "by_tier": {"hard": {"recall_at_k": 0.5 if hard_recall is None else hard_recall,
+                                             "n_answerable": n_hard}}}}
+
+
+def base_pair():
+    off_rows = [rq(f"n{i}", "normal", i < 8) for i in range(10)] + [rq(f"h{i}", "hard", i < 5) for i in range(10)]
+    on_rows = [rq(f"n{i}", "normal", i < 9) for i in range(10)] + [rq(f"h{i}", "hard", i < 7) for i in range(10)]
+    return off_rows, on_rows
+
+
+class Runner:
+    def __init__(self, root: Path, fail_at: str | None = None, on_rows=None):
+        self.root, self.fail_at, self.calls = root, fail_at, []
+        self.off_rows, self.on_rows = base_pair() if on_rows is None else (on_rows[0], on_rows[1])
+
+    def __call__(self, cmd, env):
+        self.calls.append((cmd, env))
+        if self.fail_at and self.fail_at in " ".join(cmd):
+            return 7
+        if "eval.retrieval" in cmd:
+            flag = cmd[cmd.index("--second-hop") + 1]
+            out = Path(cmd[cmd.index("--out") + 1])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(retrieval_json(self.off_rows if flag == "off" else self.on_rows, flag=flag)))
+        return 0
+
+
+@pytest.mark.parametrize("url", [None, "", "postgresql://postgres:postgres@localhost:5435/raas",
+                                 "postgresql://postgres:postgres@localhost:5435/raas_q2ab_x",
+                                 "postgresql://postgres:postgres@localhost:5435/"],
+                         ids=["unset", "empty", "raas", "raas_q2ab_x", "no_name"])
+def test_build_refuses_any_database_but_raas_q2ab_before_any_subprocess(stage, monkeypatch, url):
+    if url is None:
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(ab, "_run", lambda cmd, env: pytest.fail(f"ran {cmd}"))
+    monkeypatch.setattr(ab.subprocess, "run", lambda *a, **kw: pytest.fail("subprocess"))
+    assert ab.main(["build", "1"]) == 2
+    assert "builds" not in evidence_of(stage)
+
+
+def test_build_refuses_outside_coord_and_before_the_tag(stage, monkeypatch):
+    runner = Runner(stage["root"])
+    monkeypatch.delenv(ab.COORD_ENV)
+    with pytest.raises(ab.Refused, match="coord"):
+        ab.build(1, runner=runner, chunk_count=lambda url: 1)
+    monkeypatch.setenv(ab.COORD_ENV, "build-1")
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "tag missing"))
+    with pytest.raises(ab.Refused, match="tag missing"):
+        ab.build(1, runner=runner, chunk_count=lambda url: 1)
+    assert runner.calls == []
+
+
+def test_build_runs_every_step_with_raas_q2ab_and_records_the_build(stage):
+    runner = Runner(stage["root"])
+    assert ab.build(1, runner=runner, chunk_count=lambda url: 15881) == 0
+    steps = [" ".join(c[1:4]) for c, _ in runner.calls]
+    assert steps == ["-m scripts.fresh_db", "-m scripts.embedding_cache import", "-m indexer.run --source",
+                     "-m eval.failure_breakdown ranks", "-m eval.retrieval --second-hop", "-m eval.retrieval --second-hop"]
+    assert [c[c.index("--second-hop") + 1] for c, _ in runner.calls[4:]] == ["off", "on"]
+    assert all(env["DATABASE_URL"] == Q2AB_URL and env["RAAS_SOURCE_DIR"] == str(stage["source"]) for _, env in runner.calls)
+    assert "--database" in runner.calls[3][0] and runner.calls[3][0][runner.calls[3][0].index("--database") + 1] == "raas_q2ab"
+    [b] = evidence_of(stage)["builds"]
+    assert set(b) == {"n", "built_at", "prereg_sha", "prereg_block_sha256", "chunks", "ranks_path", "retrieval",
+                      "changed_input_rows"}
+    assert (b["n"], b["chunks"], b["prereg_sha"], b["prereg_block_sha256"]) == (1, 15881, "a" * 40, "b" * 64)
+    assert b["ranks_path"] == "runs/q2ab/ranks-b1.json" and b["changed_input_rows"] == []
+    assert b["retrieval"]["off"]["path"] == "runs/q2ab/retrieval-b1-off.json" and b["retrieval"]["on"]["second_hop"] is True
+    assert b["retrieval"]["on"]["fully_recalled"] - b["retrieval"]["off"]["fully_recalled"] == 3
+
+
+def test_build_stops_at_a_failing_step_and_records_nothing(stage):
+    runner = Runner(stage["root"], fail_at="indexer.run")
+    assert ab.build(1, runner=runner, chunk_count=lambda url: 1) == 7
+    assert len(runner.calls) == 3 and "builds" not in evidence_of(stage)
+
+
+def test_build_refuses_out_of_order(stage):
+    runner = Runner(stage["root"])
+    for n in (0, 2, 4):
+        with pytest.raises(ab.Refused):
+            ab.build(n, runner=runner, chunk_count=lambda url: 1)
+    assert ab.build(1, runner=runner, chunk_count=lambda url: 1) == 0
+    assert ab.build(1, runner=runner, chunk_count=lambda url: 2) == 0               # redo the latest, no paid record
+    assert [b["chunks"] for b in evidence_of(stage)["builds"]] == [2]
+    with pytest.raises(ab.Refused, match="precheck"):
+        ab.build(2, runner=runner, chunk_count=lambda url: 1)
+    set_evidence(stage, precheck={"passed": True}, runs=[{"arm": "control", "build": 1, "counted": True}])
+    with pytest.raises(ab.Refused, match="paid records"):
+        ab.build(1, runner=runner, chunk_count=lambda url: 1)
+    with pytest.raises(ab.Refused, match="lacks a counted"):
+        ab.build(2, runner=runner, chunk_count=lambda url: 1)
+    set_evidence(stage, runs=[{"arm": "control", "build": 1, "counted": True},
+                              {"arm": "treatment", "build": 1, "counted": True}])
+    assert ab.build(2, runner=runner, chunk_count=lambda url: 1) == 0
+    set_evidence(stage, runs=[])
+    with pytest.raises(ab.Refused, match="out of order"):
+        ab.build(1, runner=runner, chunk_count=lambda url: 1)
+
+
+def test_precheck_passes_on_the_base_pair():
+    off_rows, on_rows = base_pair()
+    res = ab.precheck_checks(retrieval_json(off_rows), retrieval_json(on_rows, flag="on", hard_recall=0.7))
+    assert res["passed"] is True and res["failed_checks"] == []
+    assert [r["name"] for r in res["gate_retrieval_rules"]] == ["retrieval_recall_overall", "retrieval_recall_hard",
+                                                                "retrieval_mrr"]
+    assert all(r["tolerance"] == pytest.approx(1 / 20 if r["name"] != "retrieval_recall_hard" else 1 / 10)
+               for r in res["gate_retrieval_rules"])
+
+
+def test_precheck_each_criterion_fails_on_its_own():
+    off_rows, on_rows = base_pair()
+    off = retrieval_json(off_rows)
+
+    def failed(on):
+        return ab.precheck_checks(off, on)["failed_checks"]
+
+    assert failed(retrieval_json(on_rows, flag="on", leak_rate=1 / 20)) == ["leak_rate_zero"]
+    two_gained = [rq(f"n{i}", "normal", i < 8) for i in range(10)] + [rq(f"h{i}", "hard", i < 7) for i in range(10)]
+    assert failed(retrieval_json(two_gained, flag="on")) == ["fully_recalled_gain"]
+    loses_one = [rq(f"n{i}", "normal", i < 8 and i != 3) for i in range(10)] + \
+        [rq(f"h{i}", "hard", i < 9) for i in range(10)]
+    res = ab.precheck_checks(off, retrieval_json(loses_one, flag="on"))
+    assert res["failed_checks"] == ["normal_recall_lost"] and res["checks"]["normal_recall_lost"]["questions"] == ["n3"]
+    hard_past = retrieval_json(on_rows, flag="on", hard_recall=0.5 - 2 / 10)
+    res = ab.precheck_checks(off, hard_past)
+    assert res["failed_checks"] == ["gate_retrieval_rules"]
+    assert res["checks"]["gate_retrieval_rules"]["failed"] == ["retrieval_recall_hard"]
+    assert failed(retrieval_json(on_rows, flag="on", hard_recall=0.5 - 1 / 10)) == []      # one question: tolerated
+    assert failed(retrieval_json(on_rows, flag="on", mrr=0.5 - 1 / 20 - 0.001)) == ["gate_retrieval_rules"]
+
+
+def write_build1(stage, off, on) -> None:
+    for flag, data in (("off", off), ("on", on)):
+        path = stage["root"] / ab.retrieval_rel(1, flag)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+    set_evidence(stage, builds=[{"n": 1, "retrieval": {f: {"path": ab.retrieval_rel(1, f)} for f in ("off", "on")}}])
+
+
+def stub_extraction(monkeypatch) -> list:
+    seen = []
+    monkeypatch.setattr(ab, "heldout_metrics", lambda *a, **kw: seen.append(("heldout", a[2], kw)) or {"n_pairs": 30})
+    monkeypatch.setattr(ab, "eval_set_extraction", lambda *a, **kw: seen.append(("eval_set", kw)) or {"n": 10})
+    return seen
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_precheck_records_its_result_and_always_computes_the_heldout_check(stage, monkeypatch, passes):
+    off_rows, on_rows = base_pair()
+    on = retrieval_json(on_rows if passes else off_rows, flag="on")
+    write_build1(stage, retrieval_json(off_rows), on)
+    seen = stub_extraction(monkeypatch)
+    assert ab.precheck(conn=object(), questions=[]) == 0
+    data = evidence_of(stage)
+    pc = data["precheck"]
+    assert {"prereg_sha", "prereg_block_sha256", "checks", "gate_retrieval_rules", "passed", "failed_checks",
+            "heldout", "eval_set_extraction"} <= set(pc)
+    assert pc["heldout"] == {"n_pairs": 30} and pc["eval_set_extraction"] == {"n": 10}
+    assert seen[0][1] == "u099" and seen[0][2] == {"max_df": 40, "max_terms": 6}
+    assert pc["passed"] is passes
+    if passes:
+        assert "result" not in data
+    else:
+        assert data["result"] == "fail" and data["failed_at"] == "precheck"
+        assert pc["failed_checks"] == ["fully_recalled_gain"]
+
+
+def test_precheck_refuses_before_the_tag_outside_coord_and_after_paid_runs(stage, monkeypatch):
+    off_rows, on_rows = base_pair()
+    write_build1(stage, retrieval_json(off_rows), retrieval_json(on_rows, flag="on"))
+    stub_extraction(monkeypatch)
+    set_evidence(stage, runs=[{"arm": "control", "build": 1, "counted": True}])
+    with pytest.raises(ab.Refused, match="paid records"):
+        ab.precheck(conn=object(), questions=[])
+    set_evidence(stage, runs=[])
+    monkeypatch.delenv(ab.COORD_ENV)
+    with pytest.raises(ab.Refused, match="coord"):
+        ab.precheck(conn=object(), questions=[])
+    monkeypatch.setenv(ab.COORD_ENV, "precheck")
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "no tag"))
+    assert ab.main(["precheck"]) == 2
+    assert "precheck" not in evidence_of(stage)
+
+
+def test_precheck_refuses_a_database_other_than_raas_q2ab(stage, monkeypatch):
+    off_rows, on_rows = base_pair()
+    write_build1(stage, retrieval_json(off_rows), retrieval_json(on_rows, flag="on"))
+    stub_extraction(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/raas")
+    with pytest.raises(ab.Refused, match="raas_q2ab"):
+        ab.precheck(questions=[])
+
+
+def heldout_record(pair_id, template, sentence, intermediate, entity="Brennock"):
+    question = hb.QUESTION_TEMPLATE.format(entity=entity)
+    filler = "The yard team reviewed the dock schedule last week. Rotterdam Harbour Services sent a note."
+    doc = f"# Title\n\n{filler} {sentence} Mention of the {entity} location and Ostrava Freight here."
+    control = f"# Title\n\n{filler} Mention of the {entity} location and Ostrava Freight here."
+    return {"pair_id": pair_id, "entity": entity, "intermediate": intermediate, "template_id": template,
+            "question": question, "doc_text": doc, "control_text": control}
+
+
+def test_heldout_metrics_on_synthetic_docs_with_a_stubbed_df():
+    records = [
+        heldout_record("p1", "falls_to", "At the Brennock location, day-to-day coordination falls to the Quillmere group.",
+                       "Quillmere"),
+        heldout_record("p2", "intermediate_first", "Vorstrand looks after everything that leaves the Brennock location.",
+                       "Vorstrand"),
+    ]
+    calls = []
+
+    def df(conn, user_id, terms, *, max_df, exclude_superseded):
+        calls.append((user_id, list(terms), max_df, exclude_superseded))
+        return {t: 0 if t in ("Quillmere", "Vorstrand") else (41 if t == "Ostrava Freight" else 3) for t in terms}
+
+    res = ab.heldout_metrics(records, object(), "u099", max_df=40, max_terms=6, df=df)
+    assert res["n_pairs"] == 2
+    assert res["intermediate_extracted_rate"] == 0.5 and res["intermediate_kept_rate"] == 0.5
+    assert res["control_fire_rate"] == 0.0                       # Ostrava Freight is over max_df
+    assert res["mean_surviving_non_intermediate"] == 0.0
+    assert [p["intermediate_df"] for p in res["pairs"]] == [0, 0] and res["intermediate_df_max"] == 0
+    assert all(u == "u099" and m == 40 and ex is True for u, _, m, ex in calls)
+    assert res["per_template"] == {"falls_to": {"n": 1, "extracted": 1}, "intermediate_first": {"n": 1, "extracted": 0}}
+
+
+def test_heldout_metrics_cap_and_control_fire():
+    sentence = ("At the Brennock location, day-to-day coordination falls to Aaa Co, Bbb Co, Ccc Co, Ddd Co, Eee Co, "
+                "Fff Co and the Quillmere group.")
+    res = ab.heldout_metrics([heldout_record("p1", "falls_to", sentence, "Quillmere")], object(), "u099",
+                             max_df=40, max_terms=6, df=lambda c, u, terms, **kw: {t: 0 for t in terms})
+    pair = res["pairs"][0]
+    assert pair["intermediate_extracted"] is True and pair["intermediate_kept"] is False and pair["n_kept"] == 6
+    assert res["mean_surviving_non_intermediate"] == 6 and res["control_fire_rate"] == 1.0
+
+
+def test_heldout_metrics_note_states_df_zero_or_the_value():
+    rec = [heldout_record("p1", "falls_to", "At the Brennock location, coordination falls to the Quillmere group.",
+                          "Quillmere")]
+    zero = ab.heldout_metrics(rec, None, "u", max_df=40, max_terms=6, df=lambda c, u, t, **kw: {x: 0 for x in t})
+    assert zero["note"] == ("Held-out intermediates have df 0 (max 0) among the all-staff asker's chunks on build 1, "
+                            "so the max_df filter removes none of them; the kept-after-filter rate measures only "
+                            "loss to the max_terms cap")
+    two = ab.heldout_metrics(rec, None, "u", max_df=40, max_terms=6, df=lambda c, u, t, **kw: {x: 2 for x in t})
+    assert "df 2" in two["note"] and "<= max_df 40" in two["note"]
+    big = ab.heldout_metrics(rec, None, "u", max_df=40, max_terms=6, df=lambda c, u, t, **kw: {x: 41 for x in t})
+    assert "df 41" in big["note"] and "> max_df 40" in big["note"] and big["intermediate_kept_rate"] == 0
+
+
+def test_heldout_metrics_bridge_intermediates_match_the_eval_bridge_questions():
+    from eval.common import load_questions
+
+    mapping = ab.bridge_intermediates()
+    bridge_ids = [q["id"] for q in load_questions(None) if q.get("hard_kind") == "bridge"]
+    assert sorted(mapping) == sorted(bridge_ids) and len(mapping) == 10
+    assert mapping["q-hard-021"] == "Harrowgate" and mapping["q-hard-024"] == "Southern Arc"
+    assert mapping["q-hard-030"] == "Northshore"
+
+
+def test_heldout_metrics_eval_set_extraction_uses_the_top_docs_chunks():
+    from app.retrieval import Hit
+
+    questions = [{"id": "q-hard-024", "hard_kind": "bridge", "asker": "u011",
+                  "question": "What is the expense approval limit for managers based in Perth?"},
+                 {"id": "q-hard-021", "hard_kind": "bridge", "asker": "u032",
+                  "question": "How much can someone posted at the Halifax cross-dock claim for lunch each day?"},
+                 {"id": "q-single-001", "hard_kind": None, "asker": "u001", "question": "x"}]
+    hits = {
+        "q-hard-024": [Hit("LDR-00003#0", "LDR-00003", "T", "Corvane's Perth office reports into the Southern Arc region.",
+                           1.0, None)],
+        "q-hard-021": [Hit("OPS-00019#0", "OPS-00019", "T", "Nothing relevant at Halifax here.", 1.0, None),
+                       Hit("HR-00020#0", "HR-00020", "T", "The Halifax cross-dock is with the Harrowgate unit.", 1.0, None)],
+    }
+    by_question = {q["question"]: q["id"] for q in questions}
+    res = ab.eval_set_extraction(questions, object(), "src", max_df=40, max_terms=6,
+                                 search=lambda asker, question, **kw: (hits[by_question[question]], []),
+                                 df=lambda c, u, terms, **kw: {t: 1 for t in terms})
+    assert res["n"] == 2 and res["extracted_rate"] == 0.5 and res["kept_rate"] == 0.5
+    rows = {r["question_id"]: r for r in res["questions"]}
+    assert rows["q-hard-024"]["extracted"] and rows["q-hard-024"]["top_doc"] == "LDR-00003"
+    assert not rows["q-hard-021"]["extracted"]                     # Harrowgate is only in the second doc
