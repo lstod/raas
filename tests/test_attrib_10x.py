@@ -1320,6 +1320,15 @@ def test_fallback_recall_pass(cell_env):
     assert entry["metrics"]["p95_ms"] is None and entry["stages"] is None and entry["other_bound_ok"] is None
     assert entry["nondeterministic_questions"] is None
     assert budget.unconfirmed_by_budget == ["1x/S0.hybrid"]
+    r = entry["metrics"]["fully_recalled"]
+    ref = {"metrics": {"fully_recalled": r - 2, "hard_fully_recalled": 0, "leak_rate": 0.0, "p95_ms": 100.0},
+           "latency_status": "valid", "questions": []}
+    cells = {"10x/S1-200.hybrid": entry, "1x/S1-200.hybrid": entry, "10x/S0.hybrid": ref, "10x/S0R.hybrid": ref,
+             "1x/S0.hybrid": ref}
+    b = attrib.bar(attrib.CellView(cells))["S1-200"]
+    assert b["clauses"]["gain10"] == {"value": {"gain": 2, "spread10": 0}, "pass": True}
+    assert b["clauses"]["no_drop1"]["pass"] is True and b["recall_from"]["10x"] == "fallback_pass"
+    assert (b["result"], b["undecided"]) == ("undecided", ["p95"])
 
 
 def test_unconfirmed_cell_records_no_stages(cell_env, monkeypatch):
@@ -1566,6 +1575,182 @@ def test_displacement_fields():
     assert (s["n_lost"], s["n_gained"], s["lost_hnsw_misses"], s["lost_scale_competition"]) == (2, 1, 1, 1)
     assert s["displacers_by_origin"] == {"filler_1x": 1, "filler_new_10x": 1} and s["displacers_cosine_above_0_95"] == 1
     assert np.isfinite(m["best_chunk_query_cosine"])
+
+
+# --- AC-18 to AC-20: attribution, bar, decision, answer -----------------------------------------------
+def synth_cells(R: dict, *, p95=None, hard=None, leak=None, tails=None, shares=None, unconfirmed=(), recalled=None):
+    """Cells keyed "<scale>/<cell>" from {(scale, cell): fully_recalled}; timed cells are valid when given a p95."""
+    cells = {}
+    for (scale, cid), r in R.items():
+        timed = attrib.parse_cell(cid).timed
+        p = (p95 or {}).get((scale, cid))
+        status = ("unconfirmed" if (scale, cid) in unconfirmed or p is None else "valid") if timed else "not_timed"
+        e = {"metrics": {"fully_recalled": r, "gold_recall_at_8": r / 74, "hard_fully_recalled": (hard or {}).get(
+            (scale, cid), 10), "leak_rate": (leak or {}).get((scale, cid), 0.0),
+            "p95_ms": p if status == "valid" else None},
+             "latency_status": status, "stages": None, "recall_from": "first_pass" if timed else "recall_only_pass",
+             "questions": [{"id": q, "fully_recalled": True} for q in (recalled or {}).get((scale, cid), [])]}
+        if status == "valid" and tails and scale in tails and cid == "S0.hybrid":
+            e["stages"] = {s: {"tail_mean_ms": tails[scale].get(s, 0.0),
+                               "tail_share": (shares or {}).get(scale, {}).get(s, 0.0)} for s in attrib.STAGES}
+        cells[attrib.cell_key(scale, cid)] = e
+    return cells
+
+
+ATTR_R = {
+    ("1x", "S0.hybrid"): 46, ("1x", "X.hybrid"): 52, ("1x", "S0.vector"): 40, ("1x", "X.vector"): 45,
+    ("1x", "PF.hybrid"): 47, ("1x", "S0.hybrid.acloff"): 48, ("1x", "X.hybrid.acloff"): 53,
+    ("1x", "D.X.hybrid"): 53, ("1x", "C.X.hybrid"): 52, ("1x", "D.hybrid"): 46, ("1x", "C.hybrid"): 46,
+    ("1x", "S1-200.hybrid"): 47, ("1x", "S1-400.hybrid"): 48, ("1x", "S2.hybrid"): 47,
+    ("10x", "S0.hybrid"): 38, ("10x", "X.hybrid"): 47, ("10x", "S0.vector"): 30, ("10x", "X.vector"): 40,
+    ("10x", "PF.hybrid"): 41, ("10x", "S0.hybrid.acloff"): 42, ("10x", "X.hybrid.acloff"): 48,
+    ("10x", "D.X.hybrid"): 49, ("10x", "C.X.hybrid"): 47, ("10x", "D.hybrid"): 40, ("10x", "C.hybrid"): 39,
+    ("10x", "S1-200.hybrid"): 41, ("10x", "S1-400.hybrid"): 42, ("10x", "S2.hybrid"): 40,
+}
+TAILS = {"1x": {"vector_sql": 30, "keyword_sql": 20, "embed": 10, "principals": 2, "hydrate": 3, "recheck": 5, "other": 1},
+         "10x": {"vector_sql": 130, "keyword_sql": 160, "embed": 11, "principals": 2, "hydrate": 4, "recheck": 6,
+                 "other": 1}}
+
+
+def test_attribution_recall_rows():
+    obs, rows = attrib.attribution_recall(attrib.CellView(synth_cells(ATTR_R)))
+    assert obs == {"dR": 8}
+    by = {r["candidate"]: r for r in rows}
+    assert list(by) == ["hnsw_settings", "keyword_ranker", "acl_filter", "near_duplicates", "unexplained"]
+    assert by["hnsw_settings"]["recall_effect"] == {"1x": 6, "10x": 9, "contribution": 3}
+    assert by["hnsw_settings"]["also"]["S1-400"] == {"1x": 2, "10x": 4, "contribution": 2}
+    assert by["keyword_ranker"]["recall_effect"] == {"1x": -6, "10x": -8, "contribution": -2}
+    assert by["keyword_ranker"]["also"]["X.vector vs X.hybrid"] == {"1x": -7, "10x": -7, "contribution": 0}
+    acl = by["acl_filter"]
+    assert (acl["ablation"], acl["recall_effect"]) == ("PF.hybrid", {"1x": 1, "10x": 3, "contribution": 2})
+    assert acl["also"]["hnsw_acl_interaction"] == {"1x": 1, "10x": 3, "contribution": 2}
+    assert acl["also"]["no_filter_counterfactual"] == {"1x": 2, "10x": 4, "contribution": 2}
+    nd = by["near_duplicates"]
+    assert (nd["ablation"], nd["reference"], nd["recall_effect"]) == ("D.X.hybrid", "C.X.hybrid",
+                                                                      {"1x": 1, "10x": 2, "contribution": 1})
+    assert nd["also"]["D vs C"] == {"1x": 0, "10x": 1, "contribution": 1}
+    assert by["unexplained"]["recall_effect"]["contribution"] == 8 - (3 - 2 + 2 + 1)
+    partial = dict(ATTR_R)
+    del partial[("10x", "D.X.hybrid")]
+    _, rows = attrib.attribution_recall(attrib.CellView(synth_cells(partial)))
+    assert rows[-1]["recall_effect"]["contribution"] is None, "no unexplained figure with a missing row"
+
+
+def test_attribution_p95_stage_rows():
+    p95 = {("1x", "S0.hybrid"): 100.0, ("10x", "S0.hybrid"): 200.0}
+    v = attrib.CellView(synth_cells(ATTR_R, p95=p95, tails=TAILS))
+    obs, rows = attrib.attribution_p95(v)
+    assert obs == {"dP": 100.0}
+    by = {r["stage"]: r for r in rows}
+    assert list(by) == ["vector_sql", "keyword_sql", "query_embedding", "principals", "hydrate", "recheck", "other",
+                        "unexplained"]
+    assert (by["keyword_sql"]["tail_mean_1x"], by["keyword_sql"]["tail_mean_10x"], by["keyword_sql"]["contribution"]) == (
+        20, 160, 140)
+    assert by["query_embedding"]["source_stage"] == "embed" and by["vector_sql"]["contribution"] == 100
+    assert by["unexplained"]["contribution"] == 100 - (100 + 140 + 1 + 0 + 1 + 1 + 0) < 0, "negative, reported as is"
+    v = attrib.CellView(synth_cells(ATTR_R, p95={("1x", "S0.hybrid"): 100.0}, tails=TAILS))
+    obs, rows = attrib.attribution_p95(v)
+    assert obs["dP"] == "unconfirmed" and all(r["contribution"] == "unconfirmed" for r in rows)
+    assert all(r["status"] == "unconfirmed" for r in rows[:-1])
+
+
+def test_counterfactuals_not_summed():
+    p95 = {("1x", "S0.hybrid"): 100.0, ("10x", "S0.hybrid"): 200.0, ("1x", "X.hybrid"): 900.0,
+           ("10x", "X.hybrid"): 5000.0, ("1x", "C.hybrid"): 100.0, ("10x", "C.hybrid"): 210.0,
+           ("1x", "D.hybrid"): 95.0, ("10x", "D.hybrid"): 190.0, ("1x", "S0.vector"): 80.0}
+    with_cf = attrib.attribution(attrib.CellView(synth_cells(ATTR_R, p95=p95, tails=TAILS)))
+    without = attrib.attribution(attrib.CellView(synth_cells(
+        ATTR_R, p95={k: v for k, v in p95.items() if k[1] == "S0.hybrid"}, tails=TAILS)))
+    assert with_cf["p95"] == without["p95"] and with_cf["recall"] == without["recall"]
+    cf = with_cf["p95_counterfactuals"]
+    assert set(cf) == set(attrib.COUNTERFACTUALS)
+    assert cf["X.hybrid"] == {"1x": 800.0, "10x": 4800.0, "reference": "S0.hybrid"}
+    assert cf["D.hybrid"] == {"1x": -5.0, "10x": -20.0, "reference": "C.hybrid"}
+    assert cf["S0.vector"]["1x"] == -20.0 and cf["S0.vector"]["10x"] == "unconfirmed"
+    assert any("never summed" in n for n in with_cf["notes"])
+
+
+BAR_R = {("1x", "S0.hybrid"): 46, ("10x", "S0.hybrid"): 38, ("10x", "S0R.hybrid"): 37, ("1x", "S0R.hybrid"): 45,
+         ("1x", "S1-200.hybrid"): 46, ("10x", "S1-200.hybrid"): 41}
+BAR_P95 = {("1x", "S0.hybrid"): 100.0, ("10x", "S0.hybrid"): 300.0, ("1x", "S1-200.hybrid"): 105.0,
+           ("10x", "S1-200.hybrid"): 320.0}
+
+
+@pytest.mark.parametrize("change, result, failing", [
+    ({}, "pass", []),
+    ({"R": {("10x", "S1-200.hybrid"): 39}}, "fail", ["gain10"]),
+    ({"R": {("10x", "S0R.hybrid"): 35}}, "fail", ["gain10"]),  # gain 3 is not above spread10 3
+    ({"R": {("10x", "S1-200.hybrid"): 39, ("10x", "S0R.hybrid"): 38}}, "fail", ["gain10"]),  # above 0 but < 2
+    ({"R": {("10x", "S1-200.hybrid"): 40, ("10x", "S0R.hybrid"): 38}}, "pass", []),  # 2 over spread 0
+    ({"R": {("1x", "S1-200.hybrid"): 44}}, "fail", ["no_drop1"]),
+    ({"hard": {("10x", "S1-200.hybrid"): 9}}, "fail", ["hard"]),
+    ({"p95": {("10x", "S1-200.hybrid"): 331.0}}, "fail", ["p95"]),
+    ({"leak": {("1x", "S1-200.hybrid"): 0.01}}, "fail", ["leaks"]),
+    ({"unconfirmed": [("10x", "S1-200.hybrid")]}, "undecided", []),
+    ({"unconfirmed": [("1x", "S0.hybrid")]}, "undecided", []),
+    ({"unconfirmed": [("10x", "S1-200.hybrid")], "R": {("1x", "S1-200.hybrid"): 40}}, "fail", ["no_drop1"]),
+])
+def test_bar_clauses(change, result, failing):
+    R = {**BAR_R, **change.get("R", {})}
+    p95 = {**BAR_P95, **change.get("p95", {})}
+    cells = synth_cells(R, p95=p95, hard=change.get("hard"), leak=change.get("leak"),
+                        unconfirmed=tuple(change.get("unconfirmed", ())))
+    out = attrib.bar(attrib.CellView(cells))
+    assert out["spreads"]["spread1"] == 1 and out["spreads"]["spread1_source"] == attrib.SPREAD1_SOURCE
+    b = out["S1-200"]
+    assert (b["result"], b["failing"]) == (result, failing)
+    assert set(b["clauses"]) == {"gain10", "no_drop1", "hard", "p95", "leaks"}
+    if result == "undecided":
+        assert b["undecided"] == ["p95"] and b["clauses"]["p95"]["pass"] is None
+    assert set(out) == {"S1-200", "S1-400", "S2", "S3", "S4", "spreads"}
+    assert out["S2"]["result"] == "undecided", "missing cells never pass"
+
+
+def test_spreads_gross_flips():
+    recalled = {("10x", "S0.hybrid"): ["a", "b", "c"], ("10x", "S0R.hybrid"): ["a", "d"],
+                ("1x", "S0.hybrid"): ["a"], ("1x", "S0R.hybrid"): ["a"]}
+    R = {k: len(v) for k, v in recalled.items()}
+    sp = attrib.spreads(attrib.CellView(synth_cells(R, recalled=recalled)))
+    assert (sp["spread10"], sp["gross_flips_10x"], sp["s0_vs_s0r_1x"], sp["gross_flips_1x"]) == (1, 3, 0, 0)
+
+
+def _bar_out(**results):
+    out = {c: {"result": "fail", "clauses": {"gain10": {"value": {"gain": 0}}}} for c in
+           attrib.SHIP_CANDIDATES + attrib.REPORT_CANDIDATES}
+    for c, (res, gain) in results.items():
+        out[c.replace("_", "-")] = {"result": res, "clauses": {"gain10": {"value": {"gain": gain}}}}
+    return out
+
+
+def test_decision_rule():
+    assert attrib.decide(_bar_out(S1_200=("pass", 3), S1_400=("pass", 4), S2=("pass", 9)))["shipped"] == "S1-400"
+    assert attrib.decide(_bar_out(S1_200=("pass", 3), S1_400=("pass", 3)))["shipped"] == "S1-200"
+    assert attrib.decide(_bar_out(S2=("pass", 5)))["shipped"] == "S2"
+    assert attrib.decide(_bar_out(S1_400=("undecided", 5), S2=("fail", 5)))["shipped"] == "none"
+    only_s3 = attrib.decide(_bar_out(S3=("pass", 6)))
+    assert only_s3["shipped"] == "none" and "reported only" in only_s3["reason"]
+
+
+def test_drives_p95_rule():
+    assert attrib.drives_p95(0.25, 0.0, 100.0) is True
+    assert attrib.drives_p95(0.2, 25.0, 100.0) is True
+    assert attrib.drives_p95(0.2, 24.9, 100.0) is False
+    assert attrib.drives_p95("unconfirmed", None, "unconfirmed") is None
+    p95 = {("1x", "S0.hybrid"): 100.0, ("10x", "S0.hybrid"): 200.0}
+    shares = {"1x": {"embed": 0.1, "recheck": 0.05}, "10x": {"embed": 0.3, "recheck": 0.01}}
+    ev = {"cells": synth_cells(ATTR_R, p95=p95, tails=TAILS, shares=shares)}
+    a = attrib.analyse(ev)["answer"]
+    assert a["embedding_drives_p95"] is True and a["recheck_drives_p95"] is False
+    assert a["embedding_tail_share"] == {"1x": 0.1, "10x": 0.3}
+    assert a["p95_primary"].startswith("keyword_sql") and a["recall_primary"] in ("hnsw_settings", "no single candidate")
+    for key in ("recall_change", "p95_change", "recall_primary", "p95_primary", "attribution_table", "settings_at_10x",
+                "settings_at_1x", "valid_qualifying_10x", "recall_meanings", "embedding_tail_share",
+                "recheck_tail_share", "embedding_drives_p95", "recheck_drives_p95", "bar_results", "shipped",
+                "tuning_set_disclosure", "s3_history", "latency_reference_note"):
+        assert key in a, key
+    assert [r["row"] for r in a["attribution_table"]] == ["hnsw_settings", "keyword_ranker", "acl_filter",
+                                                          "near_duplicates", "query_embedding", "recheck", "unexplained"]
+    assert a["valid_qualifying_10x"]["count"] == 1 and a["valid_qualifying_10x"]["shortfall"]
 
 
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):

@@ -2179,6 +2179,339 @@ def displacement(questions: list[dict], rows: dict[str, dict[str, dict]], lists:
     return out
 
 
+# --- analysis: attribution, spreads, bar, decision, answer (spec §4 Attribution, Bar; AC-18 to AC-20) ---
+UNCONFIRMED = "unconfirmed"
+NOT_TIMED = "not_timed"
+P95_STAGE_ROWS = [("vector_sql", "vector_sql", "HNSW search, including the ACL predicate inside it (reviewer candidates d "
+                   "and f)"),
+                  ("keyword_sql", "keyword_sql", "keyword ranker, including its ACL predicate (candidates e and f)"),
+                  ("query_embedding", "embed", "query embedding"), ("principals", "principals", "principals"),
+                  ("hydrate", "hydrate", "hydrate"), ("recheck", "recheck", "source recheck"),
+                  ("other", "other", "RRF and Python overhead")]
+COUNTERFACTUALS = {"X.hybrid": "S0.hybrid", "S0.vector": "S0.hybrid", "PF.hybrid": "S0.hybrid",
+                   "D.hybrid": "C.hybrid", "S1-200.hybrid": "S0.hybrid", "S1-400.hybrid": "S0.hybrid",
+                   "S2.hybrid": "S0.hybrid"}
+GRID_SETTINGS = ["S0", "X", "S1-200", "S1-400", "S0R", "S2", "S3", "S4", "X3"]
+P95_FACTOR = 1.10
+DRIVES_SHARE = 0.25
+PRIMARY_P95_SHARE = 0.10
+RECALL_MEANINGS = ("gold recall@8 = all gold documents in the top 8; HNSW-vs-exact overlap@40 = share of the exact "
+                   "vector top 40 the HNSW index returned. They are different measures.")
+UNCONFIRMED_P95_REF_MS = 513.93
+
+
+def _num(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def sub(a, b):
+    """a - b; None if either is missing, `unconfirmed` if either is not a number."""
+    if a is None or b is None:
+        return None
+    if not (_num(a) and _num(b)):
+        return UNCONFIRMED
+    return round(a - b, 3)
+
+
+class CellView:
+    def __init__(self, cells: dict | None):
+        self.cells = cells or {}
+
+    def get(self, scale: str, cell_id: str) -> dict | None:
+        return self.cells.get(cell_key(scale, cell_id))
+
+    def metric(self, scale: str, cell_id: str, name: str):
+        e = self.get(scale, cell_id)
+        return (e.get("metrics") or {}).get(name) if e else None
+
+    def R(self, scale: str, cell_id: str):
+        return self.metric(scale, cell_id, "fully_recalled")
+
+    def hard(self, scale: str, cell_id: str):
+        return self.metric(scale, cell_id, "hard_fully_recalled")
+
+    def p95(self, scale: str, cell_id: str):
+        e = self.get(scale, cell_id)
+        if e is None:
+            return None
+        if e.get("latency_status") == "valid":
+            return e["metrics"].get("p95_ms")
+        return NOT_TIMED if e.get("latency_status") == NOT_TIMED else UNCONFIRMED
+
+    def tail_mean(self, scale: str, cell_id: str, stage: str):
+        e = self.get(scale, cell_id)
+        if e is None:
+            return None
+        if e.get("latency_status") != "valid" or not e.get("stages"):
+            return UNCONFIRMED
+        return e["stages"][stage]["tail_mean_ms"]
+
+    def tail_share(self, scale: str, cell_id: str, stage: str):
+        e = self.get(scale, cell_id)
+        if e is None or e.get("latency_status") != "valid" or not e.get("stages"):
+            return None if e is None else UNCONFIRMED
+        return e["stages"][stage]["tail_share"]
+
+    def recalled(self, scale: str, cell_id: str) -> set[str] | None:
+        e = self.get(scale, cell_id)
+        if e is None:
+            return None
+        return {r["id"] for r in e.get("questions") or [] if r.get("fully_recalled")}
+
+
+def effect(v: CellView, ablation: str, reference: str) -> dict:
+    e1, e10 = sub(v.R("1x", ablation), v.R("1x", reference)), sub(v.R("10x", ablation), v.R("10x", reference))
+    return {"1x": e1, "10x": e10, "contribution": sub(e10, e1)}
+
+
+def attribution_recall(v: CellView) -> tuple[dict, list[dict]]:
+    dR = sub(v.R("1x", "S0.hybrid"), v.R("10x", "S0.hybrid"))
+    i1 = sub(sub(v.R("1x", "S0.hybrid.acloff"), v.R("1x", "S0.hybrid")),
+             sub(v.R("1x", "X.hybrid.acloff"), v.R("1x", "X.hybrid")))
+    i10 = sub(sub(v.R("10x", "S0.hybrid.acloff"), v.R("10x", "S0.hybrid")),
+              sub(v.R("10x", "X.hybrid.acloff"), v.R("10x", "X.hybrid")))
+    rows = [
+        {"candidate": "hnsw_settings", "ablation": "X.hybrid", "reference": "S0.hybrid",
+         "recall_effect": effect(v, "X.hybrid", "S0.hybrid"),
+         "also": {s: effect(v, f"{s}.hybrid", "S0.hybrid") for s in ("S1-200", "S1-400", "S2")}},
+        {"candidate": "keyword_ranker", "ablation": "S0.vector", "reference": "S0.hybrid",
+         "recall_effect": effect(v, "S0.vector", "S0.hybrid"),
+         "also": {"X.vector vs X.hybrid": effect(v, "X.vector", "X.hybrid")}},
+        {"candidate": "acl_filter", "ablation": "PF.hybrid", "reference": "S0.hybrid",
+         "recall_effect": effect(v, "PF.hybrid", "S0.hybrid"),
+         "also": {"hnsw_acl_interaction": {"1x": i1, "10x": i10, "contribution": sub(i10, i1)},
+                  "no_filter_counterfactual": effect(v, "S0.hybrid.acloff", "S0.hybrid")}},
+        {"candidate": "near_duplicates", "ablation": "D.X.hybrid", "reference": "C.X.hybrid",
+         "recall_effect": effect(v, "D.X.hybrid", "C.X.hybrid"),
+         "also": {"D.X vs X": effect(v, "D.X.hybrid", "X.hybrid"), "D vs S0": effect(v, "D.hybrid", "S0.hybrid"),
+                  "D vs C": effect(v, "D.hybrid", "C.hybrid")}},
+    ]
+    contribs = [r["recall_effect"]["contribution"] for r in rows]
+    unexplained = None
+    if _num(dR) and all(_num(c) for c in contribs):
+        unexplained = round(dR - sum(contribs), 3)
+    rows.append({"candidate": "unexplained", "recall_effect": {"1x": None, "10x": None, "contribution": unexplained},
+                 "formula": "dR - sum of the contributions above"})
+    return {"dR": dR}, rows
+
+
+def attribution_p95(v: CellView) -> tuple[dict, list[dict]]:
+    dP = sub(v.p95("10x", "S0.hybrid"), v.p95("1x", "S0.hybrid"))
+    rows = []
+    for row, stage, covers in P95_STAGE_ROWS:
+        t1, t10 = v.tail_mean("1x", "S0.hybrid", stage), v.tail_mean("10x", "S0.hybrid", stage)
+        c = sub(t10, t1)
+        status = "unconfirmed" if c == UNCONFIRMED else ("missing" if c is None else "valid")
+        rows.append({"stage": row, "source_stage": stage, "covers": covers, "tail_mean_1x": t1, "tail_mean_10x": t10,
+                     "contribution": c, "status": status})
+    contribs = [r["contribution"] for r in rows]
+    unexplained = round(dP - sum(contribs), 3) if _num(dP) and all(_num(c) for c in contribs) else (
+        UNCONFIRMED if dP == UNCONFIRMED or UNCONFIRMED in contribs else None)
+    rows.append({"stage": "unexplained", "contribution": unexplained,
+                 "formula": "dP - sum of the stage contributions (the gap between the p95 rise and the tail-mean rise)"})
+    return {"dP": dP}, rows
+
+
+def p95_counterfactuals(v: CellView) -> dict:
+    """P95(ablation, s) - P95(reference, s) per timed pair; reported, never summed."""
+    return {cell: {s: sub(v.p95(s, cell), v.p95(s, ref)) for s in SCALES} | {"reference": ref}
+            for cell, ref in COUNTERFACTUALS.items()}
+
+
+def attribution(v: CellView) -> dict:
+    obs_r, recall_rows = attribution_recall(v)
+    obs_p, p95_rows = attribution_p95(v)
+    return {"observed": {**obs_r, **obs_p}, "recall": recall_rows, "p95": p95_rows,
+            "p95_counterfactuals": p95_counterfactuals(v),
+            "notes": ["One-factor recall contributions overlap and interact (the ACL predicate's effect on HNSW depends "
+                      "on ef_search and max_scan_tuples), so unexplained can be negative.",
+                      "p95 is attributed by stage decomposition only; p95_counterfactuals are whole-call percentiles of "
+                      "other configurations and are never summed into any row or into unexplained.",
+                      "The .acloff cells are not timed; PF gives the latency effect of where the filter runs."]}
+
+
+def spreads(v: CellView, spread1: int = 1) -> dict:
+    def gross(scale):
+        a, b = v.recalled(scale, "S0.hybrid"), v.recalled(scale, "S0R.hybrid")
+        return None if a is None or b is None else len(a ^ b)
+    s10 = sub(v.R("10x", "S0.hybrid"), v.R("10x", "S0R.hybrid"))
+    s1 = sub(v.R("1x", "S0.hybrid"), v.R("1x", "S0R.hybrid"))
+    return {"spread1": spread1, "spread1_source": SPREAD1_SOURCE, "spread10": abs(s10) if _num(s10) else None,
+            "gross_flips_10x": gross("10x"), "s0_vs_s0r_1x": abs(s1) if _num(s1) else None,
+            "gross_flips_1x": gross("1x")}
+
+
+def _clause(value, ok) -> dict:
+    return {"value": value, "pass": ok}
+
+
+def bar_for(v: CellView, cand: str, sp: dict) -> dict:
+    c, s0 = f"{cand}.hybrid", "S0.hybrid"
+    clauses = {}
+    gain = sub(v.R("10x", c), v.R("10x", s0))
+    s10 = sp.get("spread10")
+    clauses["gain10"] = _clause({"gain": gain, "spread10": s10},
+                                (gain > s10 and gain >= 2) if _num(gain) and _num(s10) else None)
+    drop = sub(v.R("1x", s0), v.R("1x", c))
+    clauses["no_drop1"] = _clause({"drop": drop, "spread1": sp["spread1"]}, drop <= sp["spread1"] if _num(drop) else None)
+    hard = {s: {"candidate": v.hard(s, c), "S0": v.hard(s, s0)} for s in SCALES}
+    hard_ok = [h["candidate"] >= h["S0"] if _num(h["candidate"]) and _num(h["S0"]) else None for h in hard.values()]
+    clauses["hard"] = _clause(hard, False if False in hard_ok else (None if None in hard_ok else True))
+    p95 = {s: {"candidate": v.p95(s, c), "S0": v.p95(s, s0)} for s in SCALES}
+    p95_ok = [p["candidate"] <= P95_FACTOR * p["S0"] if _num(p["candidate"]) and _num(p["S0"]) else None
+              for p in p95.values()]
+    clauses["p95"] = _clause(p95, False if False in p95_ok else (None if None in p95_ok else True))
+    leaks = {s: v.metric(s, c, "leak_rate") for s in SCALES}
+    leak_ok = [x == 0 if _num(x) else None for x in leaks.values()]
+    clauses["leaks"] = _clause(leaks, False if False in leak_ok else (None if None in leak_ok else True))
+    failing = [k for k, cl in clauses.items() if cl["pass"] is False]
+    pending = [k for k, cl in clauses.items() if cl["pass"] is None]
+    result = "fail" if failing else ("undecided" if pending else "pass")
+    return {"result": result, "failing": failing, "undecided": pending, "clauses": clauses,
+            "recall_from": {s: (v.get(s, c) or {}).get("recall_from") for s in SCALES},
+            "ships": cand in SHIP_CANDIDATES}
+
+
+def bar(v: CellView, spread1: int = 1) -> dict:
+    sp = spreads(v, spread1)
+    out = {cand: bar_for(v, cand, sp) for cand in SHIP_CANDIDATES + REPORT_CANDIDATES}
+    out["spreads"] = sp
+    return out
+
+
+def decide(bar_out: dict) -> dict:
+    """Only `pass` ships, only S1 or S2; prefer S1, then the larger 10x gain; a tie goes to 200."""
+    passing = [c for c in SHIP_CANDIDATES if (bar_out.get(c) or {}).get("result") == "pass"]
+    s1 = [c for c in passing if c.startswith("S1-")]
+    if s1:
+        gain = {c: bar_out[c]["clauses"]["gain10"]["value"]["gain"] for c in s1}
+        best = max(s1, key=lambda c: (gain[c], c == "S1-200"))
+        reason = (f"{best} passes the bar" + (f"; preferred over {', '.join(x for x in passing if x != best)} "
+                  "(S1 before S2, larger 10x gain, tie to 200)" if len(passing) > 1 else ""))
+        return {"shipped": best, "reason": reason, "passing": passing, "post_ship_check": None}
+    if "S2" in passing:
+        return {"shipped": "S2", "reason": "S2 passes the bar and no S1 value does", "passing": passing,
+                "post_ship_check": None}
+    report_pass = [c for c in REPORT_CANDIDATES if (bar_out.get(c) or {}).get("result") == "pass"]
+    reason = "no ship candidate passes the bar" + (
+        f"; {', '.join(report_pass)} pass but are reported only, as a next step" if report_pass else "")
+    return {"shipped": "none", "reason": reason, "passing": passing, "post_ship_check": None}
+
+
+def drives_p95(tail_share_10x, contribution, dP) -> bool | None:
+    """A stage drives p95 if its 10x tail share is >= 0.25, or its contribution is >= 25% of dP."""
+    share_ok = _num(tail_share_10x) and tail_share_10x >= DRIVES_SHARE
+    contrib_ok = _num(contribution) and _num(dP) and dP > 0 and contribution >= DRIVES_SHARE * dP
+    if share_ok or contrib_ok:
+        return True
+    if not _num(tail_share_10x):
+        return None
+    return False
+
+
+def answer(ev_data: dict, v: CellView, att: dict, bar_out: dict, dec: dict) -> dict:
+    prereg = ev_data.get("preregistration") or {}
+    sp = bar_out["spreads"]
+    recall_rows = {r["candidate"]: r for r in att["recall"]}
+    p95_rows = {r["stage"]: r for r in att["p95"]}
+    dP = att["observed"]["dP"]
+    one, ten = v.recalled("1x", "S0.hybrid"), v.recalled("10x", "S0.hybrid")
+    rc = [r for r in att["recall"] if r["candidate"] != "unexplained" and _num(r["recall_effect"]["contribution"])]
+    best = max(rc, key=lambda r: r["recall_effect"]["contribution"], default=None)
+    s10 = sp.get("spread10")
+    recall_primary = (best["candidate"] if best and _num(s10) and best["recall_effect"]["contribution"] > 0
+                      and best["recall_effect"]["contribution"] > s10 else "no single candidate")
+    pr = [r for r in att["p95"] if r["stage"] != "unexplained" and _num(r["contribution"])]
+    top = max(pr, key=lambda r: r["contribution"], default=None)
+    p95_primary = (f"{top['stage']} ({top['covers']})" if top and _num(dP) and top["contribution"] > PRIMARY_P95_SHARE * dP
+                   else "no single stage")
+    cf = att["p95_counterfactuals"]
+
+    def p95_of(stage_row):
+        r = p95_rows.get(stage_row)
+        return None if r is None else {k: r.get(k) for k in ("stage", "tail_mean_1x", "tail_mean_10x", "contribution")}
+    table = [
+        {"row": "hnsw_settings", "recall_effect": recall_rows["hnsw_settings"]["recall_effect"], "p95": None,
+         "p95_note": "no own stage: HNSW search time is inside vector_sql, which it shares with acl_filter",
+         "p95_counterfactuals": {k: cf[k] for k in ("X.hybrid", "S1-200.hybrid", "S1-400.hybrid", "S2.hybrid")}},
+        {"row": "keyword_ranker", "recall_effect": recall_rows["keyword_ranker"]["recall_effect"],
+         "p95": p95_of("keyword_sql"), "p95_note": "keyword_sql also holds the keyword ACL predicate (acl_filter)",
+         "p95_counterfactuals": {"S0.vector": cf["S0.vector"]}},
+        {"row": "acl_filter", "recall_effect": recall_rows["acl_filter"]["recall_effect"], "p95": None,
+         "p95_note": "no own stage: the ACL predicate runs inside vector_sql and keyword_sql",
+         "p95_counterfactuals": {"PF.hybrid": cf["PF.hybrid"]}},
+        {"row": "near_duplicates", "recall_effect": recall_rows["near_duplicates"]["recall_effect"], "p95": None,
+         "p95_note": "no stage", "p95_counterfactuals": {"D.hybrid": cf["D.hybrid"]}},
+        {"row": "query_embedding", "recall_effect": None, "p95": p95_of("query_embedding"), "p95_counterfactuals": {}},
+        {"row": "recheck", "recall_effect": None, "p95": p95_of("recheck"), "p95_counterfactuals": {}},
+        {"row": "unexplained", "recall_effect": recall_rows["unexplained"]["recall_effect"], "p95": p95_of("unexplained"),
+         "p95_counterfactuals": {}},
+    ]
+
+    def settings_at(scale):
+        out = []
+        for s in GRID_SETTINGS:
+            cid = f"{s}.hybrid"
+            e = v.get(scale, cid)
+            if e is None:
+                continue
+            p = v.p95(scale, cid)
+            out.append({"setting": s, "gold_recall_at_8": e["metrics"].get("gold_recall_at_8"),
+                        "fully_recalled": e["metrics"].get("fully_recalled"), "p95_ms": p,
+                        "ann_overlap_at_40": (e.get("ann") or {}).get("ann_overlap_at_40_mean"),
+                        "exact_reference": EXACT_REFERENCE.get(s), "qualifying": s in QUALIFYING_10X,
+                        "keyword_setting": s in ("S3", "S4")})
+        return out
+    valid_q = [s for s in QUALIFYING_10X if _num(v.p95("10x", f"{s}.hybrid"))]
+    shortfall = None
+    if len(valid_q) < 3:
+        shortfall = {s: {"latency_status": (v.get("10x", f"{s}.hybrid") or {}).get("latency_status"),
+                         "unconfirmed_reason": (v.get("10x", f"{s}.hybrid") or {}).get("unconfirmed_reason"),
+                         "window_ids": (v.get("10x", f"{s}.hybrid") or {}).get("window_ids")}
+                     for s in QUALIFYING_10X if s not in valid_q}
+    emb = {s: v.tail_share(s, "S0.hybrid", "embed") for s in SCALES}
+    rch = {s: v.tail_share(s, "S0.hybrid", "recheck") for s in SCALES}
+    ref = ev_data.get("reference") or {}
+    return {
+        "recall_change": {"from": v.R("1x", "S0.hybrid"), "to": v.R("10x", "S0.hybrid"),
+                          "questions_lost": len(one - ten) if one is not None and ten is not None else None,
+                          "questions_gained": len(ten - one) if one is not None and ten is not None else None},
+        "p95_change": {"1x_ms": v.p95("1x", "S0.hybrid"), "10x_ms": v.p95("10x", "S0.hybrid"), "load_gated": True},
+        "recall_primary": recall_primary,
+        "p95_primary": p95_primary,
+        "attribution_table": table,
+        "settings_at_10x": settings_at("10x"),
+        "settings_at_1x": settings_at("1x"),
+        "valid_qualifying_10x": {"count": len(valid_q), "settings": valid_q,
+                                 "note": None if shortfall is None else "below 3: the gate never opened within the "
+                                 "attempts or the 24 h budget for these settings", "shortfall": shortfall},
+        "recall_meanings": RECALL_MEANINGS,
+        "embedding_tail_share": emb, "recheck_tail_share": rch,
+        "embedding_drives_p95": drives_p95(emb["10x"], p95_rows["query_embedding"]["contribution"], dP),
+        "recheck_drives_p95": drives_p95(rch["10x"], p95_rows["recheck"]["contribution"], dP),
+        "bar_results": {c: bar_out[c]["result"] for c in SHIP_CANDIDATES + REPORT_CANDIDATES},
+        "shipped": dec["shipped"],
+        "tuning_set_disclosure": (prereg.get("tuning_set") or {}).get("statement",
+                                                                     "The 90 eval questions were also the tuning set."),
+        "s3_history": (prereg.get("s3_rule") or {}).get("disclosure"),
+        "latency_reference_note": {"gated_s0_p95_10x_ms": v.p95("10x", "S0.hybrid"),
+                                   "unconfirmed_reference_ms": UNCONFIRMED_P95_REF_MS,
+                                   "latency_recheck": ref.get("latency_recheck"),
+                                   "note": "references only (unconfirmed 513.93 ms, and latency_recheck.py: one pass, "
+                                           "4.0 limit); they never enter the bar"},
+    }
+
+
+def analyse(ev_data: dict) -> dict:
+    """attribution, bar, decision and answer from the cells (pure; `report` writes them)."""
+    v = CellView(ev_data.get("cells"))
+    spread1 = ((ev_data.get("preregistration") or {}).get("spreads") or {}).get("spread1", 1)
+    att = attribution(v)
+    bar_out = bar(v, spread1)
+    dec = decide(bar_out)
+    return {"attribution": att, "bar": bar_out, "decision": dec, "answer": answer(ev_data, v, att, bar_out, dec)}
+
+
 def cmd_cleanup(ctx: Ctx, args) -> int:
     """Drop the scratch databases (`^raas_q1_`), only when asked with `--yes`."""
     if not getattr(args, "yes", False):
