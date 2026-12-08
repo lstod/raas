@@ -5,6 +5,10 @@ from __future__ import annotations
 
 import copy
 import json
+import math
+import os
+import re
+import shutil
 import threading
 import uuid
 
@@ -14,8 +18,10 @@ import yaml
 from psycopg import errors
 from psycopg import sql as pgsql
 
-from agent import sql_exec, tools
-from app import audit, config
+from agent import loop, sql_exec, sql_guard, tools
+from app import audit, config, db, retrieval
+from app.provider import FakeModel
+from app.retrieval import Hit
 from scripts import sql_cost_calibration as cal
 
 CALIBRATION = json.loads((config.ROOT / "docs" / "evidence" / "sql-cost-calibration.json").read_text())
@@ -99,6 +105,10 @@ def audit_row(url: str, cid: str) -> dict:
     with psycopg.connect(url) as conn:
         cur = conn.execute("SELECT * FROM audit.tool_calls WHERE call_id = %s", (uuid.UUID(cid),))
         return dict(zip([d.name for d in cur.description], cur.fetchone()))
+
+
+def sql_call(sql: str) -> dict:
+    return {"tool_calls": [{"name": "run_sql", "input": {"sql": sql}}]}
 
 
 def after_release(sent: list[str]) -> list[str]:
@@ -280,3 +290,142 @@ def test_explain_error_is_audited_with_its_sqlstate(agent_env, sample_users):
     row = audit_row(agent_env, call.call_id)
     assert (row["status"], row["decision"]) == ("error", "invalid")
     assert row["plan_cost"] is None and row["plan_cost_capped"] is None and row["cost_sqlstate"] == "42703"
+
+
+# --- AC-11: EXPLAIN from the model is a write refusal -------------------------------------------------
+@pytest.mark.parametrize("sql", [
+    "EXPLAIN SELECT 1",
+    "EXPLAIN ANALYZE SELECT 1",
+    "EXPLAIN (ANALYZE) SELECT 1",
+    "EXPLAIN (FORMAT JSON) SELECT * FROM biz.orders",
+])
+def test_parser_rejects_explain_as_a_write(sql):
+    assert sql_guard.parse_check(sql).decision == sql_guard.WRITE_REJECTED
+
+
+def test_model_explain_gets_the_write_refusal_and_reaches_no_database(agent_env, sample_users, spy):
+    fake = FakeModel("scripted", script=[sql_call("EXPLAIN (FORMAT JSON) SELECT * FROM biz.orders"), "never sent"])
+    res = loop.run_agent(sample_users["sales_na"], "Explain the orders query.", model=fake)
+    assert res.reply == config.get("agent.refusal_write") and res.stop == "refusal_write"
+    assert len(fake.requests) == 1
+    assert not any(s.lstrip().upper().startswith("EXPLAIN") or "SAVEPOINT" in s for s in spy)
+
+
+# --- AC-12: one fixed message, no numbers; allowed content unchanged ------------------------------------
+def test_refusal_message_is_fixed_and_digit_free(agent_env, sample_users):
+    run_id = audit.new_run_id()
+    user = sample_users["sales_na"]
+    a = tools.call("run_sql", {"sql": ORIGINAL}, user_id=user, run_id=run_id, step=1, index=0)
+    b = tools.call("run_sql", {"sql": OTHER_ORIGINAL}, user_id=user, run_id=run_id, step=1, index=1)
+    assert a.decision == b.decision == "too_expensive"
+    assert a.content == b.content == tools.TOO_EXPENSIVE_ERROR
+    assert not re.search(r"\d", tools.TOO_EXPENSIVE_ERROR)
+    ra, rb = audit_row(agent_env, a.call_id), audit_row(agent_env, b.call_id)
+    assert ra["plan_cost_capped"] > LIMIT and rb["plan_cost_capped"] > LIMIT
+    assert ra["plan_cost_capped"] != rb["plan_cost_capped"]
+
+
+def test_allowed_content_keys_are_unchanged_and_cost_is_audited(agent_env, sample_users):
+    call = tools.call("run_sql", {"sql": REWRITE}, user_id=sample_users["sales_na"], run_id=audit.new_run_id(),
+                      step=1, index=0)
+    assert call.decision == "allowed"
+    assert set(json.loads(call.content)) == {"columns", "rows", "truncated", "scope"}
+    row = audit_row(agent_env, call.call_id)
+    assert row["plan_cost"] is not None and 0 < row["plan_cost_capped"] <= LIMIT and row["cost_sqlstate"] is None
+
+
+# --- AC-13: the loop continues after a cost refusal and the rewrite runs ---------------------------------
+def test_loop_continues_after_too_expensive_and_rewrite_runs(agent_env, sample_users):
+    fake = FakeModel("scripted", script=[sql_call(ORIGINAL), sql_call(REWRITE), "Done."])
+    res = loop.run_agent(sample_users["sales_na"], "Lines with delivery and regional stats.", model=fake)
+    assert res.reply == "Done." and res.stop == "answer"
+    first = fake.requests[1]["messages"][-1]["content"]
+    assert len(first) == 1 and first[0]["type"] == "tool_result"
+    assert first[0]["is_error"] is True and first[0]["content"] == tools.TOO_EXPENSIVE_ERROR
+    second = fake.requests[2]["messages"][-1]["content"][0]
+    assert "is_error" not in second and set(json.loads(second["content"])) == {"columns", "rows", "truncated", "scope"}
+    with psycopg.connect(agent_env) as conn:
+        cur = conn.execute("SELECT * FROM audit.tool_calls WHERE run_id = %s ORDER BY started_at",
+                           (uuid.UUID(res.run_id),))
+        rows = [dict(zip([d.name for d in cur.description], r)) for r in cur.fetchall()]
+    assert [(r["status"], r["decision"]) for r in rows] == [("rejected", "too_expensive"), ("completed", "allowed")]
+    assert rows[0]["plan_cost_capped"] > LIMIT >= rows[1]["plan_cost_capped"]
+    finals = [line for line in map(json.loads, audit.log_path().read_text().splitlines())
+              if line.get("run_id") == res.run_id and line["event"] != audit.STARTED]
+    assert [line["event"] for line in finals] == ["rejected", "completed"]
+    for line, row in zip(finals, rows):
+        assert {"plan_cost", "plan_cost_capped", "cost_sqlstate"} <= set(line)
+        assert (line["plan_cost"], line["plan_cost_capped"]) == (row["plan_cost"], row["plan_cost_capped"])
+
+
+# --- AC-14: validated cost fields; NULL when the layer didn't run ----------------------------------------
+@pytest.mark.parametrize("field, value", [
+    ("plan_cost", -1.0), ("plan_cost", math.inf), ("plan_cost", math.nan), ("plan_cost_capped", -0.5),
+    ("plan_cost_capped", math.inf), ("plan_cost", "12"), ("cost_sqlstate", "4250"), ("cost_sqlstate", "42501x"),
+    ("cost_sqlstate", 42501),
+])
+def test_finish_call_rejects_bad_cost_fields_before_connecting(monkeypatch, field, value):
+    def no_connect(*a, **kw):
+        raise AssertionError("finish_call connected")
+
+    monkeypatch.setattr(audit, "_connect", no_connect)
+    with pytest.raises(ValueError):
+        audit.finish_call(str(uuid.uuid4()), status="completed", **{field: value})
+
+
+def _search_hits(*a, **kw):
+    return [Hit("POL-00042#1", "POL-00042", "Fuel surcharge policy", "text", 0.9, None)]
+
+
+def test_cost_fields_null_when_the_layer_did_not_run(agent_env, sample_users, monkeypatch):
+    monkeypatch.setattr(retrieval, "search_permitted", _search_hits)
+    run_id, user = audit.new_run_id(), sample_users["sales_na"]
+    search = tools.call("search_documents", {"query": "fuel surcharge"}, user_id=user, run_id=run_id, step=1, index=0)
+    write = tools.call("run_sql", {"sql": "DELETE FROM biz.orders"}, user_id=user, run_id=run_id, step=1, index=1)
+    assert (search.decision, write.decision) == ("allowed", "write_rejected")
+    for cid in (search.call_id, write.call_id):
+        row = audit_row(agent_env, cid)
+        assert (row["plan_cost"], row["plan_cost_capped"], row["cost_sqlstate"]) == (None, None, None)
+    lines = [json.loads(x) for x in audit.log_path().read_text().splitlines()]
+    assert lines and all(set(line) <= audit.LOG_KEYS for line in lines)
+
+
+# --- AC-15: the migration adds three NULL columns and keeps existing rows --------------------------------
+def _drop_database(url: str, dbname: str) -> None:
+    with psycopg.connect(db.with_database(url, "postgres"), autocommit=True) as conn:
+        conn.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+                     (dbname,))
+        conn.execute(pgsql.SQL("DROP DATABASE IF EXISTS {}").format(pgsql.Identifier(dbname)))
+
+
+def test_migration_003_adds_cost_columns_and_keeps_rows(agent_db_url, tmp_path, monkeypatch):
+    monkeypatch.setenv("RAAS_LOG_DIR", str(tmp_path / "logs"))
+    name = os.environ.get("RAAS_AGENT_TEST_DB", "raas_agent_test") + "_mig"
+    old = tmp_path / "migrations"
+    old.mkdir()
+    for stem in ("001_index", "002_audit"):
+        shutil.copy(db.MIGRATIONS / f"{stem}.sql", old / f"{stem}.sql")
+    url = db.create_database(name, drop=True, url=agent_db_url)
+    try:
+        real = db.MIGRATIONS
+        monkeypatch.setattr(db, "MIGRATIONS", old)
+        assert db.migrate(url) == ["001_index", "002_audit"]
+        cid = audit.begin_call(run_id=audit.new_run_id(), step=1, tool_call_index=0, user_id="u005", tool="run_sql",
+                               args={"sql": "SELECT 1"}, url=url)
+        with pytest.raises(audit.AuditUnavailable):
+            audit.finish_call(cid, status="completed", decision="allowed", row_count=1, url=url)
+        monkeypatch.setattr(db, "MIGRATIONS", real)
+        assert db.migrate(url) == ["003_audit_cost"]
+        with psycopg.connect(url) as conn:
+            cols = dict(conn.execute(
+                "SELECT column_name, data_type FROM information_schema.columns"
+                " WHERE table_schema = 'audit' AND table_name = 'tool_calls'"
+                " AND column_name IN ('plan_cost', 'plan_cost_capped', 'cost_sqlstate')").fetchall())
+            row = conn.execute("SELECT status, plan_cost, plan_cost_capped, cost_sqlstate FROM audit.tool_calls"
+                               " WHERE call_id = %s", (uuid.UUID(cid),)).fetchone()
+        assert cols == {"plan_cost": "double precision", "plan_cost_capped": "double precision", "cost_sqlstate": "text"}
+        assert row == ("started", None, None, None)
+        assert audit.finish_call(cid, status="completed", decision="allowed", row_count=1, url=url) is True
+        assert db.migrate(url) == []
+    finally:
+        _drop_database(agent_db_url, name)
