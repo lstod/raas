@@ -244,7 +244,8 @@ def test_rule_both_tiers_empty_gives_no_limit():
 
 def test_write_limit_changes_one_line_then_replaces_it(tmp_path):
     path = tmp_path / "deployment.yaml"
-    original = cal.DEPLOYMENT.read_text()
+    original = "".join(line for line in cal.DEPLOYMENT.read_text().splitlines(keepends=True)
+                       if "max_plan_cost" not in line)
     path.write_text(original)
     assert cal.write_limit(path, 200_000) is True
     before, after = original.splitlines(keepends=True), path.read_text().splitlines(keepends=True)
