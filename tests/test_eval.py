@@ -51,6 +51,18 @@ def test_calllog_sees_module_attribute_calls(tmp_path):
     assert row["raw_text"] == "one" and row["ts"]
 
 
+def test_calllog_line_carries_stop_reason(tmp_path):
+    script = ["whole", {"text": "cut off at 1,2", "stop_reason": "max_tokens"}, RuntimeError("api down")]
+    with provider.using(FakeModel("scripted", script)), calllog.bind(tmp_path), calllog.question("q-1"):
+        ask()
+        ask()
+        with pytest.raises(RuntimeError):
+            ask()
+    rows = call_rows(tmp_path)
+    assert [r["stop_reason"] for r in rows] == ["end_turn", "max_tokens", None]
+    assert rows[1]["raw_text"] == "cut off at 1,2"
+
+
 def test_calllog_rebinds_from_imported_alias(tmp_path, monkeypatch):
     mod = types.ModuleType("app._calllog_probe")
     mod.complete = provider.complete                       # as `from app.provider import complete` would

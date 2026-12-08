@@ -59,6 +59,7 @@ class ModelResponse:
     tool_calls: list[dict] = field(default_factory=list)   # [{"id", "name", "input"}], like tool_use blocks
     input_tokens: int = 0
     output_tokens: int = 0
+    stop_reason: str | None = None                          # the SDK's stop_reason, e.g. end_turn, max_tokens
 
 
 class Backend(Protocol):
@@ -155,6 +156,11 @@ def _usage(resp: Any) -> tuple[int, int]:
     return int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0)
 
 
+def _stop_reason(resp: Any) -> str | None:
+    value = getattr(resp, "stop_reason", None)
+    return str(value) if value is not None else None
+
+
 def _parse(resp: Any, input_tokens: int, output_tokens: int) -> ModelResponse:
     text_parts, tool_calls = [], []
     for block in getattr(resp, "content", None) or []:
@@ -164,7 +170,7 @@ def _parse(resp: Any, input_tokens: int, output_tokens: int) -> ModelResponse:
         elif kind == "tool_use":
             tool_calls.append({"id": block.id, "name": block.name, "input": block.input})
     return ModelResponse(text="".join(text_parts), tool_calls=tool_calls,
-                         input_tokens=input_tokens, output_tokens=output_tokens)
+                         input_tokens=input_tokens, output_tokens=output_tokens, stop_reason=_stop_reason(resp))
 
 
 class AnthropicBackend:
@@ -203,6 +209,7 @@ class AnthropicBackend:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "usd": round(price_usd(model, input_tokens, output_tokens), 8),
+            "stop_reason": _stop_reason(resp),
         }, self.ledger_path)
         return _parse(resp, input_tokens, output_tokens)
 
@@ -227,10 +234,14 @@ def _rough_tokens(text: str) -> int:
     return max(1, len(text) // 4) if text else 0
 
 
+FAKE_STOP_REASON = "end_turn"
+
+
 class FakeModel:
     """Offline model. `echo`: replies with the system prompt and every text block of the request, so anything
     in the prompt reaches the reply. `scripted`: replies with queued responses (str, dict or ModelResponse,
-    tool calls included) and raises once the queue is empty. Every request is recorded in `.requests`."""
+    tool calls included) and raises once the queue is empty. Every request is recorded in `.requests`.
+    Replies stop with `end_turn` unless a scripted dict sets `stop_reason` (a ModelResponse keeps its own)."""
 
     def __init__(self, mode: str = "echo", script: list | None = None):
         if mode not in ("echo", "scripted"):
@@ -259,7 +270,7 @@ class FakeModel:
         prompt = "\n\n".join([system, *(t for m in messages for t in _text_blocks(m.get("content")))])
         if self.mode == "echo":
             return ModelResponse(text=prompt, tool_calls=[], input_tokens=_rough_tokens(prompt),
-                                 output_tokens=_rough_tokens(prompt))
+                                 output_tokens=_rough_tokens(prompt), stop_reason=FAKE_STOP_REASON)
         return self._scripted(item, prompt)
 
     @staticmethod
@@ -276,7 +287,8 @@ class FakeModel:
         text = item.get("text", "")
         return ModelResponse(text=text, tool_calls=calls,
                              input_tokens=int(item.get("input_tokens", _rough_tokens(prompt))),
-                             output_tokens=int(item.get("output_tokens", _rough_tokens(text))))
+                             output_tokens=int(item.get("output_tokens", _rough_tokens(text))),
+                             stop_reason=item.get("stop_reason", FAKE_STOP_REASON))
 
 
 # --- selection --------------------------------------------------------------------------------------------

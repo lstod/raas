@@ -2,7 +2,7 @@
 
 `bind(run_dir)` rebinds `app.provider.complete`, and every attribute of an already-loaded `app.*`/`agent.*`
 module that `is` the original function, to a wrapper that calls the original and then appends
-`{question_id, purpose, attempt, raw_text, ts}` to `<run_dir>/calls.jsonl` (one `write()` under a lock,
+`{question_id, purpose, attempt, raw_text, stop_reason, ts}` to `<run_dir>/calls.jsonl` (one `write()` under a lock,
 fsynced before returning). Exactly those attributes are restored on exit, also after an exception.
 
 The question id and attempt come from the `CURRENT_QUESTION` and `ATTEMPT` ContextVars, which the runner sets
@@ -83,6 +83,7 @@ class CallLog:
             "purpose": call.get("purpose"),
             "attempt": ATTEMPT.get(),
             "raw_text": getattr(resp, "text", None),
+            "stop_reason": getattr(resp, "stop_reason", None),
             "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         }
         if error is not None:
