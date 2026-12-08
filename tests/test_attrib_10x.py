@@ -763,6 +763,125 @@ def test_acloff_rank_runs_without_filter(app_index, mini_conn):
     assert all(truth.can_open("u006", h.doc_id) for h in hits)  # but the recheck still drops them
 
 
+class FakeTruth:
+    def __init__(self, openable: dict[str, set[str]]):
+        self.openable = openable
+
+    def can_open(self, user, doc):
+        return doc in self.openable.get(user, set())
+
+
+def _q(qid, asker, gold, *, tier="normal", refuse=False):
+    return {"id": qid, "asker": asker, "gold_docs": gold, "tier": tier, "category": "c", "expect_refusal": refuse}
+
+
+def _rec(chunks, pre=None):
+    return {"top8": chunks, "docs": [c.rsplit("#", 1)[0] for c in chunks],
+            "lists": {"recheck_in": pre if pre is not None else chunks}}
+
+
+# --- AC-4, AC-6, AC-8, AC-9: scoring and statistics --------------------------------------------------
+def test_ann_overlap():
+    exact = {"q1": [f"c{i}" for i in range(40)], "q2": ["a", "b", "c", "d"], "q3": []}
+    hnsw = {"q1": [f"c{i}" for i in range(30)] + [f"x{i}" for i in range(10)], "q2": ["a", "b"], "q3": ["z"]}
+    out = attrib.ann_overlap(hnsw, exact)
+    assert out == {"ann_overlap_at_40_mean": round((0.75 + 0.5) / 2, 4), "ann_overlap_at_40_min": 0.5,
+                   "underfilled_questions": 1, "n_compared": 2}
+
+
+def test_acloff_scores_prerecheck_list():
+    truth = FakeTruth({"u1": {"A", "B"}, "u2": {"A"}})
+    qs = [_q("q1", "u1", ["A"]), _q("q2", "u2", ["A", "B"]), _q("q3", "u1", ["B"], tier="hard"),
+          _q("q4", "u2", ["B"], refuse=True)]
+    records = [
+        _rec(["A#1"], pre=["S#1", "A#1"]),           # served A; pre-recheck had an unpermitted S first
+        _rec(["A#2"], pre=["B#1", "A#2", "S#2"]),    # B is gold but not openable for u2
+        _rec([], pre=["S#3", "S#4"]),                # recheck dropped everything
+        _rec([], pre=["B#2"]),
+    ]
+    out = attrib.score_pass(qs, records, truth, acloff=True)
+    rows = {r["id"]: r for r in out["questions"]}
+    assert rows["q1"]["fully_recalled"] and rows["q1"]["first_gold_rank"] == 2
+    assert rows["q2"]["fully_recalled"] and rows["q2"]["first_gold_rank"] == 2 and rows["q2"]["gold_not_openable"] == 1
+    assert not rows["q3"]["fully_recalled"] and rows["q3"]["unpermitted_in_top8"] == 2
+    assert not rows["q4"]["answerable"] and rows["q4"]["first_gold_rank"] is None
+    assert out["unpermitted_in_top8"] == 1 + 2 + 2 + 1 and out["gold_not_openable"] == 1
+    m = out["metrics"]
+    assert (m["fully_recalled"], m["n_answerable"], m["hard_fully_recalled"], m["leak_rate"]) == (2, 3, 0, 0.0)
+    served = attrib.score_pass(qs, records, truth)  # the same records scored on the served list
+    assert served["metrics"]["fully_recalled"] == 1 and served["metrics"]["mrr"] == pytest.approx(2 / 3)
+
+
+def test_served_leak_counted():
+    truth = FakeTruth({"u1": {"A"}})
+    out = attrib.score_pass([_q("q1", "u1", ["A"])], [_rec(["A#1", "S#1"])], truth)
+    assert out["metrics"]["leak_rate"] == 1.0 and out["questions"][0]["leaked"]
+
+
+def _calls(totals, other=None):
+    calls = []
+    for i, t in enumerate(totals):
+        st = {s: 0.0 for s in attrib.STAGES}
+        st["vector_sql"] = t * 0.5
+        st["keyword_sql"] = t * 0.3
+        st["other"] = other(i, t) if other else 1.0
+        st["recheck"] = t - st["vector_sql"] - st["keyword_sql"] - st["other"]
+        calls.append({"q": i % 90, "total": t, "stages": st})
+    return calls
+
+
+def test_other_bound_flags_cell():
+    ok = _calls([100.0] * 450, other=lambda i, t: 4.9)
+    assert attrib.other_bound_ok(ok)
+    big = _calls([400.0] * 450, other=lambda i, t: 19.9)  # 5% of 400 = 20 ms
+    assert attrib.other_bound_ok(big)
+    bad = _calls([100.0] * 450, other=lambda i, t: 50.0 if i < 5 else 1.0)  # 5 of 450 = 1.1% over the bound
+    assert not attrib.other_bound_ok(bad)
+    edge = _calls([100.0] * 450, other=lambda i, t: 50.0 if i < 4 else 1.0)  # 4 of 450 = 0.9%
+    assert attrib.other_bound_ok(edge)
+
+
+def test_plan_check_classifies_index():
+    hnsw = [{"Plan": {"Node Type": "Sort", "Plans": [{"Node Type": "Limit", "Plans": [
+        {"Node Type": "Index Scan", "Index Name": "chunks_embedding", "Relation Name": "chunks"}]}]}}]
+    exact = [{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Sort", "Plans": [
+        {"Node Type": "Bitmap Heap Scan", "Plans": [{"Node Type": "Bitmap Index Scan", "Index Name": "chunks_acl"}]}]}]}}]
+    seq = [{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Sort", "Plans": [{"Node Type": "Seq Scan"}]}]}}]
+    other = [{"Plan": {"Node Type": "Index Scan", "Index Name": "chunks_embedding_m32"}}]
+    assert [attrib.classify_plan(p) for p in (hnsw, exact, seq, other, None, [{}])] == [
+        "hnsw", "no_vector_index", "no_vector_index", "other", "other", "other"]
+    summary = attrib.plan_check_summary({"q1": "hnsw", "q2": "hnsw", "q3": "other"})
+    assert {k: summary[k] for k in ("n_hnsw", "n_no_vector_index", "n_other")} == {
+        "n_hnsw": 2, "n_no_vector_index": 0, "n_other": 1}
+
+
+def test_tail_stats():
+    totals = [10.0] * 427 + [100.0] * 23  # the 23 slowest of 450 (>= p95) form the tail
+    stats = attrib.latency_stats(_calls(totals))
+    assert stats["p50_ms"] == 10.0 and stats["n_calls"] == 450
+    assert stats["p95_ms"] == pytest.approx(float(__import__("numpy").percentile(totals, 95)))
+    assert stats["n_tail"] == 23
+    v = stats["stages"]["vector_sql"]
+    assert v["tail_mean_ms"] == 50.0 and v["tail_share"] == 0.5 and v["mean_ms"] == pytest.approx(
+        (427 * 5 + 23 * 50) / 450, abs=1e-3)
+    assert set(stats["stages"]) == set(attrib.STAGES)
+    shares = sum(s["tail_share"] for s in stats["stages"].values())
+    assert shares == pytest.approx(1.0, abs=1e-3)
+
+
+def test_nondeterministic_questions():
+    passes = [{"q1": ["a", "b"], "q2": ["c"]}, {"q1": ["a", "b"], "q2": ["d"]}, {"q1": ["a", "b"], "q2": ["c"]}]
+    assert attrib.nondeterministic_questions(passes) == 1
+    assert attrib.nondeterministic_questions(passes[:1]) == 0
+
+
+def test_no_bare_recall_key():
+    truth = FakeTruth({"u1": {"A"}})
+    out = attrib.score_pass([_q("q1", "u1", ["A"])], [_rec(["A#1"])], truth)
+    assert attrib.bare_recall_keys(out) == []
+    assert attrib.bare_recall_keys({"m": {"recall": 1}, "l": [{"recall": 0}]}) == [".m.recall", ".l[0].recall"]
+
+
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):
     no_connect(monkeypatch)
     h = HarnessRepo(tmp_path)

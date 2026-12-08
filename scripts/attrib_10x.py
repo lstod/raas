@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from app import config
+from eval.common import SourceTruth
 from scripts import loadgate
 
 ROOT = config.ROOT
@@ -890,6 +891,175 @@ def research_path(cell: Cell | str, *, clock=None, s3_df: tuple[dict, int] | Non
     finally:
         for name, obj in originals.items():
             setattr(retrieval, name, obj)
+
+
+# --- scoring and statistics (spec §4 Scoring, Latency; AC-4, AC-6, AC-8, AC-9) -----------------------
+def doc_of(chunk_id: str) -> str:
+    return chunk_id.rsplit("#", 1)[0]
+
+
+def score_row(question: dict, record: dict, truth: SourceTruth, *, acloff: bool = False, k: int = K) -> dict:
+    """One question scored by `eval.retrieval`'s rules on the served top k, or (`.acloff`) on the pre-recheck
+    top k against the gold documents the asker may open."""
+    asker = question["asker"]
+    gold = list(question.get("gold_docs") or [])
+    answerable = bool(not question.get("expect_refusal") and gold)
+    served_docs = list(record["docs"])[:k]
+    row: dict = {"id": question["id"], "tier": question.get("tier"), "category": question.get("category"),
+                 "answerable": answerable, "top8": list(record["top8"])[:k],
+                 "leaked": any(not truth.can_open(asker, d) for d in dict.fromkeys(served_docs))}
+    if acloff:
+        lists = record.get("lists") or {}
+        pre = list(lists.get("recheck_in") or (lists.get("fused") or [])[:k])[:k]
+        docs = [doc_of(c) for c in pre]
+        target = [g for g in gold if truth.can_open(asker, g)]
+        row["prerecheck_top8"] = pre
+        row["unpermitted_in_top8"] = sum(1 for d in docs if not truth.can_open(asker, d))
+        row["gold_not_openable"] = len(gold) - len(target) if answerable else 0
+    else:
+        docs, target = served_docs, gold
+    first = next((i for i, d in enumerate(docs, start=1) if d in target), None)
+    row["fully_recalled"] = bool(answerable and target and set(target) <= set(docs))
+    row["first_gold_rank"] = first if answerable else None
+    return row
+
+
+def _mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def pass_metrics(rows: list[dict]) -> dict:
+    answerable = [r for r in rows if r["answerable"]]
+    hard = [r for r in answerable if r["tier"] == "hard"]
+    out = {
+        "gold_recall_at_8": _mean([1.0 if r["fully_recalled"] else 0.0 for r in answerable]),
+        "fully_recalled": sum(1 for r in answerable if r["fully_recalled"]),
+        "mrr": _mean([1.0 / r["first_gold_rank"] if r["first_gold_rank"] else 0.0 for r in answerable]),
+        "hard_recall_at_8": _mean([1.0 if r["fully_recalled"] else 0.0 for r in hard]),
+        "hard_fully_recalled": sum(1 for r in hard if r["fully_recalled"]),
+        "leak_rate": _mean([1.0 if r["leaked"] else 0.0 for r in rows]),
+        "n_questions": len(rows),
+        "n_answerable": len(answerable),
+        "n_hard": len(hard),
+    }
+    return out
+
+
+def score_pass(questions: list[dict], records: list[dict], truth: SourceTruth, *, acloff: bool = False) -> dict:
+    rows = [score_row(q, r, truth, acloff=acloff) for q, r in zip(questions, records)]
+    out = {"metrics": pass_metrics(rows), "questions": rows}
+    if acloff:
+        out["unpermitted_in_top8"] = sum(r["unpermitted_in_top8"] for r in rows)
+        out["gold_not_openable"] = sum(r["gold_not_openable"] for r in rows)
+    return out
+
+
+def ann_overlap(hnsw: dict[str, list[str]], exact: dict[str, list[str]], depth: int = CANDIDATES) -> dict:
+    """Share of the exact reference's vector top 40 the HNSW vector ranker returned, per question (mean, min),
+    and the questions where HNSW returned fewer ids than the exact reference."""
+    shares, underfilled = [], 0
+    for qid, ref in exact.items():
+        ref = list(ref)[:depth]
+        got = list(hnsw.get(qid) or [])[:depth]
+        if not ref:
+            continue
+        shares.append(len(set(got) & set(ref)) / len(ref))
+        underfilled += int(len(got) < len(ref))
+    return {"ann_overlap_at_40_mean": round(_mean(shares), 4) if shares else None,
+            "ann_overlap_at_40_min": round(min(shares), 4) if shares else None,
+            "underfilled_questions": underfilled, "n_compared": len(shares)}
+
+
+def pct(values, q: float) -> float | None:
+    import numpy as np
+
+    return round(float(np.percentile(list(values), q)), 3) if len(values) else None
+
+
+def latency_stats(calls: list[dict]) -> dict:
+    """p50/p95 over the calls, p95 of per-question medians, and per stage p50, p95, mean, tail mean and tail
+    share; the tail is the calls at or above the cell's p95."""
+    import numpy as np
+
+    totals = [c["total"] for c in calls]
+    p95 = float(np.percentile(totals, 95))
+    by_q: dict[Any, list[float]] = {}
+    for c in calls:
+        by_q.setdefault(c["q"], []).append(c["total"])
+    tail = [c for c in calls if c["total"] >= p95]
+    tail_total = sum(c["total"] for c in tail)
+    stages = {}
+    for s in STAGES:
+        vals = [c["stages"][s] for c in calls]
+        tail_vals = [c["stages"][s] for c in tail]
+        stages[s] = {"p50_ms": pct(vals, 50), "p95_ms": pct(vals, 95), "mean_ms": round(float(np.mean(vals)), 3),
+                     "tail_mean_ms": round(float(np.mean(tail_vals)), 3),
+                     "tail_share": round(sum(tail_vals) / tail_total, 4) if tail_total else None}
+    return {"p50_ms": pct(totals, 50), "p95_ms": round(p95, 3),
+            "p95_question_median_ms": pct([float(np.median(v)) for v in by_q.values()], 95),
+            "n_calls": len(calls), "n_tail": len(tail), "stages": stages}
+
+
+def other_bound_ok(calls: list[dict]) -> bool:
+    ok = sum(1 for c in calls if c["stages"]["other"] <= max(OTHER_BOUND_MS, OTHER_BOUND_SHARE_OF_TOTAL * c["total"]))
+    return bool(calls) and ok / len(calls) >= OTHER_BOUND_MIN_CALLS
+
+
+def nondeterministic_questions(passes: list[dict[str, list[str]]]) -> int:
+    """Questions whose top 8 differs between passes (each pass: question id -> top 8 chunk ids)."""
+    if not passes:
+        return 0
+    return sum(1 for qid in passes[0] if len({tuple(p.get(qid) or ()) for p in passes}) > 1)
+
+
+def plan_nodes(plan: Any) -> list[dict]:
+    """Every node of an EXPLAIN (FORMAT JSON) plan, depth first."""
+    if isinstance(plan, list):
+        plan = plan[0] if plan else {}
+    root = plan.get("Plan") if isinstance(plan, dict) and "Plan" in plan else plan
+    out, stack = [], [root] if isinstance(root, dict) else []
+    while stack:
+        node = stack.pop()
+        out.append(node)
+        stack.extend(reversed(node.get("Plans") or []))
+    return out
+
+
+def classify_plan(plan: Any) -> str:
+    """`hnsw` if the vector query used `chunks_embedding`, `no_vector_index` if it used no vector index, else
+    `other` (no plan, or another index on the embedding)."""
+    try:
+        nodes = plan_nodes(plan)
+    except (AttributeError, TypeError, IndexError):
+        return "other"
+    if not nodes or not all(isinstance(n, dict) and "Node Type" in n for n in nodes):
+        return "other"
+    names = {n.get("Index Name") for n in nodes if n.get("Index Name")}
+    if "chunks_embedding" in names:
+        return "hnsw"
+    if any("embedding" in name for name in names):
+        return "other"
+    return "no_vector_index"
+
+
+def plan_check_summary(by_question: dict[str, str]) -> dict:
+    values = list(by_question.values())
+    return {"n_hnsw": values.count("hnsw"), "n_no_vector_index": values.count("no_vector_index"),
+            "n_other": values.count("other"), "by_question": dict(by_question)}
+
+
+def bare_recall_keys(obj: Any, path: str = "") -> list[str]:
+    """Paths of any dict key named exactly `recall` (AC-8: the two recall meanings are never conflated)."""
+    found = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key == "recall":
+                found.append(f"{path}.{key}")
+            found += bare_recall_keys(value, f"{path}.{key}")
+    elif isinstance(obj, list):
+        for i, value in enumerate(obj):
+            found += bare_recall_keys(value, f"{path}[{i}]")
+    return found
 
 
 # --- CLI ----------------------------------------------------------------------------------------------
