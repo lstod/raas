@@ -133,17 +133,29 @@ can tell good from weak, and it caught a real defect ([PR #4](https://github.com
 ## 3. Agent with guardrails
 
 **Two tools, one layered SQL guard.** The tools are `search_documents` (the assistant's permissioned
-search) and `run_sql`; neither accepts a user identity. The guard has an allowlist parser, a grant pre-check, the database layer and row-level security,
+search) and `run_sql`; neither accepts a user identity. The guard has five layers: an allowlist parser, a grant pre-check, a cost estimate, the database layer and row-level security,
 each testable alone. The query runs as the user's own database role, in a read-only transaction that
-rejects stacked statements, capped at 200 rows and 3 s. Per-user roles beat
+rejects stacked statements, capped at 200 rows and 3 s. Before it runs, the cost layer reads the planner's
+`EXPLAIN (FORMAT JSON)` on that same connection, under a savepoint with a 1 s timeout, and refuses a query
+whose estimate, capped to the rows the 201-row read can fetch, is above 200,000 planner units (not ms). The
+limit sits 5.39x above the largest legitimate read and 23.19x below a query that reads `order_lines` three
+times (`docs/evidence/sql-cost-calibration.json`). A refused query is never sent; the model gets a fixed
+error with no number and may rewrite it. The estimate uses whole-table statistics that row-level security
+does not filter, so a refusal is an oracle on hidden row counts:
+at most one bit per call and 6 per run, unbounded across runs; every probe leaves an audit row with its estimate; reveals planner statistics, never row contents or document text.
+Per-user roles beat
 one shared gateway role because the database still holds with the parser off, at the cost of a fresh
 connection per call. A write or denial ends the run with a fixed refusal, so the model cannot probe by
 rephrasing. **Audit before execute:** each call commits a `started` row before it runs; if the
 audit write fails, the tool does not run and the API returns 503.
 
-**What breaks first at 10x.** Not data volume: on 30,000 orders, queries took p50 11.4–12.7 ms through all
-four layers (`docs/evidence/agent-sql-10x.json`). The expected first break, not measured, is the per-user
-role model: about 2,400 roles with no connection pooling across users.
+**What breaks first at 10x.** Not data volume: on 30,000 orders, queries took p50 12.7–16.0 ms through all
+five layers, the cost estimate adding about 1 ms per call (`docs/evidence/agent-sql-10x.json`). The first
+measured break is the cost limit. It is calibrated for the 1x deployment and must be recalibrated with
+`scripts.sql_cost_calibration` when the data scale changes: at 10x it would refuse a legitimate read,
+`lateral_count_per_order_top10` (371,250 at 10x), and the 10x calibration gives a limit of 10,000,000. The
+expected next break, not measured, is the per-user role model: about 2,400 roles with no connection pooling
+across users.
 
 **Failing halfway.** Killed mid-run and reconciled, interrupted calls were marked `aborted`, each ran at
 most once, and business tables did not change (`docs/evidence/agent-kill.json`). Queries are read-only, so
@@ -151,7 +163,8 @@ re-running is safe.
 
 **Proving it is correct.** Each layer is tested with the others off; the database alone stops every write,
 DDL and stacked statement tried. The parser rejects 87 state-changing statements across 33 families and
-allows 34 legitimate reads. Ten live cases, including prompt injection planted in a customer notes field,
+allows 34 legitimate reads. The query the cost layer refuses and its single-read rewrite return exactly the
+same rows for two users, with both `EXCEPT ALL` directions empty (`agent/tests/test_cost_guard.py`). Ten live cases, including prompt injection planted in a customer notes field,
 scored 1.0 with 0 changed tables in every baseline run and in PR #7.
 
 ## 4. Known limitations

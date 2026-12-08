@@ -4,6 +4,19 @@
   "seed": 7,
   "runs_per_pair": 20,
   "warmup_per_pair": 1,
+  "arms": {
+    "four": [
+      "db",
+      "parser",
+      "precheck"
+    ],
+    "five": [
+      "cost",
+      "db",
+      "parser",
+      "precheck"
+    ]
+  },
   "seed_stats": {
     "rows": {
       "products": 40,
@@ -15,13 +28,14 @@
       "sales_targets": 24,
       "compensation": 240
     },
-    "seconds": 2.1
+    "seconds": 2.41
   },
   "limits": {
     "row_cap": 200,
     "statement_timeout_ms": 3000,
     "cancel_grace_s": 1.0
   },
+  "max_plan_cost": 200000.0,
   "open_orders_customer_id": 12,
   "users": {
     "sales_na": {
@@ -33,8 +47,14 @@
         "grp-sales-na"
       ],
       "executed_queries": 7,
-      "p50_ms": 11.43,
-      "p95_ms": 18.29
+      "four": {
+        "p50_ms": 11.66,
+        "p95_ms": 20.04
+      },
+      "five": {
+        "p50_ms": 12.69,
+        "p95_ms": 20.71
+      }
     },
     "finance": {
       "user_id": "u050",
@@ -46,8 +66,14 @@
         "grp-proj-kestrel"
       ],
       "executed_queries": 6,
-      "p50_ms": 12.71,
-      "p95_ms": 22.52
+      "four": {
+        "p50_ms": 14.99,
+        "p95_ms": 23.92
+      },
+      "five": {
+        "p50_ms": 15.99,
+        "p95_ms": 27.54
+      }
     },
     "leadership": {
       "user_id": "u001",
@@ -58,8 +84,34 @@
         "grp-managers"
       ],
       "executed_queries": 8,
-      "p50_ms": 12.6,
-      "p95_ms": 22.62
+      "four": {
+        "p50_ms": 13.07,
+        "p95_ms": 23.57
+      },
+      "five": {
+        "p50_ms": 14.4,
+        "p95_ms": 24.36
+      }
+    }
+  },
+  "overhead_ms": {
+    "overall": {
+      "median_paired_diff": 1.01,
+      "p50_diff": 1.0
+    },
+    "per_user": {
+      "sales_na": {
+        "median_paired_diff": 1.11,
+        "p50_diff": 1.03
+      },
+      "finance": {
+        "median_paired_diff": 0.99,
+        "p50_diff": 1.0
+      },
+      "leadership": {
+        "median_paired_diff": 0.91,
+        "p50_diff": 1.32
+      }
     }
   },
   "queries": [
@@ -74,8 +126,14 @@
           "rows": 1,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 9.15,
-          "p95_ms": 10.95
+          "four": {
+            "p50_ms": 11.03,
+            "p95_ms": 15.38
+          },
+          "five": {
+            "p50_ms": 12.19,
+            "p95_ms": 13.88
+          }
         },
         "finance": {
           "decision": "allowed",
@@ -83,8 +141,14 @@
           "rows": 3,
           "truncated": false,
           "scope": null,
-          "p50_ms": 9.68,
-          "p95_ms": 9.91
+          "four": {
+            "p50_ms": 11.67,
+            "p95_ms": 144.35
+          },
+          "five": {
+            "p50_ms": 13.83,
+            "p95_ms": 37.82
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -92,8 +156,14 @@
           "rows": 3,
           "truncated": false,
           "scope": null,
-          "p50_ms": 9.69,
-          "p95_ms": 10.13
+          "four": {
+            "p50_ms": 11.03,
+            "p95_ms": 11.75
+          },
+          "five": {
+            "p50_ms": 12.23,
+            "p95_ms": 12.97
+          }
         }
       }
     },
@@ -108,8 +178,14 @@
           "rows": 23,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 11.83,
-          "p95_ms": 12.12
+          "four": {
+            "p50_ms": 11.6,
+            "p95_ms": 17.32
+          },
+          "five": {
+            "p50_ms": 12.38,
+            "p95_ms": 17.84
+          }
         },
         "finance": {
           "decision": "allowed",
@@ -117,8 +193,14 @@
           "rows": 23,
           "truncated": false,
           "scope": null,
-          "p50_ms": 13.48,
-          "p95_ms": 13.9
+          "four": {
+            "p50_ms": 15.49,
+            "p95_ms": 17.14
+          },
+          "five": {
+            "p50_ms": 16.35,
+            "p95_ms": 18.28
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -126,8 +208,14 @@
           "rows": 23,
           "truncated": false,
           "scope": null,
-          "p50_ms": 13.35,
-          "p95_ms": 13.64
+          "four": {
+            "p50_ms": 15.77,
+            "p95_ms": 16.8
+          },
+          "five": {
+            "p50_ms": 16.3,
+            "p95_ms": 17.41
+          }
         }
       }
     },
@@ -142,8 +230,14 @@
           "rows": 10,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 12.39,
-          "p95_ms": 13.08
+          "four": {
+            "p50_ms": 14.87,
+            "p95_ms": 15.35
+          },
+          "five": {
+            "p50_ms": 16.24,
+            "p95_ms": 16.96
+          }
         },
         "finance": {
           "decision": "allowed",
@@ -151,8 +245,14 @@
           "rows": 10,
           "truncated": false,
           "scope": null,
-          "p50_ms": 14.69,
-          "p95_ms": 15.29
+          "four": {
+            "p50_ms": 17.66,
+            "p95_ms": 21.41
+          },
+          "five": {
+            "p50_ms": 18.69,
+            "p95_ms": 38.33
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -160,8 +260,14 @@
           "rows": 10,
           "truncated": false,
           "scope": null,
-          "p50_ms": 14.78,
-          "p95_ms": 16.11
+          "four": {
+            "p50_ms": 15.47,
+            "p95_ms": 16.33
+          },
+          "five": {
+            "p50_ms": 16.23,
+            "p95_ms": 17.08
+          }
         }
       }
     },
@@ -176,8 +282,14 @@
           "rows": 0,
           "truncated": false,
           "scope": null,
-          "p50_ms": 0.27,
-          "p95_ms": 0.36
+          "four": {
+            "p50_ms": 0.25,
+            "p95_ms": 0.31
+          },
+          "five": {
+            "p50_ms": 0.25,
+            "p95_ms": 0.31
+          }
         },
         "finance": {
           "decision": "allowed",
@@ -185,8 +297,14 @@
           "rows": 1,
           "truncated": false,
           "scope": null,
-          "p50_ms": 8.18,
-          "p95_ms": 8.51
+          "four": {
+            "p50_ms": 8.55,
+            "p95_ms": 11.27
+          },
+          "five": {
+            "p50_ms": 9.46,
+            "p95_ms": 10.94
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -194,8 +312,14 @@
           "rows": 1,
           "truncated": false,
           "scope": null,
-          "p50_ms": 7.89,
-          "p95_ms": 8.14
+          "four": {
+            "p50_ms": 8.37,
+            "p95_ms": 9.43
+          },
+          "five": {
+            "p50_ms": 9.44,
+            "p95_ms": 10.57
+          }
         }
       }
     },
@@ -210,8 +334,14 @@
           "rows": 5,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 11.41,
-          "p95_ms": 11.73
+          "four": {
+            "p50_ms": 12.19,
+            "p95_ms": 13.52
+          },
+          "five": {
+            "p50_ms": 13.04,
+            "p95_ms": 14.34
+          }
         },
         "finance": {
           "decision": "permission_denied",
@@ -219,8 +349,14 @@
           "rows": 0,
           "truncated": false,
           "scope": null,
-          "p50_ms": 0.4,
-          "p95_ms": 0.53
+          "four": {
+            "p50_ms": 0.4,
+            "p95_ms": 0.47
+          },
+          "five": {
+            "p50_ms": 0.41,
+            "p95_ms": 0.51
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -228,8 +364,14 @@
           "rows": 5,
           "truncated": false,
           "scope": null,
-          "p50_ms": 13.49,
-          "p95_ms": 13.74
+          "four": {
+            "p50_ms": 14.21,
+            "p95_ms": 15.7
+          },
+          "five": {
+            "p50_ms": 15.27,
+            "p95_ms": 16.33
+          }
         }
       }
     },
@@ -244,8 +386,14 @@
           "rows": 8,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 18.25,
-          "p95_ms": 18.72
+          "four": {
+            "p50_ms": 19.31,
+            "p95_ms": 23.46
+          },
+          "five": {
+            "p50_ms": 20.17,
+            "p95_ms": 24.94
+          }
         },
         "finance": {
           "decision": "allowed",
@@ -253,8 +401,14 @@
           "rows": 8,
           "truncated": false,
           "scope": null,
-          "p50_ms": 22.33,
-          "p95_ms": 23.23
+          "four": {
+            "p50_ms": 23.5,
+            "p95_ms": 24.3
+          },
+          "five": {
+            "p50_ms": 24.53,
+            "p95_ms": 25.76
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -262,8 +416,14 @@
           "rows": 8,
           "truncated": false,
           "scope": null,
-          "p50_ms": 22.58,
-          "p95_ms": 25.2
+          "four": {
+            "p50_ms": 23.5,
+            "p95_ms": 25.22
+          },
+          "five": {
+            "p50_ms": 24.21,
+            "p95_ms": 25.47
+          }
         }
       }
     },
@@ -278,8 +438,14 @@
           "rows": 1,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 6.77,
-          "p95_ms": 7.29
+          "four": {
+            "p50_ms": 7.23,
+            "p95_ms": 7.68
+          },
+          "five": {
+            "p50_ms": 8.39,
+            "p95_ms": 8.93
+          }
         },
         "finance": {
           "decision": "allowed",
@@ -287,8 +453,14 @@
           "rows": 1,
           "truncated": false,
           "scope": null,
-          "p50_ms": 7.02,
-          "p95_ms": 11.37
+          "four": {
+            "p50_ms": 7.05,
+            "p95_ms": 7.81
+          },
+          "five": {
+            "p50_ms": 7.98,
+            "p95_ms": 8.65
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -296,8 +468,14 @@
           "rows": 1,
           "truncated": false,
           "scope": null,
-          "p50_ms": 6.73,
-          "p95_ms": 7.12
+          "four": {
+            "p50_ms": 7.32,
+            "p95_ms": 8.2
+          },
+          "five": {
+            "p50_ms": 8.34,
+            "p95_ms": 9.21
+          }
         }
       }
     },
@@ -312,8 +490,14 @@
           "rows": 4,
           "truncated": false,
           "scope": "rows limited to regions: NA",
-          "p50_ms": 9.55,
-          "p95_ms": 10.76
+          "four": {
+            "p50_ms": 9.76,
+            "p95_ms": 10.32
+          },
+          "five": {
+            "p50_ms": 10.96,
+            "p95_ms": 11.63
+          }
         },
         "finance": {
           "decision": "permission_denied",
@@ -321,8 +505,14 @@
           "rows": 0,
           "truncated": false,
           "scope": null,
-          "p50_ms": 0.27,
-          "p95_ms": 0.37
+          "four": {
+            "p50_ms": 0.24,
+            "p95_ms": 0.26
+          },
+          "five": {
+            "p50_ms": 0.24,
+            "p95_ms": 0.32
+          }
         },
         "leadership": {
           "decision": "allowed",
@@ -330,13 +520,74 @@
           "rows": 11,
           "truncated": false,
           "scope": null,
-          "p50_ms": 9.71,
-          "p95_ms": 12.06
+          "four": {
+            "p50_ms": 10.38,
+            "p95_ms": 11.46
+          },
+          "five": {
+            "p50_ms": 11.34,
+            "p95_ms": 13.18
+          }
         }
       }
     }
   ],
-  "notes": "Each query runs through all four layers (parser, grant pre-check, a fresh connection as the user's own LOGIN role in a read-only transaction, row-level security), one warm-up then timed runs; latency is wall time of agent.sql_exec.run_sql including the per-call connection. The grant map denies some pairs, as the spec intends: invoices is granted only to grp-finance and grp-leadership, so the NA sales user gets permission_denied for overdue_invoices; shipments is not granted to grp-finance, so the finance user gets permission_denied for delivery_days_by_carrier and shipments_per_depot. Denied pairs are marked executed: false; their p50/p95 are guard-path latencies (no database call) and are excluded from the per-user executed summaries. A leadership user (full access, every table) gives an executed full-access timing for all 8 queries. The NA sales user's results are limited by row-level security to NA rows.",
+  "load_gate": {
+    "start_thresholds": {
+      "load_1m": 3.0,
+      "load_5m": 4.0
+    },
+    "own_allowance": {
+      "value": 1.5,
+      "source": ".tollpoint/_followup-brief.md 66-72 (single-client window)",
+      "measured_1m": 0.017,
+      "measured_at": "2026-12-08T04:59:49+00:00",
+      "measured_in": "the 1x runtime window of this calibration run",
+      "copied_from": "docs/evidence/sql-cost-calibration.json"
+    },
+    "window_limit_1m": 4.5,
+    "sample_s": 5,
+    "sleep_tolerance_s": 2,
+    "max_windows": 5,
+    "windows": [
+      {
+        "started_at": "2026-12-08T05:57:21+00:00",
+        "sample_count": 4,
+        "start_load_1m": 2.746,
+        "load_max_1m": 2.766,
+        "load_mean_1m": 2.73,
+        "own_load_1m": 0.02,
+        "slept_s": 0.0,
+        "valid": true
+      }
+    ]
+  },
+  "locks": {
+    "lock_dir": "runs/locks",
+    "lane": "q7",
+    "waits_on": [
+      "q1-window",
+      "q2-heavy"
+    ],
+    "events": [],
+    "holds": [
+      {
+        "lock": "q7-heavy",
+        "step": "overhead-seed",
+        "pid": 68018,
+        "acquired_at": "2026-12-08T05:52:18+00:00",
+        "released_at": "2026-12-08T05:52:21+00:00"
+      },
+      {
+        "lock": "q7-heavy",
+        "step": "overhead-window",
+        "pid": 68018,
+        "acquired_at": "2026-12-08T05:57:21+00:00",
+        "released_at": "2026-12-08T05:57:34+00:00"
+      }
+    ]
+  },
+  "notes": "Each query runs through all five layers (parser, grant pre-check, the cost estimate, a fresh connection as the user's own LOGIN role in a read-only transaction, row-level security) as the `five` arm, and without the cost estimate as the `four` arm: one warm-up per arm, then timed runs alternating the arms with the order flipped each iteration. Latency is wall time of agent.sql_exec.run_sql including the per-call connection. overhead_ms is five minus four over executed pairs only: median_paired_diff is the median of the per-iteration differences, p50_diff the difference of the two arms' p50s. The cost estimate is planner units, not ms, and runs only on SQL the parser approved. The grant map denies some pairs, as the spec intends: invoices is granted only to grp-finance and grp-leadership, so the NA sales user gets permission_denied for overdue_invoices; shipments is not granted to grp-finance, so the finance user gets permission_denied for delivery_days_by_carrier and shipments_per_depot. Denied pairs are marked executed: false; their p50/p95 are guard-path latencies (no database call) and are excluded from the per-user executed summaries. A leadership user (full access, every table) gives an executed full-access timing for all 8 queries. The NA sales user's results are limited by row-level security to NA rows.",
   "host": {
     "cpu_model": "Apple M2",
     "cores_logical": 8,
@@ -345,8 +596,8 @@
     "os": "Darwin 25.6.0",
     "python": "3.12.14"
   },
-  "git_sha": "9a23bc28635224d4c05bb7c05da2864fd0d0df0b",
-  "git_dirty": false,
-  "config_hash": "516428a3596440d3",
-  "generated_at": "2026-12-06T11:36:20-0700"
+  "git_sha": "5951beb1194726af0cbc9f139bf991efcb0d6ec0",
+  "git_dirty": true,
+  "config_hash": "59caf56cb8eb907a",
+  "generated_at": "2026-12-07T22:57:34-0700"
 }

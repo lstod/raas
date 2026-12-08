@@ -22,6 +22,7 @@ ALLOWED = "allowed"
 WRITE_REJECTED = "write_rejected"
 PERMISSION_DENIED = "permission_denied"
 INVALID = "invalid"
+TOO_EXPENSIVE = "too_expensive"  # decided by the cost layer in `agent.sql_exec`, never by this module
 
 _DIALECT = Dialect.get_or_raise("postgres")
 
