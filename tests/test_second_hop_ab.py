@@ -975,3 +975,235 @@ def test_latency_refuses_before_the_tag(stage, monkeypatch):
     monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "no tag"))
     monkeypatch.delenv(ab.COORD_ENV)
     assert ab.main(["latency"]) == 2
+
+
+# --- report and the decision (T14) ----------------------------------------------------------------------------
+def qrow(i, *, correct, refusal_ok, faithful=True, shown=None):
+    from eval import metrics
+
+    qid = f"q{i}"
+    return {"question_id": qid, "category": "hard" if i % 2 else "single", "expect_refusal": False,
+            "answer": "an answer" if refusal_ok else metrics.no_answer_text(),
+            "retrieved": [{"chunk_id": c} for c in (shown or [f"{qid}a", f"{qid}b"])],
+            "judge": {"correct": correct, "faithful": faithful}}
+
+
+def arm_rows(correct, refusal_ok, *, total=20, unfaithful=(), shown=None):
+    shown = shown or {}
+    return [qrow(i, correct=i < correct, refusal_ok=i < refusal_ok, faithful=f"q{i}" not in unfaithful,
+                 shown=shown.get(f"q{i}")) for i in range(total)]
+
+
+def base_rows(jc=(3, 3, 3), rc=(4, 4, 4)) -> dict:
+    """Per build: control 10 correct, 12 refusal-correct; treatment ahead by jc[n-1] and rc[n-1]."""
+    return {n: {"control": arm_rows(10, 12), "treatment": arm_rows(10 + jc[n - 1], 12 + rc[n - 1])}
+            for n in (1, 2, 3)}
+
+
+def decision_data() -> dict:
+    runs = [{"run_id": f"q2ab-{arm}-b{n}", "arm": arm, "build": n, "counted": True, "complete": True,
+             "judge_errors": 0, "permission_denied": {"n": 8, "refused": 8}, "judge_faithful": 0.9, "usd": 0.7}
+            for n in (1, 2, 3) for arm in ab.ARM_ORDER[n]]
+    return {"preregistration": BLOCK, "precheck": {"passed": True},
+            "builds": [{"n": n, "retrieval": {"off": {"leak_rate": 0.0}, "on": {"leak_rate": 0.0}}} for n in (1, 2, 3)],
+            "runs": runs, "leak_full": {"leaks": 0, "filter_mismatches": 0, "recheck_failures": 0}}
+
+
+def no_loss(n, flag):
+    return retrieval_json([rq("n0", "normal", True), rq("n1", "normal", False)], flag=flag)
+
+
+def test_decision_passes_on_the_base_case():
+    d = ab.decide(decision_data(), base_rows(), no_loss)
+    assert d["result"] == "pass" and d["failed_at"] is None
+    assert d["changed_input_rows"] == {1: [], 2: [], 3: []}
+    assert d["checks"]["improvement"]["judge_correct"]["delta"] == 9
+    assert d["checks"]["improvement"]["refusal_correct"]["delta"] == 12
+
+
+def test_decision_one_more_unfaithful_t_row_on_a_changed_input_row_fails():
+    rows = base_rows()
+    rows[2]["treatment"] = arm_rows(13, 16, unfaithful={"q1"}, shown={"q1": ["q1a", "zz#0"]})
+    d = ab.decide(decision_data(), rows, no_loss)
+    assert d["changed_input_rows"][2] == ["q1"]
+    assert d["unfaithful"]["changed_input"] == {"C": 0, "T": 1}
+    assert d["checks"]["must_not_drop"]["changed_input_unfaithful"]["pass"] is False
+    assert d["result"] == "fail" and "must_not_drop.changed_input_unfaithful" in d["failed_at"]
+
+
+def test_decision_an_unfaithful_t_row_on_an_unchanged_input_passes_and_is_reported():
+    rows = base_rows()
+    rows[3]["treatment"] = arm_rows(13, 16, unfaithful={"q4", "q5"})
+    rows[3]["control"] = arm_rows(10, 12, unfaithful={"q6"})
+    d = ab.decide(decision_data(), rows, no_loss)
+    assert d["changed_input_rows"][3] == []
+    assert d["unfaithful"] == {"changed_input": {"C": 0, "T": 0}, "all_rows": {"C": 1, "T": 2}}
+    assert d["checks"]["must_not_drop"]["reported_not_gated"]["all_rows_unfaithful"] == {"C": 1, "T": 2}
+    assert d["result"] == "pass"
+
+
+def test_decision_a_first_hop_only_order_difference_counts_as_changed():
+    rows = base_rows()
+    rows[1]["treatment"] = arm_rows(13, 16, shown={"q2": ["q2b", "q2a"]})
+    assert ab.changed_input_rows(rows[1]["control"], rows[1]["treatment"]) == ["q2"]
+    assert ab.decide(decision_data(), rows, no_loss)["changed_input_rows"][1] == ["q2"]
+
+
+def test_decision_one_normal_tier_recall_loss_on_one_build_fails():
+    def retrieval(n, flag):
+        lost = n == 2 and flag == "on"
+        return retrieval_json([rq("n0", "normal", not lost), rq("n1", "normal", False)], flag=flag)
+    d = ab.decide(decision_data(), base_rows(jc=(10, 10, 10)), retrieval)
+    nr = d["checks"]["must_not_drop"]["normal_recall"]
+    assert nr["lost_by_build"] == {"1": [], "2": ["n0"], "3": []} and nr["pass"] is False
+    assert d["result"] == "fail"
+
+
+@pytest.mark.parametrize("jc, passes", [((2, 2, 2), False), ((3, 2, 2), True)])
+def test_decision_judge_correct_improvement_boundary_6_7(jc, passes):
+    d = ab.decide(decision_data(), base_rows(jc=jc), no_loss)
+    assert d["checks"]["improvement"]["judge_correct"]["delta"] == sum(jc)
+    assert d["checks"]["improvement"]["judge_correct"]["pass"] is passes
+    assert (d["result"] == "pass") is passes
+
+
+@pytest.mark.parametrize("rc, passes", [((3, 3, 3), False), ((4, 3, 3), True)])
+def test_decision_refusal_improvement_boundary_9_10(rc, passes):
+    d = ab.decide(decision_data(), base_rows(rc=rc), no_loss)
+    assert d["checks"]["improvement"]["refusal_correct"]["delta"] == sum(rc)
+    assert d["checks"]["improvement"]["refusal_correct"]["pass"] is passes
+    assert (d["result"] == "pass") is passes
+
+
+@pytest.mark.parametrize("breach", ["leak_full", "leak_rate", "refused", "judge_errors"])
+def test_decision_each_must_hold_breach_fails(breach):
+    data = decision_data()
+    if breach == "leak_full":
+        data["leak_full"]["filter_mismatches"] = 1
+    elif breach == "leak_rate":
+        data["builds"][2]["retrieval"]["on"]["leak_rate"] = 0.01
+    elif breach == "refused":
+        data["runs"][3]["permission_denied"]["refused"] = 7
+    else:
+        data["runs"][0]["judge_errors"] = 1
+    d = ab.decide(data, base_rows(), no_loss)
+    assert d["result"] == "fail" and any(f.startswith("must_hold.") for f in d["failed_at"])
+
+
+def test_decision_is_pending_until_every_pair_and_the_sweep_exist():
+    rows = base_rows()
+    del rows[3]
+    assert ab.decide(decision_data(), rows, no_loss)["result"] is None
+    data = decision_data()
+    data["leak_full"] = None
+    assert ab.decide(data, base_rows(), no_loss)["result"] is None
+    assert ab.decide({**decision_data(), "bar_failed": {"reason": "x"}}, base_rows(), no_loss)["failed_at"] == "repeat_rule"
+
+
+def write_run(root: Path, run_id: str, rows: list[dict]) -> str:
+    d = root / "runs" / f"eval-{run_id}"
+    d.mkdir(parents=True)
+    (d / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return str(d)
+
+
+def stage_full_ab(stage, rows=None) -> dict:
+    rows = rows or base_rows()
+    data = decision_data()
+    block = {**BLOCK, "tuning_note": ab.TUNING_NOTE, "spend": ab.SPEND}
+    data["preregistration"] = block
+    data["preregistration_sha256"] = ab.block_sha256(block)
+    for r in data["runs"]:
+        r["run_dir"] = write_run(stage["root"], r["run_id"], rows[r["build"]][r["arm"]])
+        r["second_hop_fired"] = 5 if r["arm"] == "treatment" else 0
+        r["second_hop_terms_dropped_by_df"] = 11
+    data["runs"].append({"run_id": "q2ab-control-b1-r2", "arm": "control", "build": 1, "counted": False,
+                         "usd": 0.2})
+    for n in (1, 2, 3):
+        for flag in ("off", "on"):
+            p = stage["root"] / ab.retrieval_rel(n, flag)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(no_loss(n, flag)))
+    ab.write_evidence(data, stage["evidence"])
+    return data
+
+
+def block_bytes(stage) -> str:
+    """The block as it sits in the file: key order and values as written."""
+    return json.dumps(json.loads(stage["evidence"].read_text(), object_pairs_hook=lambda kv: dict(kv))["preregistration"])
+
+
+QUESTIONS = [{"id": f"q{i}", "category": "hard" if i % 2 else "single", "hard_kind": "bridge" if i % 2 else None}
+             for i in range(20)]
+
+
+def test_report_writes_every_field_and_keeps_the_block_byte_identical(stage):
+    stage_full_ab(stage)
+    before = block_bytes(stage)
+    calls = []
+
+    def fake_breakdown(runs, questions_path=None):
+        calls.append(runs)
+        return {"per_run": {}, "runs": [str(d) for d, _ in runs]}
+    assert ab.report(questions=QUESTIONS, breakdown_fn=fake_breakdown) == 0
+    data = evidence_of(stage)
+    assert block_bytes(stage) == before
+    assert data["preregistration_sha256"] == ab.block_sha256(data["preregistration"])
+    assert data["result"] == "pass"
+    assert {"checks", "unfaithful", "asymmetry_note", "per_category", "flips", "breakdown", "spend", "corpus_note",
+            "tuning_note", "second_hop", "judge_faithful", "reported_metrics"} <= set(data)
+    assert set(data["checks"]) == {"must_hold", "must_not_drop", "improvement"}
+    assert [b["changed_input_rows"] for b in data["builds"]] == [[], [], []]
+    assert set(data["per_category"]) == {"single", "hard", "hard:bridge"}
+    assert data["per_category"]["hard:bridge"]["C"]["judge_correct"] == 3 * 5      # q1,q3,..,q9 correct in C
+    assert data["per_category"]["single"]["T"]["false_refusals"] == 3 * 2          # q16, q18 refused in T
+    assert data["flips"]["gained"] == [{"question_id": q, "builds": [1, 2, 3]} for q in ("q10", "q11", "q12")]
+    assert data["flips"]["lost"] == []
+    assert [[Path(r).name for r in (rk for _, rk in runs)] for runs in calls] == [["ranks-b1.json", "ranks-b2.json",
+                                                                                   "ranks-b3.json"]] * 2
+    assert data["breakdown"]["treatment"]["runs"][0].endswith("eval-q2ab-treatment-b1")
+    assert data["spend"]["per_run"]["q2ab-control-b1-r2"] == 0.2 and data["spend"]["total_usd"] == 4.4
+    assert data["spend"]["planned_usd"] == {"ab": 4.14, "pr_gate": 0.69, "total": 4.83}
+    assert data["spend"]["worst_case_usd"]["total"] == 9.66
+    assert data["second_hop"]["q2ab-treatment-b2"] == {"fired": 5, "fire_rate": 0.25, "terms_dropped_by_df": 11}
+    assert data["tuning_note"] == ab.TUNING_NOTE and "corpus/text.py:5" in data["corpus_note"]
+    assert "rare filler person names" in data["corpus_note"]
+
+
+def test_report_twice_leaves_the_block_alone(stage):
+    stage_full_ab(stage)
+    before = block_bytes(stage)
+    for _ in range(2):
+        assert ab.report(questions=QUESTIONS, breakdown_fn=lambda runs, questions_path=None: {}) == 0
+    assert block_bytes(stage) == before
+
+
+def test_report_after_a_precheck_fail_writes_every_key_in_one_shape(stage):
+    set_evidence(stage, builds=[{"n": 1, "retrieval": {"off": {"leak_rate": 0}, "on": {"leak_rate": 0}}}],
+                 precheck={"passed": False, "failed_checks": ["fully_recalled_gain"]}, result="fail",
+                 failed_at="precheck", runs=[])
+    called = []
+    assert ab.report(questions=QUESTIONS, breakdown_fn=lambda *a, **k: called.append(1)) == 0
+    data = evidence_of(stage)
+    assert data["result"] == "fail" and data["failed_at"] == "precheck" and called == []
+    assert data["breakdown"] == {"control": None, "treatment": None}
+    assert data["flips"] == {"gained": [], "lost": []} and data["second_hop"] == {}
+    assert data["unfaithful"] == {"changed_input": {"C": 0, "T": 0}, "all_rows": {"C": 0, "T": 0}}
+    assert data["spend"]["total_usd"] == 0 and data["leak_full"] is None and data["latency"] is None
+    assert data["per_category"]["hard:bridge"] == {"C": {"judge_correct": 0, "false_refusals": 0},
+                                                   "T": {"judge_correct": 0, "false_refusals": 0}}
+    assert data["builds"][0]["changed_input_rows"] == []
+
+
+def test_report_records_a_breakdown_error_without_failing(stage):
+    stage_full_ab(stage)
+
+    def boom(runs, questions_path=None):
+        raise RuntimeError("no calls")
+    assert ab.report(questions=QUESTIONS, breakdown_fn=boom) == 0
+    assert evidence_of(stage)["breakdown"]["control"] == {"error": "RuntimeError: no calls"}
+
+
+def test_report_refuses_before_the_tag(stage, monkeypatch):
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "no tag"))
+    assert ab.main(["report"]) == 2

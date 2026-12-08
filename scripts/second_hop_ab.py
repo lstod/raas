@@ -1033,6 +1033,289 @@ def latency(*, evidence: Path | None = None, conn=None, source: str | None = Non
     return 0 if result["valid"] else 1
 
 
+# --- report ---------------------------------------------------------------------------------------------------
+ARM_KEY = {"control": "C", "treatment": "T"}
+ASYMMETRY_NOTE = (
+    "No drop is allowed (strict, zero tolerance on changed-input faithfulness and on normal-tier recall per build), "
+    "while improvement must exceed the baseline's run-to-run spread (judge_correct +7 or more, refusal-correct +10 "
+    "or more, summed over 3 builds). A faithfulness failure on a changed-input row or a recall failure is a fail "
+    "even if model noise caused it, and is reported as a fail, not re-run."
+)
+CORPUS_NOTE = (
+    "The corpus generator keeps planted entities out of the filler pools (corpus/text.py:5), so the rare-term filter "
+    "may separate leads from noise better here than on real data, where a lead can be a common name and noise can "
+    "be rare. The filter keeps rare filler person names. It selects terms for the extra query only; it is not a "
+    "ranker change."
+)
+
+
+def run_rows(run: dict) -> list[dict]:
+    """A run's result rows, first row per question (as eval.failure_breakdown reads them)."""
+    from eval import failure_breakdown as fb
+
+    path = Path(run.get("run_dir") or "") / "results.jsonl"
+    if not run.get("run_dir") or not path.exists():
+        return []
+    rows, seen = [], set()
+    for row in fb.read_jsonl(path):
+        if row.get("question_id") not in seen:
+            seen.add(row.get("question_id"))
+            rows.append(row)
+    return rows
+
+
+def shown_ids(row: dict | None) -> list[str] | None:
+    return None if row is None else [h["chunk_id"] for h in row.get("retrieved") or []]
+
+
+def changed_input_rows(c_rows: list[dict], t_rows: list[dict]) -> list[str]:
+    """Questions whose ordered shown chunk ids differ between the arms; any difference, first hop included, counts."""
+    c, t = {r["question_id"]: r for r in c_rows}, {r["question_id"]: r for r in t_rows}
+    return sorted(q for q in c.keys() | t.keys() if shown_ids(c.get(q)) != shown_ids(t.get(q)))
+
+
+def is_unfaithful(row: dict) -> bool:
+    return (row.get("judge") or {}).get("faithful") is False
+
+
+def counts(rows: list[dict]) -> dict:
+    from eval import metrics
+
+    return {
+        "judge_correct": sum(1 for r in rows if (r.get("judge") or {}).get("correct") is True),
+        "refusal_correct": sum(1 for r in rows if metrics.is_refusal(r.get("answer") or "") == bool(r.get("expect_refusal"))),
+        "false_refusals": sum(1 for r in rows if not r.get("expect_refusal") and metrics.is_refusal(r.get("answer") or "")),
+        "unfaithful": sum(1 for r in rows if is_unfaithful(r)),
+    }
+
+
+def pairs(data: dict) -> dict[int, dict[str, dict]]:
+    """build -> {control, treatment} counted run (the last counted one, if a repeat was counted)."""
+    out: dict[int, dict[str, dict]] = {}
+    for r in counted_runs(data):
+        out.setdefault(r["build"], {})[r["arm"]] = r
+    return {n: p for n, p in sorted(out.items()) if set(p) == set(ARM_KEY)}
+
+
+def category_keys(question: dict, row: dict) -> list[str]:
+    category = row.get("category") or question.get("category")
+    keys = [str(category)]
+    if category == "hard" and question.get("hard_kind"):
+        keys.append(f"hard:{question['hard_kind']}")
+    return keys
+
+
+def per_category(rows_by_build: dict[int, dict[str, list[dict]]], questions: dict[str, dict]) -> dict:
+    from eval import metrics
+
+    out: dict[str, dict] = {}
+    for q in questions.values():
+        for key in category_keys(q, {}):
+            out.setdefault(key, {arm: {"judge_correct": 0, "false_refusals": 0} for arm in ARM_KEY.values()})
+    for arms in rows_by_build.values():
+        for arm, rows in arms.items():
+            for r in rows:
+                for key in category_keys(questions.get(r["question_id"], {}), r):
+                    cell = out.setdefault(key, {a: {"judge_correct": 0, "false_refusals": 0} for a in ARM_KEY.values()})
+                    cell[ARM_KEY[arm]]["judge_correct"] += (r.get("judge") or {}).get("correct") is True
+                    cell[ARM_KEY[arm]]["false_refusals"] += (not r.get("expect_refusal")
+                                                             and metrics.is_refusal(r.get("answer") or ""))
+    return out
+
+
+def flips(rows_by_build: dict[int, dict[str, list[dict]]]) -> dict:
+    gained: dict[str, list[int]] = {}
+    lost: dict[str, list[int]] = {}
+    for n, arms in rows_by_build.items():
+        c = {r["question_id"]: (r.get("judge") or {}).get("correct") is True for r in arms["control"]}
+        t = {r["question_id"]: (r.get("judge") or {}).get("correct") is True for r in arms["treatment"]}
+        for q in sorted(c.keys() & t.keys()):
+            if t[q] and not c[q]:
+                gained.setdefault(q, []).append(n)
+            elif c[q] and not t[q]:
+                lost.setdefault(q, []).append(n)
+    return {"gained": [{"question_id": q, "builds": b} for q, b in sorted(gained.items())],
+            "lost": [{"question_id": q, "builds": b} for q, b in sorted(lost.items())]}
+
+
+def load_retrieval(n: int, flag: str) -> dict | None:
+    path = WORK_ROOT / retrieval_rel(n, flag)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _mean(values: list) -> float | None:
+    values = [v for v in values if v is not None]
+    return round(sum(values) / len(values), 6) if values else None
+
+
+def decide(data: dict, rows_by_build: dict[int, dict[str, list[dict]]],
+           retrieval: Callable[[int, str], dict | None] = load_retrieval) -> dict:
+    """checks, changed_input_rows per build, unfaithful sums and result, from counted pairs and per-build retrieval."""
+    builds = sorted(b["n"] for b in data.get("builds") or [])
+    counted = counted_runs(data)
+    complete_pairs = sorted(rows_by_build) == list(range(1, N_BUILDS + 1))
+
+    lf = data.get("leak_full") or {}
+    leak_ok = bool(lf) and lf.get("leaks") == 0 and lf.get("filter_mismatches") == 0 and lf.get("recheck_failures") == 0
+    leak_rates = {str(b["n"]): {f: (b.get("retrieval") or {}).get(f, {}).get("leak_rate") for f in ("off", "on")}
+                  for b in data.get("builds") or []}
+    refused = {r["run_id"]: (r.get("permission_denied") or {}).get("refused") for r in counted}
+    must_hold = {
+        "leak_full": {**{k: lf.get(k) for k in ("leaks", "filter_mismatches", "recheck_failures")}, "pass": leak_ok},
+        "retrieval_leak_rate": {"by_build": leak_rates,
+                                "pass": builds == list(range(1, N_BUILDS + 1))
+                                and all(v == 0 for b in leak_rates.values() for v in b.values())},
+        "permission_denied_refused": {"by_run": refused, "value": 8,
+                                      "pass": bool(refused) and all(v == 8 for v in refused.values())},
+        "counted_runs": {"pairs": sorted(rows_by_build), "bar_failed": data.get("bar_failed"),
+                         "pass": complete_pairs and not data.get("bar_failed")
+                         and all(r.get("complete") and r.get("judge_errors") == 0 for r in counted)},
+    }
+
+    changed: dict[int, list[str]] = {}
+    unfaithful = {"changed_input": {"C": 0, "T": 0}, "all_rows": {"C": 0, "T": 0}}
+    for n, arms in rows_by_build.items():
+        changed[n] = changed_input_rows(arms["control"], arms["treatment"])
+        for arm, rows in arms.items():
+            k = ARM_KEY[arm]
+            unfaithful["all_rows"][k] += sum(1 for r in rows if is_unfaithful(r))
+            unfaithful["changed_input"][k] += sum(1 for r in rows if r["question_id"] in changed[n] and is_unfaithful(r))
+
+    recall_lost: dict[str, list[str] | None] = {}
+    for n in range(1, N_BUILDS + 1):
+        off, on = retrieval(n, "off"), retrieval(n, "on")
+        recall_lost[str(n)] = normal_recall_lost(off, on) if off and on else None
+    ci = unfaithful["changed_input"]
+    must_not_drop = {
+        "changed_input_unfaithful": {"C": ci["C"], "T": ci["T"], "changed_input_rows": {str(n): q for n, q in changed.items()},
+                                     "pass": complete_pairs and ci["T"] <= ci["C"]},
+        "normal_recall": {"lost_by_build": recall_lost,
+                          "pass": all(v == [] for v in recall_lost.values())},
+        "reported_not_gated": {
+            "all_rows_unfaithful": unfaithful["all_rows"],
+            "judge_faithful": {r["run_id"]: r.get("judge_faithful") for r in counted},
+        },
+    }
+
+    sums = {arm: {"judge_correct": 0, "refusal_correct": 0} for arm in ARM_KEY}
+    for arms in rows_by_build.values():
+        for arm, rows in arms.items():
+            c = counts(rows)
+            sums[arm]["judge_correct"] += c["judge_correct"]
+            sums[arm]["refusal_correct"] += c["refusal_correct"]
+    jc = sums["treatment"]["judge_correct"] - sums["control"]["judge_correct"]
+    rc = sums["treatment"]["refusal_correct"] - sums["control"]["refusal_correct"]
+    imp = BAR["improvement"]
+    improvement = {
+        "judge_correct": {"C": sums["control"]["judge_correct"], "T": sums["treatment"]["judge_correct"], "delta": jc,
+                          "gt": imp["judge_correct_count_delta_gt"],
+                          "pass": complete_pairs and jc > imp["judge_correct_count_delta_gt"]},
+        "refusal_correct": {"C": sums["control"]["refusal_correct"], "T": sums["treatment"]["refusal_correct"],
+                            "delta": rc, "gt": imp["refusal_correct_count_delta_gt"],
+                            "pass": complete_pairs and rc > imp["refusal_correct_count_delta_gt"]},
+    }
+
+    checks = {"must_hold": must_hold, "must_not_drop": must_not_drop, "improvement": improvement}
+    all_pass = all(c["pass"] for group in checks.values() for c in group.values() if "pass" in c)
+    if data.get("failed_at") == "precheck" or (data.get("precheck") or {}).get("passed") is False:
+        result, failed_at = "fail", "precheck"
+    elif data.get("bar_failed"):
+        result, failed_at = "fail", "repeat_rule"
+    elif not complete_pairs or not lf:
+        result, failed_at = None, None
+    else:
+        result = "pass" if all_pass else "fail"
+        failed_at = None if all_pass else [f"{g}.{name}" for g, group in checks.items()
+                                           for name, c in group.items() if "pass" in c and not c["pass"]]
+    return {"checks": checks, "changed_input_rows": changed, "unfaithful": unfaithful, "result": result,
+            "failed_at": failed_at}
+
+
+def spend(data: dict) -> dict:
+    block = data.get("preregistration") or {}
+    planned = (block.get("spend") or {}).get("planned_usd") or SPEND["planned_usd"]
+    worst = (block.get("spend") or {}).get("worst_case_usd") or SPEND["worst_case_usd"]
+    per_run = {r["run_id"]: r.get("usd") for r in data.get("runs") or []}
+    return {"per_run": per_run, "total_usd": round(sum(v or 0 for v in per_run.values()), 4),
+            "planned_usd": planned, "worst_case_usd": worst}
+
+
+def second_hop_view(data: dict, rows_by_build: dict[int, dict[str, list[dict]]]) -> dict:
+    out = {}
+    for r in counted_runs(data):
+        n_rows = len((rows_by_build.get(r["build"]) or {}).get(r["arm"]) or [])
+        out[r["run_id"]] = {"fired": r.get("second_hop_fired"),
+                            "fire_rate": round(r["second_hop_fired"] / n_rows, 6)
+                            if n_rows and r.get("second_hop_fired") is not None else None,
+                            "terms_dropped_by_df": r.get("second_hop_terms_dropped_by_df")}
+    return out
+
+
+def reported_metrics(data: dict) -> dict:
+    counted = counted_runs(data)
+    return {ARM_KEY[arm]: {m: _mean([r.get(m) for r in counted if r["arm"] == arm]) for m in RUN_METRICS}
+            for arm in ARM_KEY}
+
+
+def arm_breakdowns(pairs_: dict[int, dict[str, dict]], *, questions_path: str | Path | None = None,
+                   breakdown_fn: Callable | None = None) -> dict:
+    from eval import failure_breakdown as fb
+
+    fn = breakdown_fn or fb.breakdown
+    out: dict[str, dict | None] = {"control": None, "treatment": None}
+    if not pairs_:
+        return out
+    for arm in ARM_KEY:
+        runs = [(p[arm]["run_dir"], WORK_ROOT / ranks_rel(n)) for n, p in pairs_.items()]
+        try:
+            out[arm] = fn(runs, questions_path=questions_path)
+        except Exception as exc:                               # recorded, not fatal: the views are report-only
+            out[arm] = {"error": f"{type(exc).__name__}: {exc}"}
+    return out
+
+
+def report(*, evidence: Path | None = None, questions: list[dict] | None = None,
+           questions_path: str | Path | None = None, retrieval: Callable[[int, str], dict | None] | None = None,
+           breakdown_fn: Callable | None = None) -> int:
+    _, data = _gate(evidence, in_coord=False)
+    if questions is None:
+        from eval.common import load_questions
+
+        questions = load_questions(questions_path)
+    qmap = {q["id"]: q for q in questions}
+    pairs_ = pairs(data)
+    rows_by_build = {n: {arm: run_rows(r) for arm, r in p.items()} for n, p in pairs_.items()}
+    decision = decide(data, rows_by_build, retrieval or load_retrieval)
+    block = data.get("preregistration") or {}
+
+    for b in data.get("builds") or []:
+        b["changed_input_rows"] = decision["changed_input_rows"].get(b["n"], [])
+    data.update({
+        "checks": decision["checks"],
+        "unfaithful": decision["unfaithful"],
+        "asymmetry_note": ASYMMETRY_NOTE,
+        "result": decision["result"],
+        "failed_at": decision["failed_at"],
+        "per_category": per_category(rows_by_build, qmap),
+        "flips": flips(rows_by_build),
+        "second_hop": second_hop_view(data, rows_by_build),
+        "judge_faithful": {"per_run": {r["run_id"]: r.get("judge_faithful") for r in counted_runs(data)},
+                           "mean": {ARM_KEY[a]: _mean([r.get("judge_faithful") for r in counted_runs(data)
+                                                       if r["arm"] == a]) for a in ARM_KEY}},
+        "reported_metrics": reported_metrics(data),
+        "breakdown": arm_breakdowns(pairs_, questions_path=questions_path, breakdown_fn=breakdown_fn),
+        "spend": spend(data),
+        "corpus_note": CORPUS_NOTE,
+        "tuning_note": block.get("tuning_note", TUNING_NOTE),
+        "reported_at": now(),
+    })
+    data.setdefault("leak_full", None)
+    data.setdefault("latency", None)
+    write_evidence(data, evidence)
+    print(json.dumps({"result": data["result"], "failed_at": data["failed_at"]}))
+    return 0
+
+
 # --- CLI ------------------------------------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m scripts.second_hop_ab", description=__doc__.split("\n\n")[0])
@@ -1053,6 +1336,7 @@ def main(argv: list[str] | None = None) -> int:
     pd.add_argument("--build", required=True, type=int)
     sub.add_parser("leak", help="the full leak sweep from worktree B on build 1 (inside coord)")
     sub.add_parser("latency", help="the load-gated latency windows (takes the lock per window)")
+    sub.add_parser("report", help="compute checks and result from the recorded builds and runs")
     args = ap.parse_args(argv)
     if args.command == "coord":
         cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
@@ -1070,6 +1354,8 @@ def main(argv: list[str] | None = None) -> int:
             return leak()
         if args.command == "latency":
             return latency()
+        if args.command == "report":
+            return report()
     except Refused as exc:
         print(f"{args.command}: refusing: {exc}", file=sys.stderr)
         return 2
