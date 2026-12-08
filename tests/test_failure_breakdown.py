@@ -391,3 +391,74 @@ def test_determinism_two_invocations_differ_only_in_created_at(synth):
     assert json.dumps(json.loads(text), indent=2, sort_keys=True, ensure_ascii=False) + "\n" == text   # keys sorted
     assert {"created_at", "git_sha", "inputs", "definitions", "per_run", "pooled", "questions",
             "build_variance"} <= set(json.loads(text))
+
+
+# --- recommendation (T5) --------------------------------------------------------------------------------------
+def test_recommendation_buckets_sum_to_the_pooled_total(synth):
+    tmp, qfile, runs, ranks_path = synth
+    _, data = fb.report(runs, ranks_path, out=tmp / "fb.json", questions_path=qfile)
+    rec = data["recommendation"]
+    assert set(rec["buckets"]) == set(fb.BUCKETS)
+    assert sum(b["count"] for b in rec["buckets"].values()) == rec["bucket_total"] == rec["pooled_failures"] \
+        == data["pooled"]["judge_correct"]["failures"]
+    for rid, counts in rec["by_run"].items():
+        assert sum(counts.values()) == data["per_run"][rid]["judge_correct"]["failures"]
+    assert rec["in_scope"] == ["second_hop_retrieval"]
+    assert "raise_top_k_to_40" in rec["comparators"] and rec["buckets"]["raise_top_k_to_40"]["can_be_chosen"] is False
+    assert all(b["reason"] for b in rec["buckets"].values())
+    assert "rerun build" in rec["buckets"]["raise_top_k_to_40"]["reason"]
+    assert rec["paraphrase_split"]["failures"] == data["pooled"]["judge_correct"]["by_category"]["hard:paraphrase"]["failures"]
+    assert "top 40 of both rankers" in rec["paraphrase_split"]["reason"]
+    assert rec["first_change"] == "second_hop_retrieval" and rec["confirmed"] is True
+
+
+def test_recommendation_bridge_with_shown_bridge_doc_and_null_rank_counts_once(tmp_path):
+    q = fq("q-hard-021", "hard", hard_kind="bridge", gold=("OPS-00001", "FIN-00009"))
+    row = frow(q, retrieved=shown("names the Southern Arc unit"))      # OPS-00001 is the bridge doc, shown
+    c = fb.assign_cause(row, q, {"fact_ranks": [None]}, None)
+    assert c["cause"] == "retrieval_miss_outside_top40"
+    rec = fb.recommendation({q["id"]: q}, {"r1": {q["id"]: row}}, {"r1": {q["id"]: c}})
+    counts = {b: v["count"] for b, v in rec["buckets"].items()}
+    assert counts == {**{b: 0 for b in fb.BUCKETS}, "second_hop_retrieval": 1}
+    assert rec["second_hop_eligible"] == {"q-hard-021": ["r1"]}
+
+
+def test_recommendation_bridge_without_shown_bridge_doc_falls_to_its_cause():
+    q = fq("q-hard-022", "hard", hard_kind="bridge", gold=("OPS-00007", "FIN-00009"))
+    row = frow(q, retrieved=shown("unrelated"))                          # OPS-00001 shown, bridge OPS-00007 not
+    c = fb.assign_cause(row, q, {"fact_ranks": [None]}, None)
+    rec = fb.recommendation({q["id"]: q}, {"r1": {q["id"]: row}}, {"r1": {q["id"]: c}})
+    assert rec["buckets"]["embedding_model_or_reranker"]["count"] == 1
+    assert rec["buckets"]["second_hop_retrieval"]["count"] == 0
+
+
+def test_recommendation_never_chooses_raise_top_k_even_when_largest():
+    qs, rows, causes = {}, {}, {}
+    for i in range(5):
+        q = fq(f"q-p{i}", "hard", hard_kind="paraphrase")
+        qs[q["id"]] = q
+        rows[q["id"]] = frow(q, retrieved=shown("nothing"))
+        causes[q["id"]] = fb.assign_cause(rows[q["id"]], q, {"fact_ranks": [20]}, None)
+    b = fq("q-b", "hard", hard_kind="bridge", gold=("OPS-00001", "FIN-00009"))
+    qs[b["id"]], rows[b["id"]] = b, frow(b, retrieved=shown("bridge"))
+    causes[b["id"]] = fb.assign_cause(rows[b["id"]], b, {"fact_ranks": [None]}, None)
+    rec = fb.recommendation(qs, {"r1": rows}, {"r1": causes})
+    assert rec["buckets"]["raise_top_k_to_40"]["count"] == 5 > rec["buckets"]["second_hop_retrieval"]["count"] == 1
+    assert rec["first_change"] == "second_hop_retrieval" and rec["confirmed"] is True
+    assert rec["paraphrase_split"]["by_bucket"]["raise_top_k_to_40"] == 5
+
+
+def test_recommendation_not_confirmed_at_count_zero():
+    q = fq("q-p", "hard", hard_kind="paraphrase")
+    row = frow(q, retrieved=shown("nothing"))
+    c = fb.assign_cause(row, q, {"fact_ranks": [12]}, None)
+    rec = fb.recommendation({q["id"]: q}, {"r1": {q["id"]: row}}, {"r1": {q["id"]: c}})
+    assert rec["buckets"]["second_hop_retrieval"]["count"] == 0
+    assert rec["first_change"] is None and rec["confirmed"] is False
+
+
+def test_recommendation_correct_rows_and_refusal_only_failures_are_not_bucketed():
+    q = fq("q-s", "single_doc")
+    ok = frow(q, answer="85.40 [OPS-00001#0]", retrieved=shown("85.40"), correct=True)
+    rec = fb.recommendation({q["id"]: q}, {"r1": {q["id"]: ok}}, {"r1": {}})
+    assert rec["pooled_failures"] == 0 and rec["confirmed"] is False

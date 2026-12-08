@@ -18,6 +18,9 @@ build-variance counts to `docs/evidence/failure-breakdown.json` (keys sorted; `c
 wall-clock field). It exits 1 without writing when a run's failure counts don't reproduce its summary, and 2
 when the runs' or the ranks file's corpus fingerprints differ. `breakdown()` is the library form, pairing each
 run with its own build's ranks.
+
+`recommendation` puts every pooled judge_correct failure in exactly one bucket (first match in `BUCKETS` order);
+only the in-scope `second_hop_retrieval` can be chosen, the others are comparators with their reasons.
 """
 
 from __future__ import annotations
@@ -410,6 +413,102 @@ def build_variance(runs: list[dict], ranks_by_run: list[dict]) -> dict:
     }
 
 
+# --- recommendation -------------------------------------------------------------------------------------------
+IN_SCOPE = ("second_hop_retrieval",)
+BUCKETS = {
+    "second_hop_retrieval": {
+        "in_scope": True,
+        "reason": ("in scope: a hard:bridge failure with an answer fact unshown while its bridge document "
+                   "(gold_docs[0]) was among that run's shown chunks; a second query on names from that document "
+                   "can reach the answer document. Decided from the artifact build's shown chunks and text only, "
+                   "never from the rerun"),
+    },
+    "raise_top_k_to_40": {
+        "in_scope": False,
+        "reason": ("out-of-scope comparator, cannot be chosen: spec §3 forbids changing top_k; cause "
+                   "gold_ranked_9_40, " + RERUN_NOTE),
+    },
+    "embedding_model_or_reranker": {
+        "in_scope": False,
+        "reason": ("out of scope (intent Out of scope), cannot be chosen: cause retrieval_miss_outside_top40, no "
+                   "chunk holding the fact is in the top 40 of either ranker, " + RERUN_NOTE),
+    },
+    "prompt_or_generation": {
+        "in_scope": False,
+        "reason": ("excluded, cannot be chosen: the fix must not live in the prompt (PR #7 traded refusals for "
+                   "faithfulness); causes fact_shown_but_refused, citation_stripped_or_truncated, partial_answer, "
+                   "unfaithful"),
+    },
+    "unattributed": {
+        "in_scope": False,
+        "reason": ("every undetermined cause; the A/B control arm, which keeps raw replies and same-build ranks, "
+                   "resolves what the artifact cannot"),
+    },
+}
+PROMPT_CAUSES = ("fact_shown_but_refused", "citation_stripped_or_truncated", "partial_answer", "unfaithful")
+PARAPHRASE_REASON = ("hard:paraphrase failures by bucket: a gold fact outside the top 40 of both rankers is beyond "
+                     "any in-scope change (no new embedding model, reranker or ranker change), and the second hop "
+                     "needs a shown bridge document, which a paraphrase question does not have")
+
+
+def bucket_of(row: dict, question: dict, cause: dict) -> str:
+    """The first §4 Recommendation bucket a judge_correct failure matches."""
+    if category_key(question, row) == "hard:bridge" and (question.get("gold_docs") or []):
+        shown_rows = row.get("retrieved") or []
+        missing = not all(facts_shown(question, shown_rows))
+        bridge_shown = question["gold_docs"][0] in {h.get("doc_id") for h in shown_rows}
+        if missing and bridge_shown:
+            return "second_hop_retrieval"
+    if cause["cause"] == "gold_ranked_9_40":
+        return "raise_top_k_to_40"
+    if cause["cause"] == "retrieval_miss_outside_top40":
+        return "embedding_model_or_reranker"
+    if cause["cause"] in PROMPT_CAUSES:
+        return "prompt_or_generation"
+    return "unattributed"
+
+
+def recommendation(questions: dict[str, dict], rows_by_run: dict[str, dict[str, dict]],
+                   causes_by_run: dict[str, dict[str, dict]]) -> dict:
+    counts = {b: 0 for b in BUCKETS}
+    by_run = {rid: {b: 0 for b in BUCKETS} for rid in rows_by_run}
+    paraphrase = {b: 0 for b in BUCKETS}
+    eligible: dict[str, list[str]] = {}
+    total = 0
+    for rid, rows in rows_by_run.items():
+        for qid, row in rows.items():
+            if not fails_judge_correct(row):
+                continue
+            q = questions.get(qid, {})
+            bucket = bucket_of(row, q, causes_by_run[rid][qid])
+            total += 1
+            counts[bucket] += 1
+            by_run[rid][bucket] += 1
+            if category_key(q, row) == "hard:paraphrase":
+                paraphrase[bucket] += 1
+            if bucket == "second_hop_retrieval":
+                eligible.setdefault(qid, []).append(rid)
+    in_scope_counts = {b: counts[b] for b in IN_SCOPE}
+    best = max(in_scope_counts.values(), default=0)
+    first = next((b for b in IN_SCOPE if in_scope_counts[b] == best), None) if best > 0 else None
+    return {
+        "buckets": {b: {"count": counts[b], "in_scope": spec["in_scope"], "can_be_chosen": spec["in_scope"],
+                        "reason": spec["reason"]} for b, spec in BUCKETS.items()},
+        "by_run": by_run,
+        "in_scope": list(IN_SCOPE),
+        "comparators": [b for b in BUCKETS if b not in IN_SCOPE],
+        "pooled_failures": total,
+        "bucket_total": sum(counts.values()),
+        "second_hop_eligible": {qid: eligible[qid] for qid in sorted(eligible)},
+        "paraphrase_split": {"by_bucket": paraphrase, "failures": sum(paraphrase.values()), "reason": PARAPHRASE_REASON},
+        "first_change": first,
+        "confirmed": first == "second_hop_retrieval",
+        "rule": ("every pooled judge_correct failure goes to the first matching bucket in the order listed; only "
+                 "in-scope buckets compete; confirmed iff second_hop_retrieval's count is > 0 and the largest among "
+                 "in-scope candidates; if not confirmed, no A/B build or paid run happens"),
+    }
+
+
 def breakdown(runs: list[tuple[str | Path, str | Path | dict]], *, questions_path: str | Path | None = None,
               artifact: dict | None = None) -> dict:
     """The §4 Breakdown record (no `created_at`) for `(run_dir, ranks)` pairs, each run read with its own ranks.
@@ -481,6 +580,7 @@ def breakdown(runs: list[tuple[str | Path, str | Path | dict]], *, questions_pat
         "pooled": pooled_views(per_run, categories),
         "questions": question_rows,
         "build_variance": build_variance(loaded, [rk for rk, _ in ranks_pairs]),
+        "recommendation": recommendation(questions, rows_by_run, causes_by_run),
     }
 
 
