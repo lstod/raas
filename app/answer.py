@@ -34,6 +34,7 @@ class AnswerResult:
     retrieved: list[Hit] = field(default_factory=list)  # the hits shown to the model, in prompt order
     dropped: list[str] = field(default_factory=list)    # chunk ids the source recheck dropped
     config_hash: str = ""
+    stop_reason: str | None = None                      # the model call's stop_reason; None when no call was made
 
 
 def no_answer_text() -> str:
@@ -126,9 +127,11 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
             conn.close()
 
     in_tokens = out_tokens = 0
+    stop_reason = None
     if kept:
         resp = _call_model(model, system_prompt(), build_messages(kept, question))
         in_tokens, out_tokens = resp.input_tokens, resp.output_tokens
+        stop_reason = getattr(resp, "stop_reason", None)
         text, citations = finalize(resp.text, kept)
     else:
         text, citations = no_answer_text(), []
@@ -140,6 +143,7 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
         retrieved=list(kept),
         dropped=list(dropped),
         config_hash=config.config_hash(),
+        stop_reason=stop_reason,
     )
     _log({
         "run_id": run_id,
@@ -150,6 +154,7 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
         "dropped": result.dropped,
         "input_tokens": in_tokens,
         "output_tokens": out_tokens,
+        "stop_reason": stop_reason,
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         "config_hash": result.config_hash,
     })

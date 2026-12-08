@@ -24,13 +24,15 @@ HEADER = re.compile(r"^\[([A-Z]{2,5}-\d{5}#\d+)\] ", re.M)
 class Responder:
     """A backend whose reply is computed from the request (e.g. to cite a chunk it was actually shown)."""
 
-    def __init__(self, fn):
+    def __init__(self, fn, stop_reason: str | None = None):
         self.fn = fn
+        self.stop_reason = stop_reason
         self.requests: list[dict] = []
 
     def complete(self, **kw) -> ModelResponse:
         self.requests.append(kw)
-        return ModelResponse(text=self.fn(shown_ids(kw)), input_tokens=11, output_tokens=7)
+        return ModelResponse(text=self.fn(shown_ids(kw)), input_tokens=11, output_tokens=7,
+                             stop_reason=self.stop_reason)
 
 
 def shown_ids(request: dict) -> list[str]:
@@ -191,7 +193,7 @@ def test_log_line_has_ids_and_counts_but_no_text(env):
     assert len(rows) == 1
     row = rows[0]
     assert set(row) == {"run_id", "user_id", "question", "retrieved", "cited", "dropped", "input_tokens",
-                        "output_tokens", "latency_ms", "config_hash"}
+                        "output_tokens", "stop_reason", "latency_ms", "config_hash"}
     assert row["run_id"] == res.run_id and row["user_id"] == "u003" and row["question"] == question
     assert row["retrieved"] == [h.chunk_id for h in res.retrieved]
     assert row["cited"] == [c["chunk_id"] for c in res.citations]
@@ -205,6 +207,31 @@ def test_log_line_has_ids_and_counts_but_no_text(env):
     for s in sentences:
         assert s not in line
     assert res.answer not in line
+
+
+@pytest.mark.parametrize("make_reply", [
+    lambda ids: f"Depots close at 6pm [{ids[0]}] [FIN-99999#3].",
+    lambda ids: "Depots close at 6pm.",
+    lambda ids: NO_ANSWER,
+], ids=["cited", "uncited", "no_answer"])
+def test_stop_reason_changes_no_delivered_answer_or_citation(env, make_reply):
+    idx, log = env
+    results = {}
+    for stop in ("end_turn", "max_tokens", None):
+        res = answer("u012", "depot safety policy", model=Responder(make_reply, stop_reason=stop), source_dir=idx.source)
+        assert res.stop_reason == stop
+        results[stop] = res
+    delivered = {json.dumps({"answer": r.answer, "citations": r.citations}) for r in results.values()}
+    assert len(delivered) == 1
+    assert [r["stop_reason"] for r in log_rows(log)] == ["end_turn", "max_tokens", None]
+
+
+def test_stop_reason_none_without_a_model_call(env):
+    idx, log = env
+    res = answer("u010", "What is the approved budget?", model=FakeModel(), source_dir=idx.source)
+    assert res.stop_reason is None and log_rows(log)[-1]["stop_reason"] is None
+    echoed = answer("u012", "depot safety policy", model=FakeModel(), source_dir=idx.source)
+    assert echoed.stop_reason == "end_turn" and log_rows(log)[-1]["stop_reason"] == "end_turn"
 
 
 def test_retrieved_and_dropped_types(env, source_copy):

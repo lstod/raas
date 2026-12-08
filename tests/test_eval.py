@@ -447,7 +447,7 @@ SUMMARY_FIELDS = {
 }
 RESULT_FIELDS = {
     "question_id", "category", "tier", "asker", "expect_refusal", "answer", "citations", "retrieved", "dropped",
-    "string_correct", "judge", "judge_error", "latency_ms", "config_hash",
+    "string_correct", "judge", "judge_error", "latency_ms", "config_hash", "stop_reason",
 }
 
 
@@ -501,6 +501,20 @@ def test_run_fake_fake_writes_results_calls_and_summary(run_env):
     assert denied["answer"] == NO_ANSWER and denied["judge"]["correct"] is True
     single = next(r for r in rows if r["question_id"] == "q-single-001")
     assert single["citations"] and single["string_correct"] is True and single["judge"]["faithful"] is True
+
+
+def test_run_result_rows_carry_stop_reason(run_env):
+    built, kw, runs = run_env
+    code, _ = run_mod.run(model="fake", judge_mode="fake", run_id="stop", workers=2, **kw)
+    rows = results(runs / "eval-stop")
+    assert code == 0 and all("stop_reason" in r for r in rows)
+    answered = [r for r in rows if r["retrieved"]]
+    unanswered = [r for r in rows if not r["retrieved"]]
+    assert answered and unanswered
+    assert {r["stop_reason"] for r in answered} == {"end_turn"}
+    assert {r["stop_reason"] for r in unanswered} == {None}
+    answer_calls = [c for c in call_rows(runs / "eval-stop") if c["purpose"] == "answer"]
+    assert answer_calls and {c["stop_reason"] for c in answer_calls} == {"end_turn"}
 
 
 def test_run_judge_none_makes_no_judge_calls(run_env):
