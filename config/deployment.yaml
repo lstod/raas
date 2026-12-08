@@ -12,7 +12,7 @@ retrieval:
   rrf_k: 60
   exclude_superseded: true
   second_hop:
-    enabled: false          # commit A; commit B flips only this line to true
+    enabled: true           # commit A; commit B flips only this line to true
     max_terms: 6
     max_df: 40              # a term matching more of the asker's chunks than one ranker's candidate pool is dropped
     slots: 3
