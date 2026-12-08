@@ -2,7 +2,8 @@
 
 A `write_rejected` result ends the run with exactly `agent.refusal_write`, a `permission_denied` result with
 exactly `agent.refusal_permission`; the model gets no further turn and no later tool call of that turn runs.
-`invalid` goes back to the model as "error: query could not be run". Reaching the step cap returns
+`invalid` goes back to the model as "error: query could not be run". `too_expensive` also goes back to the
+model, as `tools.TOO_EXPENSIVE_ERROR` with `is_error`, without ending the run. Reaching the step cap returns
 `agent.step_limit_reply`.
 
 The model is called as `provider.complete(...)` through the module attribute, so anything that rebinds
@@ -92,6 +93,7 @@ def run_agent(user_id: str, message: str, *, model=None, url: str | None = None,
                     return done(refusal_for(tcall.decision), step,
                                 "refusal_write" if tcall.decision == tools.WRITE_REJECTED else "refusal_permission")
                 results.append({"type": "tool_result", "tool_use_id": tc["id"], "content": tcall.content,
-                                **({"is_error": True} if tcall.decision == tools.INVALID else {})})
+                                **({"is_error": True} if tcall.decision in (tools.INVALID, tools.TOO_EXPENSIVE)
+                                   else {})})
             messages.append({"role": "user", "content": results})
     return done(config.get("agent.step_limit_reply"), max_steps, "step_limit")

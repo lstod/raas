@@ -243,6 +243,8 @@ def seed(url: str | None = None, *, seed: int = 7, scale: int = 1, directory: di
         if any(bad.values()):
             raise RuntimeError(f"denormalized region differs from customers.region: {bad}")
         roles.apply_database(conn, directory)
+        for table in TABLE_ORDER:
+            conn.execute(f"ANALYZE biz.{table}")
         conn.commit()
     return {"database": url.rsplit("/", 1)[-1], "seed": seed, "scale": scale,
             "rows": {t: len(rows[t]) for t in TABLE_ORDER}, **role_stats,

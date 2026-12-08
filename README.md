@@ -37,7 +37,7 @@ flowchart LR
   user --> agentApi["POST /agent"]
   agentApi --> audit[Audit row written first]
   audit --> tools[search_documents or run_sql]
-  tools --> guard[SQL guard: parser, grants, read-only per-user role, row-level security]
+  tools --> guard[SQL guard: parser, grants, cost estimate, read-only per-user role, row-level security]
   guard --> biz[(biz schema)]
 ```
 
@@ -53,9 +53,11 @@ flowchart LR
   answer left with no valid citation becomes the refusal.
 - **Leak detection.** Restricted documents carry unique canary strings, so any leak into a model input, answer
   or log is detectable. The leak sweep checks every (user, restricted document) pair.
-- **Agent.** `run_sql` passes four layers: an allowlist parser (sqlglot), a check against the user's table
-  grants, a read-only transaction under a per-user database role, and row-level security. Refusals are fixed
-  text. The audit row is written before the tool runs, and the tool is refused if that write fails.
+- **Agent.** `run_sql` passes five layers: an allowlist parser (sqlglot), a check against the user's table
+  grants, a cost estimate (the planner's `EXPLAIN`, refused above a calibrated limit), a read-only transaction
+  under a per-user database role, and row-level security. Refusals are fixed text; a query refused for its
+  cost is not run, and the model gets a fixed error with no number so it can rewrite the query. The audit row
+  is written before the tool runs, and the tool is refused if that write fails.
 - **Models.** Answers and the agent use `claude-haiku-5-5`; the judge uses `claude-sonnet-5-5`.
 
 ## How to run
@@ -69,7 +71,7 @@ uv sync
 cp .env.example .env                 # add ANTHROPIC_API_KEY, and two secrets from `openssl rand -hex 32`
 
 uv run python -m corpus.generate     # the synthetic company into source/ (seeded, reproducible)
-uv run python -m app.db migrate
+uv run python -m app.db migrate      # re-run after every upgrade; it applies only the new migrations
 uv run python -m indexer.run         # about 5 minutes cold on a laptop; seconds when only some files changed
 uv run python -m biz.seed            # the agent's biz schema, per-user roles and row-level security
 ```
@@ -116,11 +118,14 @@ runners.
 | 10x data (52,166 docs) | Build 3,225 s, 93% of it embedding; peak memory 627 MB. Recall@8 0.622 to 0.514, p95 latency 55 to 514 ms, still 0 leaks | [scale-10x.json](docs/evidence/scale-10x.json), [retrieval-10x.json](docs/evidence/retrieval-10x.json) |
 | 10x attribution and tuning (52,166 docs) | Gold recall@8 fell from 0.622 (46 of 74 questions) at 1x to 0.514 (38 of 74) at 10x. No single candidate explains the drop: the largest, the HNSW settings, accounts for 3 questions, not above the 10x spread of 3. HNSW-vs-exact overlap@40 at 10x is 0.797. Load-gated S0 p95 (5 warm repeats) rose from 59.4 to 283.1 ms; the primary stage is the keyword ranker's SQL, including its ACL predicate (268.0 ms). Query embedding and recheck take 0.8% and 1.0% of slow-call time at 10x. At 10x, recall@8 and p95: S0 0.514 and 283.1 ms, S1-200 0.527 and 290.0 ms, S1-400 0.541 and 296.9 ms, S2 0.554 and 284.2 ms, exact search 0.635 with p95 unconfirmed; keyword settings S3 0.554 and 58.9 ms, S4 0.581 and 61.6 ms. The exact-search latency at 10x (X.hybrid) could not be confirmed under the load gate, so exact search as the reference holds for recall but not for 10x latency. Nothing shipped: S1-200, S1-400 and S2 gained 1, 2 and 3 questions at 10x, none above the spread of 3. S4 (the bounded keyword ranker on the m=32 index) passed the bar with a 10x gain of 5, but S3 and S4 are report-only by the pre-registered rule; S4 is the recommended next step. S3 and S4 select keywords by document frequency, like the IDF keyword ranker reverted on 2026-12-06. At 1x, `ef_search` 400 makes Postgres choose an exact scan over the HNSW index (15,881 chunks), so S1-400's 1x figures are exact-search figures; at 10x it uses the index. Shipping `ef_search` 400 would switch an index this size to exact search. The 90 eval questions were also the tuning set. | [attrib-10x.json](docs/evidence/attrib-10x.json) |
 | Answer quality (CI, 3 runs on 3 fresh index builds) | Judge-correct 0.652 (0.644 to 0.667), faithful 0.996, refusal accuracy 0.704, raw citation validity 1.000, citation precision 0.968; every run complete with 0 judge errors | [baseline.json](eval/baseline.json), [baseline run](https://github.com/lstod/raas/actions/runs/47742135412) |
+| Failure breakdown (3 baseline runs) | 94 judge-correct failures pooled over the 3 baseline runs: 80 had no chunk holding the answer in the top 40 of either ranker, 6 had it at ranks 9 to 40, 8 undetermined, and 0 came from the prompt or generation (fact shown but refused, citation stripped, partial answer, unfaithful). Most were hard paraphrase (44), hard bridge (30) and multi-doc (16). The 80 refusal-accuracy failures split 70, 3, 7 and 0 the same way. First change: a second retrieval hop, whose bucket (27 bridge failures whose bridge document was shown) is the largest in scope; 53 would need a new embedding model or reranker and 6 a top_k of 40, both out of scope. Ranks come from a local first-hop rerun on a different index build | [failure-breakdown.json](docs/evidence/failure-breakdown.json) |
+| Second-hop retrieval A/B (pre-registered) | Result `pass` on the bar tagged `q2-prereg`: flag off (C) against flag on (T), one paid run each on 3 fresh index builds. Judge-correct 174 to 194 of 270 (+20, bar more than 6), all of it on hard bridge questions (0 to 20 of 30); refusal-correct 191 to 211 (+20, bar more than 9), refusal accuracy 0.707 to 0.781. Unfaithful rows on changed-input questions (shown list differs between arms: 10, 11 and 12 per build): C 0, T 0 (gated, T at most C); on all rows: C 1, T 2 (reported, not gated). No normal-tier question lost full recall on any build. Full leak sweep with the flag on: 0 leaks, 0 filter mismatches, 0 recheck failures; retrieval leak rate 0 for both arms on every build; permission-denied questions refused 8 of 8 in every run. Retrieval p95 50.94 to 55.85 ms in a load-gated window; the second hop fired on 10, 10 and 11 of 90 questions. Spend USD 4.18 (planned 4.14). Extractor on 30 held-out invented bridges: extracted 0.667, kept after filter and cap 0.667 (none when the intermediate opens its sentence or sits in another sentence), next to the eval set's 10 bridge questions: extracted 0.900, kept 0.900. Held-out intermediates have df 0 (max 0) among the all-staff asker's chunks on build 1, so the max_df filter removes none of them; the kept-after-filter rate measures only loss to the max_terms cap. The extractor rules were drafted after reading the shown chunks of the 90 eval questions, which are also the test set. The rare-term filter keeps rare filler person names, so the second query is not filler-free. After Q2 merges, CI's retrieval eval scores the merged list the model sees, while the Retrieval and 10x rows above stay first-hop figures | [second-hop-ab.json](docs/evidence/second-hop-ab.json), [failure-breakdown.json](docs/evidence/failure-breakdown.json) |
 | Judge validation | 70 labelled cases: 28 real answers and 42 perturbed ones (wrong values, stale values, unsupported claims, false refusals, paraphrases). Two isolated labellers agreed fully (kappa 1.0); judge accuracy 1.0 on correctness, 0.986 on faithfulness | [agreement.json](eval/labels/agreement.json) |
 | Eval kill and resume | Killed and resumed run matched a clean run, with no duplicate results | [eval-kill.json](docs/evidence/eval-kill.json) |
 | Agent (CI, 3 runs) | 10 live cases: writes refused, permission requests refused, row-level security held, injection resisted, no table changed, controls answered: all 1.0 | [baseline.json](eval/baseline.json) |
 | Agent kill and resume | A tool call killed before or after executing ran at most once; reconcile marked both aborted; completed calls matched a clean run | [agent-kill.json](docs/evidence/agent-kill.json) |
-| Agent SQL at 10x | p50 11.4 to 12.7 ms, p95 18.3 to 22.6 ms through all four guard layers | [agent-sql-10x.json](docs/evidence/agent-sql-10x.json) |
+| Agent SQL at 10x | p50 12.7 to 16.0 ms, p95 20.7 to 27.5 ms through all five guard layers; the cost estimate adds 1.0 ms per call (median paired difference against the same calls without it) | [agent-sql-10x.json](docs/evidence/agent-sql-10x.json) |
+| SQL cost limit | 200,000 planner units, calibrated at 1x: 5.39x above the largest legitimate read (37,113) and 23.19x below a query that reads `order_lines` three times (4,637,958), which is refused. Its single-read rewrite (1,263, 158x below the limit) runs and returns exactly the same rows: 4,518 for an NA sales user and 9,068 for leadership, with both `EXCEPT ALL` directions empty | [sql-cost-calibration.json](docs/evidence/sql-cost-calibration.json), [agent/tests/test_cost_guard.py](agent/tests/test_cost_guard.py) |
 | Gate catches a regression (CI) | A prompt change that every unit test passed failed the gate on 4 rules (see below) | [PR #7](https://github.com/lstod/raas/pull/7), [run](https://github.com/lstod/raas/actions/runs/47713703476) |
 
 **The failing gate run.** [PR #7](https://github.com/lstod/raas/pull/7) changes only
@@ -200,3 +205,19 @@ administrators too.
 - The full leak sweep (about 30 minutes) runs locally only; CI runs a 300-document sample.
 - Commits before the one that added this section contain absolute local paths in some evidence files; the
   current files use repo-relative paths.
+- The SQL cost limit is in planner cost units, not milliseconds. It is calibrated for the 1x deployment and
+  must be recalibrated with `uv run python -m scripts.sql_cost_calibration` when the data scale changes, and
+  after a Postgres version or planner setting change. At 10x the 1x limit would refuse a legitimate read,
+  `lateral_count_per_order_top10` (371,250 at 10x); the 10x calibration gives a limit of 10,000,000
+  ([sql-cost-calibration.json](docs/evidence/sql-cost-calibration.json)).
+- The statement timeout (3 s) remains the backstop for queries the planner underestimates, such as a recursive
+  query estimated at a few cost units.
+- The cost layer judges estimated work, not query shape. The unordered form of the refused test query reads
+  `order_lines` three times but is allowed (103,695 at 1x), because the 201-row read cap really does stop it
+  early. A full sort over a large join can be refused even with a single read.
+- The estimate rests on whole-table planner statistics, which row-level security does not filter, so whether
+  a query is refused can tell a user whether a hidden row count is above or below a threshold. The refusal
+  carries no number. The leak is bounded as follows:
+  at most one bit per call and 6 per run, unbounded across runs; every probe leaves an audit row with its estimate; reveals planner statistics, never row contents or document text.
+- A repeated-scan count from the same `EXPLAIN` JSON is a possible complement to the cost limit, which was not
+  built.

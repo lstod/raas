@@ -85,7 +85,8 @@ class Env:
         ten = Path(source) == rx.SOURCE_10X
         overall = {"recall_at_k": 0.5 if ten else 0.6, "leak_rate": self.leak_10x if ten else 0.0,
                    "p50_ms": 3.0, "p95_ms": 9.0}
-        return {"database": url.rsplit("/", 1)[-1], "source_dir": str(source), "documents": 16 if not ten else 160,
+        return {"database": url.rsplit("/", 1)[-1], "source_dir": str(source), "second_hop": False,
+                "documents": 16 if not ten else 160,
                 "chunks": 40, "n_questions": len(questions), "complete": True,
                 "metrics": {"overall": overall, "by_category": {}, "by_tier": {}}, "p50_ms": 3.0, "p95_ms": 9.0}
 
@@ -238,3 +239,47 @@ def test_db_counts_and_pending_journal_on_a_real_test_index(tmp_path):
         assert rx.db_counts(eval_support.test_db_name("absent_10x"))["exists"] is False
     finally:
         eval_support.drop_index("eval")
+
+
+def test_second_hop_each_scale_records_false_with_the_flag_on(tmp_path, monkeypatch, hash_query_embedder):
+    from contextlib import contextmanager
+
+    from app import config
+    from app.retrieval import Hit
+    from eval import retrieval as rmod
+
+    data = json.loads(json.dumps(config.load()))
+    data["retrieval"]["second_hop"]["enabled"] = True
+    monkeypatch.setattr(config, "load", lambda: data)
+    monkeypatch.setattr(rmod.hop, "search", lambda *a, **kw: pytest.fail("retrieval10x used the second hop"))
+    searched = []
+
+    def search_permitted(user_id, query, k=None, **kw):
+        searched.append(query)
+        return [Hit("FIN-00004#0", "FIN-00004", "F", "t", 1.0, None)]
+
+    monkeypatch.setattr(rmod.retrieval, "search_permitted", search_permitted)
+
+    class Counts:
+        def execute(self, sql, *a, **kw):
+            return self
+
+        def fetchone(self):
+            return (16,)
+
+    @contextmanager
+    def connect(*a, **kw):
+        yield Counts()
+
+    monkeypatch.setattr(rx.db, "connect", connect)
+    src = tmp_path / "source"
+    _tree(src)
+    questions = eval_support.mini_questions()
+    scale = rx.evaluate_scale("postgresql://h/raas_10x", src, questions)
+    assert scale["second_hop"] is False and len(searched) == len(questions)
+
+
+def test_second_hop_recorded_in_both_scales_of_the_output(env):
+    assert env.main() == 0
+    data = env.out()
+    assert data["1x"]["second_hop"] is False and data["10x"]["second_hop"] is False

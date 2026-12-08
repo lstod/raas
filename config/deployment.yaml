@@ -11,6 +11,11 @@ retrieval:
   candidates: 40            # per ranker, before RRF
   rrf_k: 60
   exclude_superseded: true
+  second_hop:
+    enabled: true           # commit A; commit B flips only this line to true
+    max_terms: 6
+    max_df: 40              # a term matching more of the asker's chunks than one ranker's candidate pool is dropped
+    slots: 3
 
 chunking:
   target_tokens: 150        # estimated as ceil(words * 1.35)
@@ -47,3 +52,4 @@ sql:
   row_cap: 200              # rows returned to the model; the database layer reads at most row_cap + 1
   statement_timeout_ms: 3000
   cancel_grace_s: 1         # client-side cancel fires at statement_timeout + cancel_grace_s
+  max_plan_cost: 200000   # planner cost units, not ms; docs/evidence/sql-cost-calibration.json

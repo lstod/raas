@@ -1,5 +1,5 @@
-"""The README's answer-quality figures are the committed baseline's means, and its 10x attribution row is
-formatted from `docs/evidence/attrib-10x.json`."""
+"""The README's answer-quality figures are the committed baseline's means; the Q2 rows match their evidence, and
+the 10x attribution row is formatted from `docs/evidence/attrib-10x.json`."""
 
 from __future__ import annotations
 
@@ -91,3 +91,31 @@ def test_attrib_row_matches_evidence():
         assert ev["cells"][r["cell"]]["search_used"] == "exact_by_planner"
         assert _plan_ruling_sentence(ev, r) in row
     assert a["tuning_set_disclosure"] in row
+
+
+def readme_row(prefix: str) -> str:
+    return next(line for line in (ROOT / "README.md").read_text().splitlines() if line.startswith(f"| {prefix}"))
+
+
+def test_failure_breakdown_row_matches_its_evidence():
+    data = json.loads((ROOT / "docs" / "evidence" / "failure-breakdown.json").read_text())
+    row = readme_row("Failure breakdown (3 baseline runs)")
+    assert "(docs/evidence/failure-breakdown.json)" in row
+    jc = data["pooled"]["judge_correct"]
+    assert f"{jc['failures']} judge-correct failures" in row
+    assert f"{jc['by_cause']['retrieval_miss_outside_top40']} had no chunk" in row
+    assert f"({data['recommendation']['buckets']['second_hop_retrieval']['count']} bridge failures" in row
+
+
+def test_ab_row_states_the_result_and_links_both_evidence_files():
+    data = json.loads((ROOT / "docs" / "evidence" / "second-hop-ab.json").read_text())
+    row = readme_row("Second-hop retrieval A/B (pre-registered)")
+    assert data["result"] in ("pass", "fail") and f"Result `{data['result']}`" in row
+    assert "(docs/evidence/second-hop-ab.json)" in row and "(docs/evidence/failure-breakdown.json)" in row
+    ci, allr = data["unfaithful"]["changed_input"], data["unfaithful"]["all_rows"]
+    assert f"C {ci['C']}, T {ci['T']} (gated" in row and f"C {allr['C']}, T {allr['T']} (reported" in row
+    held, ev = data["precheck"]["heldout"], data["precheck"]["eval_set_extraction"]
+    assert f"extracted {held['intermediate_extracted_rate']:.3f}, kept after filter and cap {held['intermediate_kept_rate']:.3f}" in row
+    assert f"extracted {ev['extracted_rate']:.3f}, kept {ev['kept_rate']:.3f}" in row
+    assert held["note"] in row and data["tuning_note"] in row
+    assert "CI's retrieval eval scores the merged list" in row

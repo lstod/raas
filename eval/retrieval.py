@@ -1,10 +1,12 @@
 """Retrieval eval (spec §4 Retrieval metrics): free, no model calls.
 
     python -m eval.retrieval [--mode hybrid|vector|keyword] [--k 8] [--database DB] [--source DIR]
-                             [--questions PATH] [--out runs/retrieval-<ts>.json]
+                             [--questions PATH] [--out runs/retrieval-<ts>.json] [--second-hop config|on|off]
 
 Each question is asked as its asker through the public `app.retrieval.search_permitted` only (SQL permission
-filter and source recheck both on). Per category, per tier and overall:
+filter and source recheck both on), or, with `second_hop`, through `app.second_hop.search(..., enabled=True)`,
+whose two searches are both `search_permitted`'s. `evaluate()` is first-hop unless asked; only the CLI reads
+`retrieval.second_hop.enabled` (`--second-hop config`, the default). Per category, per tier and overall:
 
 - `recall_at_k`, `any_gold_at_k`, `mrr` over answerable questions (`expect_refusal: false`): all gold docs in
   the top k; at least one; reciprocal of the 1-based hit position of the first gold doc's chunk (0 if none).
@@ -27,18 +29,24 @@ from pathlib import Path
 import numpy as np
 
 from app import config, db, embed, retrieval
+from app import second_hop as hop
 from eval.common import SourceTruth, load_questions, provenance, require_source
 from eval.fingerprint import corpus_fingerprint
 
 MODES = ("hybrid", "vector", "keyword")
 SLICES = (("by_category", "category"), ("by_tier", "tier"))
+SECOND_HOP_CHOICES = ("config", "on", "off")
 
 
-def ask(question: dict, *, mode: str, k: int, conn, source: Path, truth: SourceTruth) -> dict:
-    """One question through `search_permitted`, scored; the per-question row of the output."""
+def ask(question: dict, *, mode: str, k: int, conn, source: Path, truth: SourceTruth, second_hop: bool = False) -> dict:
+    """One question through `search_permitted` (or the second hop), scored; the per-question row of the output."""
     t0 = time.perf_counter()
-    hits = retrieval.search_permitted(question["asker"], question["question"], k, mode=mode, conn=conn,
-                                      source_dir=str(source))
+    if second_hop:
+        hits = hop.search(question["asker"], question["question"], k, mode=mode, conn=conn, source_dir=str(source),
+                          enabled=True).kept
+    else:
+        hits = retrieval.search_permitted(question["asker"], question["question"], k, mode=mode, conn=conn,
+                                          source_dir=str(source))
     ms = (time.perf_counter() - t0) * 1000
     hits = list(hits)[:k]
     docs_in_order = [h.doc_id for h in hits]
@@ -107,13 +115,24 @@ def metrics(rows: list[dict]) -> dict:
     return out
 
 
-def evaluate(questions: list[dict], *, mode: str, k: int, conn, source: Path, truth: SourceTruth | None = None) -> dict:
+def evaluate(questions: list[dict], *, mode: str, k: int, conn, source: Path, truth: SourceTruth | None = None,
+             second_hop: bool = False) -> dict:
     """Rows and metrics for one setting; `conn` and `truth` can be shared across settings."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     truth = truth or SourceTruth(source)
-    rows = [ask(q, mode=mode, k=k, conn=conn, source=source, truth=truth) for q in questions]
-    return {"mode": mode, "k": k, "n_questions": len(rows), "metrics": metrics(rows), "questions": rows}
+    rows = [ask(q, mode=mode, k=k, conn=conn, source=source, truth=truth, second_hop=second_hop) for q in questions]
+    return {"mode": mode, "k": k, "second_hop": bool(second_hop), "n_questions": len(rows), "metrics": metrics(rows),
+            "questions": rows}
+
+
+def second_hop_flag(choice: str) -> bool:
+    """`--second-hop`: `config` reads `retrieval.second_hop.enabled`; `on` and `off` override it."""
+    if choice not in SECOND_HOP_CHOICES:
+        raise ValueError(f"second_hop must be one of {SECOND_HOP_CHOICES}")
+    if choice == "config":
+        return bool(hop.settings().get("enabled", False))
+    return choice == "on"
 
 
 def database_url(database: str | None) -> str:
@@ -150,6 +169,7 @@ def record(result: dict, *, url: str, source: Path, questions_path: Path | None,
     return {
         "mode": result["mode"],
         "k": result["k"],
+        "second_hop": result["second_hop"],
         **provenance(url, source, embed.get_embedder().name),
         "index_embedder": idx_embedder,
         "vector_generic_plans": generic_plans,
@@ -175,13 +195,13 @@ def write_json(path: Path, data: dict) -> Path:
 
 
 def run(*, mode: str = "hybrid", k: int = 8, database: str | None = None, source_dir: str | Path | None = None,
-        questions_path: str | Path | None = None, out: str | Path | None = None) -> dict:
+        questions_path: str | Path | None = None, out: str | Path | None = None, second_hop: bool = False) -> dict:
     source = require_source(source_dir)
     qpath = Path(questions_path) if questions_path else None
     questions = load_questions(qpath)
     url = database_url(database)
     with db.connect(url, autocommit=True) as conn:
-        result = evaluate(questions, mode=mode, k=k, conn=conn, source=source)
+        result = evaluate(questions, mode=mode, k=k, conn=conn, source=source, second_hop=second_hop)
         generic = vector_generic_plans(conn)
         idx = index_embedder(conn)
     data = record(result, url=url, source=source, questions_path=qpath, idx_embedder=idx, generic_plans=generic)
@@ -192,7 +212,7 @@ def run(*, mode: str = "hybrid", k: int = 8, database: str | None = None, source
 def brief(data: dict) -> dict:
     o = data["metrics"]["overall"]
     hard = data["metrics"]["by_tier"].get("hard", {})
-    return {"mode": data["mode"], "k": data["k"], "recall_at_k": o["recall_at_k"], "hard_recall_at_k": hard.get("recall_at_k"),
+    return {"mode": data["mode"], "k": data["k"], "second_hop": data["second_hop"], "recall_at_k": o["recall_at_k"], "hard_recall_at_k": hard.get("recall_at_k"),
             "mrr": o["mrr"], "stale_rate": o["stale_rate"], "leak_rate": o["leak_rate"], "p95_ms": o["p95_ms"],
             "vector_generic_plans": data["vector_generic_plans"], "path": data.get("path")}
 
@@ -205,9 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", default=None, help="source dir (default RAAS_SOURCE_DIR, else source.dir)")
     ap.add_argument("--questions", default=None, help="questions file (default eval/questions.yaml)")
     ap.add_argument("--out", default=None, help="output file (default runs/retrieval-<ts>.json)")
+    ap.add_argument("--second-hop", choices=SECOND_HOP_CHOICES, default="config",
+                    help="config (retrieval.second_hop.enabled), on or off")
     args = ap.parse_args(argv)
     data = run(mode=args.mode, k=args.k, database=args.database, source_dir=args.source,
-               questions_path=args.questions, out=args.out)
+               questions_path=args.questions, out=args.out, second_hop=second_hop_flag(args.second_hop))
     print(json.dumps(brief(data)))
     return 0
 

@@ -94,7 +94,7 @@ def run(*, database: str | None = None, source_dir: str | Path | None = None,
         "corpus_fingerprint": corpus_fingerprint(source, qpath),
         "n_questions": len(questions),
         "settings": {
-            name: {"mode": r["mode"], "k": r["k"], "metrics": r["metrics"],
+            name: {"mode": r["mode"], "k": r["k"], "second_hop": r["second_hop"], "metrics": r["metrics"],
                    "hard_fully_recalled": hard_recalled(r["questions"])}
             for name, r in results.items()
         },

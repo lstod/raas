@@ -395,10 +395,13 @@ def test_search_permitted_always_rechecks(app_index, conn, tmp_path):
 
 def test_retrieval_config_has_exactly_the_spec_keys():
     data = yaml.safe_load((config.ROOT / "config" / "deployment.yaml").read_text())
-    assert set(data["retrieval"]) == {"embedding_model", "search", "top_k", "candidates", "rrf_k", "exclude_superseded"}
+    assert set(data["retrieval"]) == {"embedding_model", "search", "top_k", "candidates", "rrf_k", "exclude_superseded",
+                                      "second_hop"}
+    assert set(data["retrieval"]["second_hop"]) == {"enabled", "max_terms", "max_df", "slots"}
 
 
-PERMISSION_PATH = ["app/retrieval.py", "app/recheck.py", "app/principals.py", "app/answer.py", "app/config.py"]
+PERMISSION_PATH = ["app/retrieval.py", "app/recheck.py", "app/principals.py", "app/answer.py", "app/config.py",
+                   "app/second_hop.py"]
 ALLOWED_ENV = {"DATABASE_URL", "RAAS_SOURCE_DIR", "RAAS_TOKEN_SECRET", "RAAS_EMBEDDING_MODEL", "ANTHROPIC_API_KEY"}
 
 
