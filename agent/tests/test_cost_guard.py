@@ -303,12 +303,59 @@ def test_explain_error_is_audited_with_its_sqlstate(agent_env, sample_users):
     assert row["plan_cost"] is None and row["plan_cost_capped"] is None and row["cost_sqlstate"] == "42703"
 
 
+@pytest.mark.parametrize("sql, decision, sqlstate", [
+    ("SELECT * FROM biz.invoices", "permission_denied", "42501"),
+    ("SELECT no_such_column FROM biz.products", "invalid", "42703"),
+])
+def test_failed_savepoint_rollback_decides_on_the_explain_error(biz_db, sample_users, spy, monkeypatch,
+                                                                 sql, decision, sqlstate):
+    """If `ROLLBACK TO SAVEPOINT raas_cost` fails after an EXPLAIN error, the transaction is aborted: the query
+    is not sent (which would give 25P02) and the EXPLAIN error decides, as the database layer would map it."""
+    real = psycopg.Connection.execute
+
+    def failing_rollback(self, query, *a, **kw):
+        if query == "ROLLBACK TO SAVEPOINT raas_cost":
+            raise errors.InFailedSqlTransaction("simulated: savepoint rollback failed")
+        return real(self, query, *a, **kw)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", failing_rollback)
+    res = sql_exec.run_sql(sql, sample_users["sales_na"], layers={"parser", "cost", "db"}, url=biz_db)
+    assert (res["decision"], res["sqlstate"]) == (decision, sqlstate)
+    assert res["cost"]["total"] is None and res["cost"]["sqlstate"] == sqlstate
+    assert res["rows"] == [] and res["rows_read"] == 0
+    assert sql not in spy and TIMER not in spy
+
+
+# --- spec §4 Config: a bad sql.max_plan_cost fails the call as invalid, before any connection -------------
+@pytest.mark.parametrize("value", [None, "200000", "abc", 0, -5, True, math.inf, math.nan])
+def test_bad_max_plan_cost_fails_the_call_as_invalid(agent_env, sample_users, monkeypatch, value):
+    real_get = config.get
+
+    def get(key, *a, **kw):
+        return value if key == "sql.max_plan_cost" else real_get(key, *a, **kw)
+
+    monkeypatch.setattr(config, "get", get)
+    with pytest.raises(ValueError):
+        sql_exec.max_plan_cost()
+    connected: list[str] = []
+    real_connect = sql_exec._connect_as
+    monkeypatch.setattr(sql_exec, "_connect_as", lambda uid, url: connected.append(uid) or real_connect(uid, url))
+    call = tools.call("run_sql", {"sql": "SELECT count(*) FROM biz.products"}, user_id=sample_users["sales_na"],
+                      run_id=audit.new_run_id(), step=1, index=0)
+    assert (call.decision, call.content) == ("invalid", tools.TOOL_ERROR)
+    assert connected == []
+    row = audit_row(agent_env, call.call_id)
+    assert (row["status"], row["decision"]) == ("error", "invalid")
+    assert (row["plan_cost"], row["plan_cost_capped"], row["cost_sqlstate"]) == (None, None, None)
+
+
 # --- AC-11: EXPLAIN from the model is a write refusal -------------------------------------------------
 @pytest.mark.parametrize("sql", [
     "EXPLAIN SELECT 1",
     "EXPLAIN ANALYZE SELECT 1",
     "EXPLAIN (ANALYZE) SELECT 1",
     "EXPLAIN (FORMAT JSON) SELECT * FROM biz.orders",
+    "explain select 1",
 ])
 def test_parser_rejects_explain_as_a_write(sql):
     assert sql_guard.parse_check(sql).decision == sql_guard.WRITE_REJECTED

@@ -18,6 +18,7 @@ from typing import Any, Iterable
 
 import psycopg
 import sqlglot
+from psycopg import pq
 from psycopg import sql as pgsql
 from sqlglot import exp
 
@@ -197,6 +198,8 @@ def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool 
                 if e.sqlstate == "57014":
                     result.decision, result.reason = TOO_EXPENSIVE, "cost: EXPLAIN timed out"
                     return result
+                if conn.info.transaction_status != pq.TransactionStatus.INTRANS:
+                    raise  # the savepoint wasn't rolled back, so the query can't run: decide on EXPLAIN's error
             else:
                 result.plan_cost, result.plan_cost_capped, result.plan_rows = est.total, est.capped, est.plan_rows
                 if est.capped > cost_limit:

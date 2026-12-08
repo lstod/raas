@@ -2,7 +2,8 @@
 
 A `write_rejected` result ends the run with exactly `agent.refusal_write`, a `permission_denied` result with
 exactly `agent.refusal_permission`; the model gets no further turn and no later tool call of that turn runs.
-`invalid` goes back to the model as "error: query could not be run". Reaching the step cap returns
+`invalid` goes back to the model as "error: query could not be run". `too_expensive` also goes back to the
+model, as `tools.TOO_EXPENSIVE_ERROR` with `is_error`, without ending the run. Reaching the step cap returns
 `agent.step_limit_reply`.
 
 The model is called as `provider.complete(...)` through the module attribute, so anything that rebinds
