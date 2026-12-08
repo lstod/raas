@@ -4064,7 +4064,7 @@
     ]
   },
   "locks": {
-    "lock_dir": "/Users/mikaylastewart/Brain/Liam/raas/runs/locks",
+    "lock_dir": "runs/locks",
     "lane": "q7",
     "waits_on": [
       "q1-window",
