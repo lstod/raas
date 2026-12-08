@@ -47,3 +47,4 @@ sql:
   row_cap: 200              # rows returned to the model; the database layer reads at most row_cap + 1
   statement_timeout_ms: 3000
   cancel_grace_s: 1         # client-side cancel fires at statement_timeout + cancel_grace_s
+  max_plan_cost: 200000   # planner cost units, not ms; docs/evidence/sql-cost-calibration.json
