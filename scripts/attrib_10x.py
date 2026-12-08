@@ -2512,6 +2512,528 @@ def analyse(ev_data: dict) -> dict:
     return {"attribution": att, "bar": bar_out, "decision": dec, "answer": answer(ev_data, v, att, bar_out, dec)}
 
 
+# --- measuring subcommands (spec §4 CLI; AC-5, AC-7, AC-10 to AC-13, AC-16) ---------------------------
+SERVER_SETTINGS = ("hnsw.max_scan_tuples", "hnsw.scan_mem_multiplier", "hnsw.ef_search", "hnsw.iterative_scan",
+                   "maintenance_work_mem", "max_parallel_maintenance_workers", "max_parallel_workers_per_gather",
+                   "jit", "plan_cache_mode", "shared_buffers", "work_mem", "random_page_cost")
+COMMITTED_REL = "docs/evidence/retrieval-10x.json"
+DOCUMENTED_SPREAD = {
+    "spread1": 1, "source": SPREAD1_SOURCE,
+    "fully_recalled_three_builds": [46, 46, 45], "hard_fully_recalled_three_builds": [17, 17, 16],
+    "builds": ["raas", "raas_fp_a", "raas_fp_b"],
+    "vector_topk_differs": "10 of 90 questions between two fresh builds (keyword-only 0); .tollpoint/assistant/spec.md:236",
+}
+EXPLAIN_N = 10
+EXPLAIN_RANKERS = {"vector": "vector_sql", "keyword": "keyword_sql"}
+EXPLAIN_PREFIX = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
+TSQUERY_ROWS_SQL = "SELECT count(*) FROM chunks WHERE chunks.tsv @@ %(tsq)s::tsquery"
+
+
+def provenance(ctx: Ctx, guard: Guard) -> dict:
+    """git, config and code fingerprints, host, and per database the embedder, pgvector and server settings."""
+    from eval.fingerprint import code_fingerprint
+    from indexer.run import recorded_embedder
+    from scripts._evidence import host_info
+
+    dirty = git(ctx.root, "status", "--porcelain", "--untracked-files=no", "--", ".", f":!{ctx.evidence_rel}")
+    out = {"git_sha": head_sha(ctx.root), "git_dirty": bool(dirty.stdout.strip()), "config_hash": config.config_hash(),
+           "code_fingerprint": code_fingerprint(), "host": host_info(), "second_hop_flag": config.get(SECOND_HOP_KEY),
+           "embedder": {}, "pgvector": {}, "server_settings": {}}
+    for scale in SCALES:
+        name = ctx.databases[scale]
+        with guard.connect(name) as conn:
+            out["embedder"][name] = recorded_embedder(conn)
+            row = conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()
+            out["pgvector"][name] = row[0] if row else None
+            conn.execute("SELECT NULL::vector")  # loads pgvector, so its hnsw.* settings are defined
+            out["server_settings"][name] = {s: conn.execute("SELECT current_setting(%s, true)", (s,)).fetchone()[0]
+                                            for s in SERVER_SETTINGS}
+    return out
+
+
+def _committed_figures(block: dict | None) -> dict | None:
+    if not block:
+        return None
+    metrics = block.get("metrics") or {}
+    overall, hard = metrics.get("overall") or {}, (metrics.get("by_tier") or {}).get("hard") or {}
+    return {"database": block.get("database"), "documents": block.get("documents"), "chunks": block.get("chunks"),
+            "fully_recalled": overall.get("fully_recalled"), "gold_recall_at_8": overall.get("recall_at_k"),
+            "mrr": overall.get("mrr"), "hard_fully_recalled": hard.get("fully_recalled"),
+            "p50_ms": overall.get("p50_ms"), "p95_ms": overall.get("p95_ms")}
+
+
+def reference(ctx: Ctx) -> dict:
+    """The committed 10x figures, the documented build-to-build spread, and the valid windows of
+    `runs/followup/latency-recheck.json` (or null and a reason). References only; never in the bar."""
+    out: dict[str, Any] = {"committed": None, "documented_spread": dict(DOCUMENTED_SPREAD), "latency_recheck": None,
+                           "latency_recheck_reason": None}
+    try:
+        data = json.loads((Path(ctx.root) / COMMITTED_REL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        out["committed_reason"] = f"{COMMITTED_REL} missing or unreadable"
+    else:
+        out["committed"] = {"path": COMMITTED_REL, "git_sha": data.get("git_sha"),
+                            "note": "latency measured without a load gate (unconfirmed)",
+                            **{s: _committed_figures(data.get(s)) for s in SCALES}}
+    path = Path(ctx.latency_recheck_path)
+    try:
+        lr = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        out["latency_recheck_reason"] = f"{LATENCY_RECHECK_REL} does not exist"
+        return out
+    except (OSError, ValueError):
+        out["latency_recheck_reason"] = f"{LATENCY_RECHECK_REL} is unreadable"
+        return out
+    valid = [{k: v for k, v in w.items() if k not in ("samples", "load_samples")}
+             for w in lr.get("windows") or [] if w.get("valid")]
+    if not valid:
+        out["latency_recheck_reason"] = f"{LATENCY_RECHECK_REL} has no valid window"
+        return out
+    out["latency_recheck"] = {"path": LATENCY_RECHECK_REL, "sha256": sha256_file(path), "valid_windows": valid,
+                              "confirmed": lr.get("confirmed"),
+                              "note": "one pass per window under a 4.0 load limit; a reference only"}
+    return out
+
+
+def _gated_kw(ctx: Ctx) -> dict:
+    return {"loadavg": ctx.loadavg, "foreign": ctx.foreign, "clocks": ctx.clocks, "busy": ctx.busy_fn(),
+            "d": ctx.lock_dir, "kill": ctx.kill}
+
+
+def calibrate(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, scale: str = "10x") -> dict:
+    """One S0.hybrid query window (warm-up, then 5 passes), recording the harness's own 1m load (max 1m minus the
+    1m load at open) and the foreign CPU. The figures are not used and the allowance is never raised."""
+    cell = parse_cell("S0.hybrid")
+    questions, source = load_questions(ctx), ctx.sources[scale]
+    wid = f"w-{scale}-calibration-1"
+    base = {"window_id": None, "scale": scale, "cell": cell.id, "own_load_1m": None, "foreign_cpu_mean": None,
+            "exceeds_allowance": None, "allowance_query": ctx.th.allowance("query"),
+            "note": "recorded, never used; the pre-registered allowance is never raised"}
+    conn = open_cell_conn(guard, cell_database(ctx, cell, scale))
+    embedded = None
+    try:
+        try:
+            with loadgate.gated_slot(ctx.th, "query", f"calibration-{scale}", budget, **_gated_kw(ctx)) as slot:
+                with research_path(cell) as rec:
+                    run_pass(rec, conn, questions, source)
+                    rec.proxy.reset()
+                    for _ in range(TIMED_PASSES):
+                        run_pass(rec, conn, questions, source)
+                    embedded = rec.proxy.count
+        except loadgate.GateBudgetExhausted as exc:
+            budget.mark_unconfirmed(f"calibration {scale}")
+            return {**base, "status": "unconfirmed", "reason": "gate_budget", "detail": str(exc)}
+        except loadgate.GateTimeout as exc:
+            return {**base, "status": "unconfirmed", "reason": "gate_timeout", "detail": str(exc)}
+        plans, vplans = generic_plan_counts(conn)
+    finally:
+        conn.close()
+    record = slot.window.record()
+    record.update(gate=slot.gate, lane_waits=slot.lanes, backoffs=slot.backoffs)
+    reason = record["invalid_reason"] or ("generic_plans" if plans or vplans else None)
+    w = window_entry(ctx, ev, wid=wid, kind="calibration", subject_key="calibration", subject=cell.id, scale=scale,
+                     attempt={"attempt": 1, "window": record, "valid": reason is None, "invalid_reason": reason})
+    w.update(generic_plans=plans, vector_generic_plans=vplans, embedded_texts=embedded)
+    open_1m = slot.gate["load_at_open"][0]
+    own = round(record["load_max_1m"] - open_1m, 2)
+    return {**base, "window_id": wid, "status": "measured", "load_at_open_1m": open_1m,
+            "load_max_1m": record["load_max_1m"], "own_load_1m": own, "foreign_cpu_mean": record["foreign_cpu_mean"],
+            "foreign_cpu_max": record["foreign_cpu_max"], "exceeds_allowance": own > base["allowance_query"],
+            "window_valid": reason is None}
+
+
+def reproduce_check(ctx: Ctx, ev: Evidence, scale: str, entry: dict) -> None:
+    expected, observed = ctx.reproduce[scale], entry["metrics"].get("fully_recalled")
+    ev.data.setdefault("reproduce", {})[scale] = {"expected": expected, "observed": observed,
+                                                  "passed": observed == expected}
+    ev.save()
+    if observed != expected:
+        raise Stop("reproduce_mismatch", f"S0.hybrid at {scale} fully recalled {observed}, expected {expected}")
+
+
+def npz_step(ctx: Ctx, guard: Guard, ev: Evidence) -> None:
+    """`npz_check` at both scales, before any window; a failure stops with `npz_mismatch`."""
+    checks = ev.data.setdefault("npz_check", {})
+    for scale in SCALES:
+        with guard.connect(ctx.databases[scale]) as conn:
+            checks[scale] = npz_check(conn, ctx.npz[scale])
+        ev.save()
+        if not checks[scale]["passed"]:
+            raise Stop("npz_mismatch", f"{scale}: {checks[scale]['reason']}")
+
+
+def slowest_questions(entry: dict, stage: str, n: int = EXPLAIN_N) -> list[tuple[int, float]]:
+    """(question index, median ms) of the `n` questions with the largest median `stage` in the valid window."""
+    import numpy as np
+
+    col = entry["calls"]["columns"].index(stage)
+    by_q: dict[int, list[float]] = {}
+    for row in entry["calls"]["rows"]:
+        by_q.setdefault(int(row[0]), []).append(float(row[col]))
+    medians = [(q, round(float(np.median(v)), 3)) for q, v in by_q.items()]
+    return sorted(medians, key=lambda t: (-t[1], t[0]))[:n]
+
+
+def explain_summary(plan: Any) -> dict:
+    """The §4 EXPLAIN fields of one `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` result."""
+    if isinstance(plan, str):
+        plan = json.loads(plan)
+    top = plan[0] if isinstance(plan, list) else plan
+    nodes = plan_nodes(top)
+    root = top.get("Plan") or {}
+    jit = top.get("JIT") or {}
+    return {"planning_ms": top.get("Planning Time"), "execution_ms": top.get("Execution Time"),
+            "node_types": [n.get("Node Type") for n in nodes],
+            "index_names": sorted({n["Index Name"] for n in nodes if n.get("Index Name")}),
+            "rows_removed_by_filter": sum(int(n.get("Rows Removed by Filter") or 0) for n in nodes),
+            "shared_hit_blocks": root.get("Shared Hit Blocks"), "shared_read_blocks": root.get("Shared Read Blocks"),
+            "jit_ms": (jit.get("Timing") or {}).get("Total"), "jit_functions": jit.get("Functions"),
+            "actual_rows": [{"node": n.get("Node Type"), "index": n.get("Index Name"),
+                             "actual_rows": n.get("Actual Rows"), "loops": n.get("Actual Loops")} for n in nodes]}
+
+
+def explain_inputs(guard: Guard, database: str, questions: list[dict], picks: dict) -> dict:
+    """The rankers' exact parameters per picked question, computed untimed and before the window (the query
+    vector is embedded here, outside any window)."""
+    from app import embed, retrieval
+    from app.principals import effective_principals
+
+    candidates = max(K, int(config.get("retrieval.candidates", 40)))
+    excl = bool(config.get("retrieval.exclude_superseded", True))
+    embedder = embed.get_embedder()
+    out: dict[str, list[dict]] = {}
+    with guard.connect(database) as conn:
+        for ranker, chosen in picks.items():
+            out[ranker] = []
+            for qi, median in chosen:
+                q = questions[qi]
+                principals = effective_principals(conn, q["asker"])
+                where, params = retrieval._where(principals, excl, True)
+                item = {"q": qi, "id": q["id"], f"median_{EXPLAIN_RANKERS[ranker]}_ms": median, "where": where}
+                if ranker == "vector":
+                    item["params"] = {**params, "qvec": retrieval._vector_literal(embedder.embed([q["question"]])[0]),
+                                      "candidates": candidates}
+                else:
+                    lexemes = conn.execute(retrieval.LEXEMES_SQL, (q["question"],)).fetchone()[0] or []
+                    tsq = retrieval._tsquery(conn, q["question"])
+                    item["lexeme_count"] = len(lexemes)
+                    item["params"] = None if tsq is None else {**params, "tsq": tsq, "candidates": candidates}
+                out[ranker].append(item)
+    return out
+
+
+def explain_step(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, scale: str) -> dict:
+    """A5: one gated window on S0.hybrid at `scale`, `EXPLAIN (ANALYZE, BUFFERS)` of the 10 slowest questions per
+    ranker (by the valid window's medians) under the ranker's own SET LOCALs."""
+    from app import retrieval
+
+    done = ev.data.setdefault("explain", {})
+    if scale in done:
+        ctx.say(f"explain {scale}: finished, skipped")
+        return done[scale]
+    entry = (ev.data.get("cells") or {}).get(cell_key(scale, "S0.hybrid"))
+    if entry is None or entry.get("latency_status") != "valid" or not entry.get("calls"):
+        done[scale] = {"status": "unconfirmed", "reason": "S0.hybrid has no valid window at this scale",
+                       "window_ids": [], "vector": [], "keyword": []}
+        ev.save()
+        return done[scale]
+    cell = parse_cell("S0.hybrid")
+    database = cell_database(ctx, cell, scale)
+    questions = load_questions(ctx)
+    picks = {r: slowest_questions(entry, stage) for r, stage in EXPLAIN_RANKERS.items()}
+    inputs = explain_inputs(guard, database, questions, picks)
+    settings = vector_settings_for(cell)
+
+    def prepare(_n):
+        return {"conn": open_cell_conn(guard, database)}
+
+    def body(_slot, prep):
+        conn, out = prep["conn"], {"vector": [], "keyword": []}
+        for item in inputs["vector"]:
+            with conn.transaction():
+                settings(conn, int(item["params"]["candidates"]))
+                row = conn.execute(EXPLAIN_PREFIX + retrieval.VECTOR_SQL.format(where=item["where"]), item["params"],
+                                   prepare=False).fetchone()
+            out["vector"].append(row[0])
+        for item in inputs["keyword"]:
+            if item["params"] is None:
+                out["keyword"].append(None)
+                continue
+            row = conn.execute(EXPLAIN_PREFIX + retrieval.KEYWORD_SQL.format(where=item["where"]), item["params"],
+                               prepare=False).fetchone()
+            out["keyword"].append(row[0])
+        return out
+
+    def check(prep, _result):
+        plans, vplans = generic_plan_counts(prep["conn"])
+        prep["generic_plans"], prep["vector_generic_plans"] = plans, vplans
+        return "generic_plans" if plans or vplans else None
+
+    def cleanup(prep):
+        if prep is not None and not prep["conn"].closed:
+            prep["conn"].close()
+
+    info: dict[int, dict] = {}
+
+    def prepare_tracked(n):
+        info[n] = prepare(n)
+        return info[n]
+
+    out = loadgate.run_gated(body, ctx.th, "query", budget, id=f"explain-{scale}", prepare=prepare_tracked,
+                             check=check, cleanup=cleanup, **_gated_kw(ctx))
+    windows, wids = [], []
+    for a in out["attempts"]:
+        wid = f"w-{scale}-explain-{a['attempt']}"
+        w = window_entry(ctx, ev, wid=wid, kind="explain", subject_key="explain", subject=cell.id, scale=scale,
+                         attempt=a, sink=windows)
+        prep = info.get(a["attempt"], {})
+        w.update(generic_plans=prep.get("generic_plans"), vector_generic_plans=prep.get("vector_generic_plans"))
+        wids.append(wid)
+    if out["reason"] == "gate_budget":
+        budget.mark_unconfirmed(f"explain {scale}")
+    use = next((a for a in out["attempts"] if a["valid"]), None) or next(
+        (a for a in out["attempts"] if a.get("result") is not None), None)
+    rec: dict[str, Any] = {"status": "valid" if out["status"] == "valid" else "unconfirmed",
+                           "reason": out["reason"], "window_ids": wids,
+                           "window_id": f"w-{scale}-explain-{use['attempt']}" if use else None,
+                           "vector": [], "keyword": []}
+    if use is not None:
+        with guard.connect(database) as conn:  # untimed, after the window
+            for ranker in ("vector", "keyword"):
+                for item, plan in zip(inputs[ranker], use["result"][ranker]):
+                    row = {k: v for k, v in item.items() if k not in ("params", "where")}
+                    if plan is None:
+                        row["skipped"] = "no lexemes"
+                    else:
+                        row.update(explain_summary(plan))
+                    if ranker == "keyword" and item["params"] is not None:
+                        row["tsquery_rows_before_acl"] = int(
+                            conn.execute(TSQUERY_ROWS_SQL, {"tsq": item["params"]["tsq"]}).fetchone()[0])
+                    rec[ranker].append(row)
+    ev.data.setdefault("windows", []).extend(windows)
+    done[scale] = rec
+    ev.save()
+    ctx.say(f"explain {scale}: {rec['status']}, {len(rec['vector'])} vector and {len(rec['keyword'])} keyword plans")
+    return rec
+
+
+def copy_and_build(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, copy: str, scale: str, *,
+                   delete: list[str] | None = None) -> dict:
+    """A scratch copy of the scale's database (template-wait rule), the D/C chunk delete plus `VACUUM ANALYZE`,
+    then the index build (gated and timed for S0R and S2, ungated for D and C). Skipped once built."""
+    name = scratch_name(ctx, copy, scale)
+    builds = ev.data.setdefault("builds", {})
+    if (builds.get(name) or {}).get("timing_status"):
+        ctx.say(f"build {name}: finished, skipped")
+        return builds[name]
+    spec = COPIES[copy]
+    record = builds[name] = {"copy": copy, "template": ctx.databases[scale]}
+    make_copy(ctx, guard, ev, budget, ctx.databases[scale], name, record)
+    ev.save()
+    if delete is not None:
+        record["lane_wait_delete"] = ungated_wait(ctx, budget, f"delete {name}")
+        record["n_to_delete"] = len(delete)
+        record["n_deleted"] = delete_chunks(guard, name, delete)
+        vacuum_analyze(guard, name)
+        with guard.connect(name, vector=False) as conn:
+            record["chunks_after"] = int(conn.execute("SELECT count(*) FROM chunks").fetchone()[0])
+        ev.save()
+    rec = build_index(ctx, guard, ev, budget, name, scale=scale, setting=spec["setting"], m=spec["m"],
+                      efc=spec["ef_construction"], gated=spec["gated"])
+    ctx.say(f"build {name}: {rec['timing_status']}, {rec['seconds']} s, {rec['index_mb']} MB")
+    return rec
+
+
+def s3_frequencies(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, database: str) -> tuple[dict, int]:
+    """S3's lexeme document frequencies for `database`, once (ungated, after L's ungated wait); the table is kept
+    under the lists dir for resuming and only its summary goes into the evidence."""
+    path = Path(ctx.lists_dir) / "s3-df" / f"{database}.json"
+    done = ev.data.setdefault("s3_df", {})
+    if database in done and path.exists():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data["df"], int(data["n_chunks"])
+    lane = ungated_wait(ctx, budget, f"ts_stat {database}")
+    t0 = time.perf_counter()
+    with guard.connect(database, vector=False) as conn:
+        df, n_chunks = lexeme_df(conn)
+    seconds = round(time.perf_counter() - t0, 2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"df": df, "n_chunks": n_chunks}), encoding="utf-8")
+    os.replace(tmp, path)
+    done[database] = {"n_chunks": n_chunks, "n_lexemes": len(df), "seconds": seconds, "computed_at": now_iso(),
+                      "lane_wait": lane, "n_lexemes_above_share": sum(
+                          1 for v in df.values() if v > S3_MAX_DF_SHARE * n_chunks)}
+    ev.save()
+    return df, n_chunks
+
+
+def base_doc_ids(ctx: Ctx, guard: Guard) -> set[str]:
+    with guard.connect(ctx.databases["1x"], vector=False) as conn:
+        return {r[0] for r in conn.execute("SELECT doc_id FROM documents").fetchall()}
+
+
+def near_duplicate_step(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, scale: str) -> dict:
+    """A7's excluded and control sets for `scale` (the exact cosine pass, ungated, after L's ungated wait)."""
+    done = ev.data.setdefault("near_duplicates", {})
+    if scale in done and load_sets(ctx, scale) is not None:
+        ctx.say(f"near-duplicates {scale}: finished, skipped")
+        return done[scale]
+    lane = ungated_wait(ctx, budget, f"cosine pass {scale}")
+    with guard.connect(ctx.databases[scale]) as conn:
+        check = npz_check(conn, ctx.npz[scale])
+        if not check["passed"]:
+            done[scale] = {"npz_check": check}
+            ev.save()
+            raise Stop("npz_mismatch", f"{scale}: {check['reason']}")
+        ids, docs, hashes, vectors = chunk_vectors(conn, load_npz(ctx.npz[scale]))
+    planted = planted_docs(ctx.sources[scale])
+    sets = near_duplicate_sets(ids, docs, hashes, vectors, planted, base_docs=base_doc_ids(ctx, guard))
+    save_sets(ctx, scale, sets)
+    done[scale] = {**sets["counts"], "npz_check": check, "n_planted_docs": len(planted), "lane_wait": lane}
+    ev.save()
+    ctx.say(f"near-duplicates {scale}: {sets['counts']['n_excluded']} excluded, {sets['counts']['n_control']} control")
+    return done[scale]
+
+
+def displacement_step(ctx: Ctx, guard: Guard, ev: Evidence) -> dict:
+    """A6 from S0.hybrid's scored rows and the S0/X lists at both scales; chunk vectors and texts from 10x."""
+    from app import embed
+
+    if (ev.data.get("displacement") or {}).get("summary") is not None:
+        ctx.say("displacement: finished, skipped")
+        return ev.data["displacement"]
+    questions = load_questions(ctx)
+    cells = ev.data.get("cells") or {}
+    rows = {s: {r["id"]: r for r in cells[cell_key(s, "S0.hybrid")]["questions"]} for s in SCALES}
+    lists = {s: {"S0": load_lists(ctx, s, "S0.hybrid") or {}, "X": load_lists(ctx, s, "X.hybrid") or {}}
+             for s in SCALES}
+    base = base_doc_ids(ctx, guard)
+    planted = planted_docs(ctx.sources["1x"]) | planted_docs(ctx.sources["10x"])
+    embedder = embed.get_embedder()
+    with guard.connect(ctx.databases["10x"]) as conn:
+        def doc_chunks(doc):
+            found = conn.execute("SELECT chunk_id, embedding, text FROM chunks WHERE doc_id = %s ORDER BY chunk_id",
+                                 (doc,)).fetchall()
+            return [(c, as_vector(e), t) for c, e, t in found]
+
+        def chunk_info(ids):
+            found = conn.execute("SELECT chunk_id, doc_id, embedding, text FROM chunks WHERE chunk_id = ANY(%s)",
+                                 (list(ids),)).fetchall()
+            return {c: (d, as_vector(e), t) for c, d, e, t in found}
+
+        def query_vec(text):
+            return embedder.embed([text])[0]
+
+        out = displacement(questions, rows, lists, doc_chunks, chunk_info, query_vec, base, planted)
+    ev.data["displacement"] = out
+    ev.save()
+    ctx.say(f"displacement: {out['summary']['n_lost']} lost, {out['summary']['n_gained']} gained")
+    return out
+
+
+def run_cells(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, cell_ids: list[str], scale: str,
+              s3: dict | None = None) -> None:
+    for cid in cell_ids:
+        cell = parse_cell(cid)
+        s3_df = (s3 or {}).get(cell_database(ctx, cell, scale)) if cell.spec["keyword"] == "bounded" else None
+        run_cell(ctx, guard, ev, budget, cid, scale, s3_df=s3_df)
+
+
+def step_calibrate(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget) -> None:
+    if (ev.data.get("calibration") or {}).get("window_id"):
+        ctx.say("calibrate: finished, skipped")
+        return
+    ev.data["calibration"] = calibrate(ctx, guard, ev, budget)
+    ev.save()
+    c = ev.data["calibration"]
+    ctx.say(f"calibrate: own load {c['own_load_1m']} (allowance {c['allowance_query']}), exceeds "
+            f"{c['exceeds_allowance']}, foreign CPU mean {c['foreign_cpu_mean']}")
+
+
+def step_step1(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget) -> None:
+    snap = ev.data.setdefault("snapshot", {})
+    if not snap.get("before"):
+        snap["before"] = snapshot(ctx, guard)
+        ev.save()
+    npz_step(ctx, guard, ev)
+    if "provenance" not in ev.data:
+        ev.data["provenance"] = provenance(ctx, guard)
+    if "reference" not in ev.data:
+        ev.data["reference"] = reference(ctx)
+    ev.save()
+    for scale in SCALES:
+        for cid in STEP1_TIMED:
+            entry = run_cell(ctx, guard, ev, budget, cid, scale)
+            if cid == "S0.hybrid":
+                reproduce_check(ctx, ev, scale, entry)
+        run_cells(ctx, guard, ev, budget, STEP1_RECALL, scale)
+    for scale in SCALES:
+        explain_step(ctx, guard, ev, budget, scale)
+    fill_ann(ctx, ev)
+
+
+def step_build(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget) -> None:
+    for scale in SCALES:
+        for copy in ("s0r", "s2"):
+            copy_and_build(ctx, guard, ev, budget, copy, scale)
+
+
+def require_builds(ctx: Ctx, ev: Evidence, copies: tuple[str, ...]) -> None:
+    builds = ev.data.get("builds") or {}
+    missing = [scratch_name(ctx, c, s) for s in SCALES for c in copies
+               if not (builds.get(scratch_name(ctx, c, s)) or {}).get("timing_status")]
+    if missing:
+        raise RuntimeError(f"run `build` first: no finished build for {', '.join(missing)}")
+
+
+def step_grid(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget) -> None:
+    require_builds(ctx, ev, ("s0r", "s2"))
+    bounded = [c for c in GRID_TIMED + GRID_RECALL if parse_cell(c).spec["keyword"] == "bounded"]
+    s3 = {}
+    for scale in SCALES:
+        for cid in bounded:
+            name = cell_database(ctx, parse_cell(cid), scale)
+            if name not in s3:
+                s3[name] = s3_frequencies(ctx, guard, ev, budget, name)
+    for scale in SCALES:
+        run_cells(ctx, guard, ev, budget, GRID_TIMED, scale, s3)
+        run_cells(ctx, guard, ev, budget, GRID_RECALL, scale, s3)
+    fill_ann(ctx, ev)
+
+
+def step_step2(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget) -> None:
+    for scale in SCALES:
+        run_cells(ctx, guard, ev, budget, STEP2_ACLOFF, scale)
+    for scale in SCALES:
+        near_duplicate_step(ctx, guard, ev, budget, scale)
+    for scale in SCALES:
+        sets = load_sets(ctx, scale)
+        copy_and_build(ctx, guard, ev, budget, "dedup", scale, delete=sets["excluded"])
+        copy_and_build(ctx, guard, ev, budget, "ctrl", scale, delete=sets["control"])
+    for scale in SCALES:
+        run_cells(ctx, guard, ev, budget, STEP2_TIMED, scale)
+    for scale in SCALES:
+        run_cells(ctx, guard, ev, budget, STEP2_RECALL, scale)
+    displacement_step(ctx, guard, ev)
+    fill_ann(ctx, ev)
+
+
+def measuring(step):
+    """A measuring subcommand: one guard and the persisted gate budget for the run; the evidence is saved on
+    every exit, and every connection the harness opened is closed."""
+    def run(ctx: Ctx, ev: Evidence) -> int:
+        guard = Guard(ev, raw_connect=ctx.raw_connect)
+        budget = budget_for(ctx, ev)
+        try:
+            step(ctx, guard, ev, budget)
+        finally:
+            guard.close_all()
+            ev.save()
+        return 0
+    return run
+
+
 def cmd_cleanup(ctx: Ctx, args) -> int:
     """Drop the scratch databases (`^raas_q1_`), only when asked with `--yes`."""
     if not getattr(args, "yes", False):
@@ -2557,7 +3079,14 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-COMMANDS: dict[str, Any] = {"cleanup": cmd_cleanup}
+COMMANDS: dict[str, Any] = {
+    "calibrate": measuring(lambda *a: step_calibrate(*a)),
+    "step1": measuring(lambda *a: step_step1(*a)),
+    "build": measuring(lambda *a: step_build(*a)),
+    "grid": measuring(lambda *a: step_grid(*a)),
+    "step2": measuring(lambda *a: step_step2(*a)),
+    "cleanup": cmd_cleanup,
+}
 
 
 def command(name: str):

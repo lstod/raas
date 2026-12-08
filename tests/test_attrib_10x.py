@@ -1577,6 +1577,261 @@ def test_displacement_fields():
     assert np.isfinite(m["best_chunk_query_cosine"])
 
 
+# --- AC-5, AC-7, AC-11, AC-13, AC-16: measuring subcommands -------------------------------------------
+class StubbedRun:
+    """Every step and runner of the measuring subcommands replaced by a recorder of (what, scale, id)."""
+
+    def __init__(self, monkeypatch, tmp_path, reproduce=None, s0_recalled=None):
+        self.order: list[tuple] = []
+        self.ctx = quiet_ctx(tmp_path, reproduce=reproduce or {"1x": 46, "10x": 38})
+        self.ev = attrib.Evidence(tmp_path / "ev.json", {"preregistration": {}, "prereg_sha256": "p"})
+        self.ev.save()
+        s0 = s0_recalled or dict(self.ctx.reproduce)
+        sets = {s: {"excluded": [f"{s}-d"], "control": [f"{s}-c"]} for s in attrib.SCALES}
+
+        def runner(kind):
+            def run(ctx, guard, ev, budget, cell, scale, *, s3_df=None):
+                self.order.append((kind, scale, cell.id, s3_df is not None))
+                r = s0[scale] if cell.id == "S0.hybrid" else 1
+                return {"metrics": {"fully_recalled": r}, "latency_status": "valid" if kind == "timed" else "not_timed",
+                        "recall_from": "first_pass" if kind == "timed" else "recall_only_pass"}
+            return run
+
+        monkeypatch.setattr(attrib, "run_timed_cell", runner("timed"))
+        monkeypatch.setattr(attrib, "run_recall_only_cell", runner("recall_only"))
+        monkeypatch.setattr(attrib, "snapshot", lambda ctx, guard: self.order.append(("snapshot",)) or {"x": 1})
+        monkeypatch.setattr(attrib, "npz_step", lambda ctx, guard, ev: self.order.append(("npz_check",)))
+        monkeypatch.setattr(attrib, "provenance", lambda ctx, guard: {})
+        monkeypatch.setattr(attrib, "reference", lambda ctx: {})
+        monkeypatch.setattr(attrib, "explain_step", lambda ctx, guard, ev, budget, scale: self.order.append(
+            ("explain", scale)))
+        monkeypatch.setattr(attrib, "calibrate", lambda ctx, guard, ev, budget: self.order.append(
+            ("calibrate",)) or {"window_id": "w", "own_load_1m": 1.0, "allowance_query": 1.5,
+                                "exceeds_allowance": False, "foreign_cpu_mean": 0.0})
+
+        def copy_and_build(ctx, guard, ev, budget, copy, scale, *, delete=None):
+            self.order.append(("build", scale, copy, delete))
+            ev.data.setdefault("builds", {})[attrib.scratch_name(ctx, copy, scale)] = {"timing_status": "valid"}
+        monkeypatch.setattr(attrib, "copy_and_build", copy_and_build)
+        monkeypatch.setattr(attrib, "s3_frequencies", lambda ctx, guard, ev, budget, name: self.order.append(
+            ("ts_stat", name)) or ({}, 1))
+        monkeypatch.setattr(attrib, "near_duplicate_step", lambda ctx, guard, ev, budget, scale: self.order.append(
+            ("near_duplicates", scale)))
+        monkeypatch.setattr(attrib, "load_sets", lambda ctx, scale: sets[scale])
+        monkeypatch.setattr(attrib, "displacement_step", lambda ctx, guard, ev: self.order.append(("displacement",)))
+        monkeypatch.setattr(attrib, "refusal", lambda ctx: None)
+        monkeypatch.setattr(attrib.Guard, "connect", lambda *a, **k: pytest.fail("a stubbed run opened a connection"))
+
+    def run(self, cmd) -> int:
+        self.order.clear()
+        rc = attrib.main([cmd], self.ctx)
+        self.ev = attrib.Evidence.load(self.ev.path)
+        return rc
+
+    def cells(self):
+        return [(o[1], o[2]) for o in self.order if o[0] in ("timed", "recall_only")]
+
+
+def _per_scale(*groups):
+    return [(s, c) for group in groups for s in attrib.SCALES for c in group]
+
+
+def test_subcommand_cell_sets(monkeypatch, tmp_path):
+    run = StubbedRun(monkeypatch, tmp_path)
+    prereg_cells = attrib.preregistration(run.ctx)["cells"]
+    assert run.run("calibrate") == 0 and run.order == [("calibrate",)]
+    assert run.ev.data["calibration"]["window_id"] == "w" and run.ev.data["runs"][-1]["cmd"] == "calibrate"
+
+    assert run.run("step1") == 0
+    s1 = [(s, c) for s in attrib.SCALES for c in attrib.STEP1_TIMED + attrib.STEP1_RECALL]
+    assert run.cells() == s1
+    assert run.order[:2] == [("snapshot",), ("npz_check",)], "snapshot and npz_check come before any window"
+    assert run.order[-2:] == [("explain", "1x"), ("explain", "10x")]
+    assert run.ev.data["reproduce"] == {s: {"expected": run.ctx.reproduce[s], "observed": run.ctx.reproduce[s],
+                                            "passed": True} for s in attrib.SCALES}
+
+    with pytest.raises(RuntimeError, match="run `build` first"):
+        run.run("grid")
+    assert run.run("build") == 0
+    assert run.order == [("build", s, c, None) for s in attrib.SCALES for c in ("s0r", "s2")]
+    assert run.run("grid") == 0
+    assert [o for o in run.order if o[0] == "ts_stat"] == [
+        ("ts_stat", "raas"), ("ts_stat", "raas_q1_s2_1x"), ("ts_stat", "raas_10x"), ("ts_stat", "raas_q1_s2_10x")]
+    assert run.cells() == [(s, c) for s in attrib.SCALES for c in attrib.GRID_TIMED + attrib.GRID_RECALL]
+    assert all(o[3] == (attrib.parse_cell(o[2]).spec["keyword"] == "bounded") for o in run.order
+               if o[0] in ("timed", "recall_only")), "only S3, S4 and X3 get the lexeme frequencies"
+
+    assert run.run("step2") == 0
+    assert run.cells() == _per_scale(attrib.STEP2_ACLOFF) + _per_scale(attrib.STEP2_TIMED) + _per_scale(
+        attrib.STEP2_RECALL)
+    steps = [o[:2] if o[0] != "build" else o for o in run.order if o[0] not in ("timed", "recall_only")]
+    assert steps == [("near_duplicates", "1x"), ("near_duplicates", "10x"),
+                     ("build", "1x", "dedup", ["1x-d"]), ("build", "1x", "ctrl", ["1x-c"]),
+                     ("build", "10x", "dedup", ["10x-d"]), ("build", "10x", "ctrl", ["10x-c"]), ("displacement",)]
+    first_timed = run.order.index(next(o for o in run.order if o[0] == "timed"))
+    assert all(run.order.index(o) < first_timed for o in run.order if o[0] == "build"), "copies before PF/D/C"
+
+    cells = run.ev.data["cells"]
+    assert sorted(cells) == sorted(attrib.cell_key(s, c) for s in attrib.SCALES for c in attrib.ALL_CELLS)
+    for key in cells:
+        cid = key.split("/", 1)[1]
+        assert prereg_cells[cid]["kind"] == ("timed" if attrib.parse_cell(cid).timed else "recall_only")
+    for cmd in ("step1", "grid", "step2"):
+        assert run.run(cmd) == 0 and run.cells() == [], f"a rerun of {cmd} skips every finished cell"
+    assert [r["cmd"] for r in run.ev.data["runs"]] == ["calibrate", "step1", "grid", "build", "grid", "step2",
+                                                       "step1", "grid", "step2"]
+
+
+def test_reproduce_mismatch_stops(monkeypatch, tmp_path, capsys):
+    run = StubbedRun(monkeypatch, tmp_path, s0_recalled={"1x": 46, "10x": 37})
+    assert run.run("step1") == 3
+    assert "reproduce_mismatch" in capsys.readouterr().err
+    assert run.cells() == [("1x", c) for c in attrib.STEP1_TIMED + attrib.STEP1_RECALL] + [("10x", "S0.hybrid")]
+    assert run.ev.data["reproduce"]["10x"] == {"expected": 38, "observed": 37, "passed": False}
+    assert ("explain", "1x") not in run.order, "nothing more is measured after the stop"
+    run = StubbedRun(monkeypatch, tmp_path / "b", s0_recalled={"1x": 45, "10x": 38})
+    assert run.run("step1") == 3 and run.cells() == [("1x", "S0.hybrid")]
+
+
+def test_npz_mismatch_stops_before_any_window(monkeypatch, tmp_path, app_index):
+    name = attrib.url_database(app_index.url)
+    good = _db_npz(app_index.url, tmp_path / "ok.npz")
+    bad = _db_npz(app_index.url, tmp_path / "bad.npz", drop=1)
+    ctx = quiet_ctx(tmp_path, databases={"1x": name, "10x": name}, npz={"1x": good, "10x": bad})
+    ev = attrib.Evidence(tmp_path / "ev.json", {})
+    with pytest.raises(attrib.Stop) as exc:
+        attrib.npz_step(ctx, attrib.Guard(ev), ev)
+    assert exc.value.reason == "npz_mismatch"
+    assert ev.data["npz_check"]["1x"]["passed"] and not ev.data["npz_check"]["10x"]["passed"]
+    assert "windows" not in ev.data
+
+
+EXPLAIN_JSON = [{
+    "Plan": {"Node Type": "Limit", "Actual Rows": 40, "Actual Loops": 1, "Shared Hit Blocks": 120,
+             "Shared Read Blocks": 7, "Plans": [
+                 {"Node Type": "Index Scan", "Index Name": "chunks_embedding", "Actual Rows": 40, "Actual Loops": 1,
+                  "Rows Removed by Filter": 310}]},
+    "Planning Time": 0.4, "Execution Time": 12.5, "JIT": {"Functions": 3, "Timing": {"Total": 1.9}}}]
+
+
+def test_explain_fields():
+    s = attrib.explain_summary(EXPLAIN_JSON)
+    assert (s["planning_ms"], s["execution_ms"], s["jit_ms"], s["jit_functions"]) == (0.4, 12.5, 1.9, 3)
+    assert s["node_types"] == ["Limit", "Index Scan"] and s["index_names"] == ["chunks_embedding"]
+    assert s["rows_removed_by_filter"] == 310 and (s["shared_hit_blocks"], s["shared_read_blocks"]) == (120, 7)
+    assert s["actual_rows"][1] == {"node": "Index Scan", "index": "chunks_embedding", "actual_rows": 40, "loops": 1}
+    assert attrib.explain_summary(json.dumps(EXPLAIN_JSON)) == s
+    no_jit = attrib.explain_summary([{"Plan": {"Node Type": "Seq Scan"}, "Execution Time": 1.0}])
+    assert no_jit["jit_ms"] is None and no_jit["rows_removed_by_filter"] == 0
+    cols = attrib.CALL_COLUMNS
+    vi = cols.index("vector_sql")
+    rows = []
+    for q, ms in enumerate([5, 50, 9, 30, 30]):
+        for rep in range(5):
+            r = [q, 100.0] + [0.0] * len(attrib.STAGES)
+            r[vi] = ms + (rep if q == 0 else 0)
+            rows.append(r)
+    slow = attrib.slowest_questions({"calls": {"columns": cols, "rows": rows}}, "vector_sql", n=3)
+    assert slow == [(1, 50.0), (3, 30.0), (4, 30.0)], "median per question, largest first, ties by index"
+
+
+def test_explain_window_on_mini_index(cell_env):
+    env = cell_env()
+    env.run("S0.hybrid")
+    budget = loadgate.Budget()
+    logged = len(env.guard.statements)
+    rec = attrib.explain_step(env.ctx, env.guard, env.ev, budget, "1x")
+    n = min(attrib.EXPLAIN_N, env.n)
+    assert rec["status"] == "valid" and rec["window_id"] == "w-1x-explain-1" and len(rec["vector"]) == n
+    assert len(rec["keyword"]) == n
+    v = rec["vector"][0]
+    assert {"q", "id", "median_vector_sql_ms", "planning_ms", "execution_ms", "node_types", "index_names",
+            "rows_removed_by_filter", "shared_hit_blocks", "shared_read_blocks", "jit_ms", "actual_rows"} <= set(v)
+    assert v["node_types"] and v["execution_ms"] > 0 and v["actual_rows"][0]["actual_rows"] is not None
+    k = next(r for r in rec["keyword"] if "skipped" not in r)
+    assert k["lexeme_count"] >= 1 and k["tsquery_rows_before_acl"] >= 0 and "median_keyword_sql_ms" in k
+    (w,) = [w for w in env.ev.data["windows"] if w["kind"] == "explain"]
+    assert w["valid"] and w["explain"] == "S0.hybrid" and (w["generic_plans"], w["vector_generic_plans"]) == (0, 0)
+    new = env.guard.statements[logged:]
+    assert {s["kind"] for s in new} == {"EXPLAIN"} and len(new) == 2 * n - sum(
+        1 for r in rec["keyword"] if "skipped" in r)
+    assert attrib.explain_step(env.ctx, env.guard, env.ev, budget, "1x") is rec, "a finished scale is skipped"
+    env.ev.data["cells"]["10x/S0.hybrid"] = {"latency_status": "unconfirmed", "calls": None}
+    assert attrib.explain_step(env.ctx, env.guard, env.ev, budget, "10x")["status"] == "unconfirmed"
+
+
+def test_exclusive_pattern_wait_recorded(cell_env):
+    def busy_once():
+        state = {"n": 0}
+
+        def busy():
+            state["n"] += 1
+            return ["latency_recheck"] if state["n"] == 1 else []
+        return busy
+
+    env = cell_env()
+    env.ctx.busy = busy_once()
+    budget = loadgate.Budget()
+    env.run("S0.vector", budget=budget)
+    (w,) = env.windows("S0.vector")
+    assert w["gate"]["waited_for"] == ["latency_recheck"] and w["valid"]
+    assert budget.waited_s == FAST.poll_s
+    env.ctx.busy = busy_once()
+    entry = env.run("S0.keyword", budget=budget)
+    assert entry["lane_wait"]["waited_for"] == ["latency_recheck"] and budget.waited_s == 2 * FAST.poll_s
+
+
+def _lane_env(app_index, tmp_path, lock_dir, frees_after=2):
+    import shutil
+
+    other = make_lock(lock_dir, "q7-heavy", {"pid": os.getpid(), "id": "q7-sweep", "started_at": "t"})
+
+    class OtherLaneFinishes(FakeClock):
+        def sleep(self, s):
+            super().sleep(s)
+            if len(self.slept) == frees_after:
+                shutil.rmtree(other, ignore_errors=True)
+
+    def connect(url, autocommit, vector):
+        assert not other.exists(), "connected while q7-heavy was held"
+        return attrib.db.connect(url, autocommit=autocommit, vector=vector)
+
+    name = attrib.url_database(app_index.url)
+    npz = _db_npz(app_index.url, tmp_path / "e.npz")
+    ctx = quiet_ctx(tmp_path, OtherLaneFinishes(), databases={"1x": name, "10x": name},
+                    sources={"1x": app_index.source, "10x": app_index.source}, npz={"1x": npz, "10x": npz},
+                    raw_connect=connect)
+    ev = attrib.Evidence(tmp_path / "ev.json", {})
+    return ctx, ev, attrib.Guard(ev, raw_connect=connect)
+
+
+@pytest.mark.parametrize("step", ["ts_stat", "cosine_pass"])
+def test_ungated_steps_wait_on_lane_lock(app_index, tmp_path, lock_dir, step):
+    ctx, ev, guard = _lane_env(app_index, tmp_path, lock_dir)
+    budget = loadgate.Budget()
+    name = ctx.databases["1x"]
+    if step == "ts_stat":
+        df, n = attrib.s3_frequencies(ctx, guard, ev, budget, name)
+        rec = ev.data["s3_df"][name]
+        assert df and n == rec["n_chunks"] and rec["n_lexemes"] == len(df)
+        assert attrib.s3_frequencies(ctx, guard, ev, budget, name) == (df, n), "resumed from the saved table"
+    else:
+        rec = attrib.near_duplicate_step(ctx, guard, ev, budget, "1x")
+        assert rec["npz_check"]["passed"] and rec["n_control"] == rec["n_excluded"]
+        assert attrib.load_sets(ctx, "1x") is not None
+    assert rec["lane_wait"]["waited_for"] == ["q7-heavy"] and budget.waited_s == 2 * FAST.poll_s
+    assert events(lock_dir) == [] and not (lock_dir / loadgate.WINDOW_LOCK).exists()
+    assert guard.statements == [], "both steps only read"
+
+    (tmp_path / "spent").mkdir()
+    ctx, ev, guard = _lane_env(app_index, tmp_path / "spent", lock_dir, frees_after=99)
+    fn = {"ts_stat": lambda: attrib.s3_frequencies(ctx, guard, ev, loadgate.Budget(budget_s=0), name),
+          "cosine_pass": lambda: attrib.near_duplicate_step(ctx, guard, ev, loadgate.Budget(budget_s=0), "1x")}[step]
+    with pytest.raises(attrib.Stop) as exc:
+        fn()
+    assert exc.value.reason == "lane_lock_after_budget"
+
+
 # --- AC-18 to AC-20: attribution, bar, decision, answer -----------------------------------------------
 def synth_cells(R: dict, *, p95=None, hard=None, leak=None, tails=None, shares=None, unconfirmed=(), recalled=None):
     """Cells keyed "<scale>/<cell>" from {(scale, cell): fully_recalled}; timed cells are valid when given a p95."""
