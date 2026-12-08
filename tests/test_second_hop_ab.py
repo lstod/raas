@@ -1296,3 +1296,23 @@ def test_paid_and_leak_record_paths_relative_to_the_worktrees_parent(stage, arms
     assert ab.leak(runner=runner) == 0
     lf = evidence_of(stage)["leak_full"]
     assert lf["worktree"] == "wt-treatment" and lf["path"] == "q2/runs/q2ab/leak.json"
+
+
+@pytest.mark.parametrize("how", ["results_missing", "run_dir_missing", "relative_elsewhere"])
+def test_report_refuses_a_counted_run_without_its_results_and_writes_nothing(stage, monkeypatch, how):
+    data = stage_full_ab(stage)
+    run = data["runs"][3]
+    if how == "results_missing":
+        (Path(run["run_dir"]) / "results.jsonl").unlink()
+    elif how == "run_dir_missing":
+        del run["run_dir"]
+    else:                                                   # a relative dir read from another checkout's parent
+        run["run_dir"] = "q2-ab-off/runs/eval-q2ab-control-b2"
+        monkeypatch.setattr(ab, "WT_PARENT", stage["root"] / "elsewhere")
+    ab.write_evidence(data, stage["evidence"])
+    before = stage["evidence"].read_text()
+    with pytest.raises(ab.Refused, match=run["run_id"]):
+        ab.report(questions=QUESTIONS, breakdown_fn=lambda runs, questions_path=None: {})
+    assert stage["evidence"].read_text() == before
+    assert ab.main(["report"]) == 2
+    assert stage["evidence"].read_text() == before

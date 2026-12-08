@@ -1081,14 +1081,17 @@ CORPUS_NOTE = (
 
 
 def run_rows(run: dict) -> list[dict]:
-    """A run's result rows, first row per question (as eval.failure_breakdown reads them)."""
+    """A counted run's result rows, first row per question (as eval.failure_breakdown reads them).
+
+    Refused when the rows are not on disk: scoring a counted run as empty would rewrite the result."""
     from eval import failure_breakdown as fb
 
     if not run.get("run_dir"):
-        return []
+        raise Refused(f"counted run {run.get('run_id')} has no run_dir")
     path = wt_abs(run["run_dir"]) / "results.jsonl"
     if not path.exists():
-        return []
+        raise Refused(f"counted run {run.get('run_id')}: {path} is missing (run report from the q2 worktree, "
+                      f"next to the arm worktrees)")
     rows, seen = [], set()
     for row in fb.read_jsonl(path):
         if row.get("question_id") not in seen:
