@@ -424,6 +424,32 @@ def _gate(evidence: Path | None, *, in_coord: bool) -> tuple[PreregState, dict]:
 # --- build N --------------------------------------------------------------------------------------------------
 RUNS_DIR_REL = "runs/q2ab"
 WORK_ROOT = config.ROOT
+WT_PARENT = config.ROOT.parent
+
+
+def wt_rel(path: str | Path) -> str:
+    """`path` relative to the directory holding the Q2 worktrees, so evidence carries no home prefix."""
+    p = Path(path)
+    for base in (WT_PARENT, WT_PARENT.resolve()):
+        if p.is_absolute() and p.is_relative_to(base):
+            return p.relative_to(base).as_posix()
+    return str(path)
+
+
+def wt_abs(path: str | Path) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else WT_PARENT / p
+
+
+def relativize(obj):
+    """Every string in `obj` that is an absolute path under WT_PARENT, made relative to it."""
+    if isinstance(obj, dict):
+        return {k: relativize(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [relativize(v) for v in obj]
+    if isinstance(obj, str) and obj.startswith("/"):
+        return wt_rel(obj)
+    return obj
 
 
 def database_name(url: str | None) -> str:
@@ -675,6 +701,10 @@ def precheck(*, evidence: Path | None = None, conn=None, source: str | None = No
         raise Refused("the precheck runs on build 1 only, before any other build")
     if data.get("runs"):
         raise Refused("paid records exist; the precheck comes before any paid run")
+    registered = (data["preregistration"].get("heldout_generator") or {}).get("source_sha256")
+    if hb.source_sha256() != registered:
+        raise Refused(f"scripts/heldout_bridges.py hashes to {hb.source_sha256()}, not the pre-registered "
+                      f"{registered or 'missing'}")
     off = json.loads((WORK_ROOT / builds[1]["retrieval"]["off"]["path"]).read_text(encoding="utf-8"))
     on = json.loads((WORK_ROOT / builds[1]["retrieval"]["on"]["path"]).read_text(encoding="utf-8"))
     result = {"prereg_sha": state.tag_sha, "prereg_block_sha256": state.block_sha256, "at": now(),
@@ -781,7 +811,7 @@ def paid(arm: str, n: int, *, evidence: Path | None = None,
     if database_name(url) != DATABASE:
         raise Refused(f"DATABASE_URL must name {DATABASE}")
     start = {"arm": arm, "build": n, "run_id": run_id, "prereg_sha": state.tag_sha,
-             "prereg_block_sha256": state.block_sha256, "started_at": now(), "worktree": str(worktree),
+             "prereg_block_sha256": state.block_sha256, "started_at": now(), "worktree": wt_rel(worktree),
              "git_sha": head}
     data.setdefault("runs", []).append(start)
     write_evidence(data, evidence)
@@ -791,7 +821,7 @@ def paid(arm: str, n: int, *, evidence: Path | None = None,
     fields = run_fields(worktree / "runs" / f"eval-{run_id}")
     data = read_evidence(evidence)
     record = next(r for r in data["runs"] if r["run_id"] == run_id)
-    record.update(fields, exit_code=code, run_dir=str(worktree / "runs" / f"eval-{run_id}"))
+    record.update(fields, exit_code=code, run_dir=wt_rel(worktree / "runs" / f"eval-{run_id}"))
     if not record["counted"] and run_id.endswith("-r2"):
         data["bar_failed"] = {"reason": f"{run_id} was not complete with 0 judge errors after a repeat",
                               "run_id": run_id, "at": now()}
@@ -824,7 +854,8 @@ def leak(*, evidence: Path | None = None,
     data = read_evidence(evidence)
     data["leak_full"] = {"leaks": summary.get("leaks"), "filter_mismatches": summary.get("filter_mismatches"),
                          "recheck_failures": summary.get("recheck_failures"), "seconds": summary.get("seconds"),
-                         "path": summary.get("path"), "exit_code": res.returncode, "worktree": str(worktree),
+                         "path": wt_rel(summary["path"]) if summary.get("path") else None,
+                         "exit_code": res.returncode, "worktree": wt_rel(worktree),
                          "at": now()}
     write_evidence(data, evidence)
     print(json.dumps(data["leak_full"]))
@@ -1053,8 +1084,10 @@ def run_rows(run: dict) -> list[dict]:
     """A run's result rows, first row per question (as eval.failure_breakdown reads them)."""
     from eval import failure_breakdown as fb
 
-    path = Path(run.get("run_dir") or "") / "results.jsonl"
-    if not run.get("run_dir") or not path.exists():
+    if not run.get("run_dir"):
+        return []
+    path = wt_abs(run["run_dir"]) / "results.jsonl"
+    if not path.exists():
         return []
     rows, seen = [], set()
     for row in fb.read_jsonl(path):
@@ -1266,7 +1299,7 @@ def arm_breakdowns(pairs_: dict[int, dict[str, dict]], *, questions_path: str | 
     if not pairs_:
         return out
     for arm in ARM_KEY:
-        runs = [(p[arm]["run_dir"], WORK_ROOT / ranks_rel(n)) for n, p in pairs_.items()]
+        runs = [(wt_abs(p[arm]["run_dir"]), WORK_ROOT / ranks_rel(n)) for n, p in pairs_.items()]
         try:
             out[arm] = fn(runs, questions_path=questions_path)
         except Exception as exc:                               # recorded, not fatal: the views are report-only
@@ -1325,6 +1358,9 @@ def report(*, evidence: Path | None = None, questions: list[dict] | None = None,
     })
     data.setdefault("leak_full", None)
     data.setdefault("latency", None)
+    preregistration = data["preregistration"]
+    data = relativize(data)
+    data["preregistration"] = preregistration
     write_evidence(data, evidence)
     print(json.dumps({"result": data["result"], "failed_at": data["failed_at"]}))
     return 0

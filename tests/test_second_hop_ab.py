@@ -354,7 +354,8 @@ def test_prereg_state_refuses_a_local_tag_that_moved(ab_repo):
 
 # --- build N and precheck (T12) -------------------------------------------------------------------------------
 Q2AB_URL = "postgresql://postgres:postgres@localhost:5435/raas_q2ab"
-BLOCK = {"max_df": 40, "max_terms": 6, "slots": 3, "all_staff_asker": "u099"}
+BLOCK = {"max_df": 40, "max_terms": 6, "slots": 3, "all_staff_asker": "u099",
+         "heldout_generator": {"source_sha256": hb.source_sha256()}}
 
 
 @pytest.fixture
@@ -586,6 +587,17 @@ def test_precheck_refuses_a_database_other_than_raas_q2ab(stage, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/raas")
     with pytest.raises(ab.Refused, match="raas_q2ab"):
         ab.precheck(questions=[])
+
+
+def test_precheck_refuses_a_heldout_generator_that_differs_from_the_registered_one(stage, monkeypatch):
+    off_rows, on_rows = base_pair()
+    write_build1(stage, retrieval_json(off_rows), retrieval_json(on_rows, flag="on"))
+    seen = stub_extraction(monkeypatch)
+    monkeypatch.setattr(ab.hb, "source_sha256", lambda: "e" * 64)
+    with pytest.raises(ab.Refused, match="heldout_bridges.py hashes to e{64}, not the pre-registered"):
+        ab.precheck(conn=object(), questions=[])
+    assert seen == [] and "precheck" not in evidence_of(stage)
+    assert ab.main(["precheck"]) == 2
 
 
 def heldout_record(pair_id, template, sentence, intermediate, entity="Brennock"):
@@ -1252,3 +1264,35 @@ def test_report_refuses_when_the_local_tag_has_moved(stage, monkeypatch):
         TAG_SHA, None, "local q2-prereg (d...) differs from origin's"))
     with pytest.raises(ab.Refused, match="differs from origin"):
         ab.report(questions=QUESTIONS, breakdown_fn=lambda runs, questions_path=None: {})
+
+
+def test_report_output_carries_no_absolute_home_path(stage, monkeypatch):
+    root = stage["root"]
+    monkeypatch.setattr(ab, "WT_PARENT", root)
+    data = stage_full_ab(stage)
+    data["leak_full"].update(path=str(root / "q2" / "runs" / "q2ab" / "leak-x.json"), worktree=str(root / "q2-ab-on"))
+    ab.write_evidence(data, stage["evidence"])
+
+    def breakdown(runs, questions_path=None):
+        return {"inputs": {"runs": [{"dir": str(d)} for d, _ in runs]}}
+    for _ in range(2):                                      # the second report reads the relative run dirs back
+        assert ab.report(questions=QUESTIONS, breakdown_fn=breakdown) == 0
+        text = stage["evidence"].read_text()
+        assert str(root) not in text and str(Path.home()) not in text
+        out = evidence_of(stage)
+        assert out["result"] == "pass" and out["runs"][0]["run_dir"] == "runs/eval-q2ab-control-b1"
+        assert out["leak_full"]["path"] == "q2/runs/q2ab/leak-x.json" and out["leak_full"]["worktree"] == "q2-ab-on"
+        assert out["breakdown"]["control"]["inputs"]["runs"][0]["dir"] == "runs/eval-q2ab-control-b1"
+
+
+def test_paid_and_leak_record_paths_relative_to_the_worktrees_parent(stage, arms, monkeypatch):
+    monkeypatch.setattr(ab, "WT_PARENT", stage["root"])
+    assert ab.paid("control", 1, runner=EvalRun()) == 0
+    [r] = evidence_of(stage)["runs"]
+    assert r["worktree"] == "wt-control" and r["run_dir"] == "wt-control/runs/eval-q2ab-control-b1"
+    set_evidence(stage, runs=[run("control", 1), run("treatment", 1)])
+    runner, _ = sweep_runner({"leaks": 0, "filter_mismatches": 0, "recheck_failures": 0, "seconds": 1.0,
+                              "path": str(stage["root"] / "q2" / "runs" / "q2ab" / "leak.json")})
+    assert ab.leak(runner=runner) == 0
+    lf = evidence_of(stage)["leak_full"]
+    assert lf["worktree"] == "wt-treatment" and lf["path"] == "q2/runs/q2ab/leak.json"
