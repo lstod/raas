@@ -215,7 +215,7 @@ class Runner:
                                                      bool(q.get("expect_refusal"))),
             "judge": verdict, "judge_error": judge_error,
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1), "config_hash": res.config_hash,
-            "stop_reason": res.stop_reason,
+            "stop_reason": res.stop_reason, "second_hop": res.second_hop,
         })
 
     def safe_one(self, q: dict) -> None:

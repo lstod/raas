@@ -447,7 +447,7 @@ SUMMARY_FIELDS = {
 }
 RESULT_FIELDS = {
     "question_id", "category", "tier", "asker", "expect_refusal", "answer", "citations", "retrieved", "dropped",
-    "string_correct", "judge", "judge_error", "latency_ms", "config_hash", "stop_reason",
+    "string_correct", "judge", "judge_error", "latency_ms", "config_hash", "stop_reason", "second_hop",
 }
 
 
@@ -515,6 +515,15 @@ def test_run_result_rows_carry_stop_reason(run_env):
     assert {r["stop_reason"] for r in unanswered} == {None}
     answer_calls = [c for c in call_rows(runs / "eval-stop") if c["purpose"] == "answer"]
     assert answer_calls and {c["stop_reason"] for c in answer_calls} == {"end_turn"}
+
+
+def test_run_result_rows_carry_second_hop(run_env):
+    built, kw, runs = run_env
+    code, _ = run_mod.run(model="fake", judge_mode="fake", run_id="hop", workers=2, **kw)
+    rows = results(runs / "eval-hop")
+    assert code == 0 and rows
+    for r in rows:
+        assert r["second_hop"] == {"enabled": False, "fired": False, "n_terms": 0, "n_terms_kept": 0, "added": []}
 
 
 def test_run_judge_none_makes_no_judge_calls(run_env):

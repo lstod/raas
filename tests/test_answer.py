@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from app import answer as answer_mod
-from app import config, db, provider
+from app import config, db, provider, retrieval
+from app import second_hop as sh
 from app.answer import CITATION_RE, answer, finalize, strip_invalid_citations
 from app.provider import FakeModel, ModelResponse
 from app.retrieval import Hit
@@ -193,7 +194,7 @@ def test_log_line_has_ids_and_counts_but_no_text(env):
     assert len(rows) == 1
     row = rows[0]
     assert set(row) == {"run_id", "user_id", "question", "retrieved", "cited", "dropped", "input_tokens",
-                        "output_tokens", "stop_reason", "latency_ms", "config_hash"}
+                        "output_tokens", "stop_reason", "second_hop", "latency_ms", "config_hash"}
     assert row["run_id"] == res.run_id and row["user_id"] == "u003" and row["question"] == question
     assert row["retrieved"] == [h.chunk_id for h in res.retrieved]
     assert row["cited"] == [c["chunk_id"] for c in res.citations]
@@ -232,6 +233,53 @@ def test_stop_reason_none_without_a_model_call(env):
     assert res.stop_reason is None and log_rows(log)[-1]["stop_reason"] is None
     echoed = answer("u012", "depot safety policy", model=FakeModel(), source_dir=idx.source)
     assert echoed.stop_reason == "end_turn" and log_rows(log)[-1]["stop_reason"] == "end_turn"
+
+
+SECOND_HOP_KEYS = {"enabled", "fired", "n_terms", "n_terms_kept", "added"}
+FIRING_QUESTION = "Who audited fuel surcharge reconciliation?"
+
+
+def second_hop_on(monkeypatch) -> None:
+    """Flag on, with `max_df` above the sourcegen index's size: its few names each match more than 40 chunks."""
+    data = json.loads(json.dumps(config.load()))
+    data["retrieval"]["second_hop"].update(enabled=True, max_df=100_000)
+    monkeypatch.setattr(config, "load", lambda: data)
+
+
+def test_second_hop_flag_off_retrieves_exactly_the_first_hop(env):
+    idx, log = env
+    with db.connect(idx.url) as conn:
+        kept, dropped = retrieval._search_checked("u012", FIRING_QUESTION, conn=conn, source_dir=str(idx.source))
+    res = answer("u012", FIRING_QUESTION, model=FakeModel(), source_dir=idx.source)
+    assert [h.chunk_id for h in res.retrieved] == [h.chunk_id for h in kept] and res.dropped == dropped
+    assert res.second_hop == {"enabled": False, "fired": False, "n_terms": 0, "n_terms_kept": 0, "added": []}
+    assert log_rows(log)[-1]["second_hop"] == res.second_hop
+
+
+def test_second_hop_log_row_has_the_five_keys_and_no_term_text(env, monkeypatch):
+    idx, log = env
+    second_hop_on(monkeypatch)
+    terms = sh.extract(FIRING_QUESTION, [h for h in retrieval.search_permitted("u012", FIRING_QUESTION,
+                                                                                source_dir=str(idx.source))])
+    res = answer("u012", FIRING_QUESTION, model=FakeModel(), source_dir=idx.source)
+    row = log_rows(log)[-1]
+    assert set(row["second_hop"]) == SECOND_HOP_KEYS and row["second_hop"] == res.second_hop
+    assert res.second_hop["enabled"] is True and res.second_hop["fired"] is True and terms
+    blob = json.dumps(row["second_hop"])
+    assert all(isinstance(c, str) and re.fullmatch(r"[A-Z]{2,5}-\d{5}#\d+", c) for c in row["second_hop"]["added"])
+    for term in terms:
+        assert term not in blob
+
+
+def test_second_hop_flag_on_adds_only_retrieved_chunks(env, monkeypatch):
+    idx, log = env
+    second_hop_on(monkeypatch)
+    res = answer("u012", FIRING_QUESTION, model=FakeModel(), source_dir=idx.source)
+    shown = [h.chunk_id for h in res.retrieved]
+    assert res.second_hop["added"] and set(res.second_hop["added"]) <= set(shown)
+    assert len(shown) == len(set(shown)) <= config.get("retrieval.top_k")
+    assert res.second_hop["n_terms_kept"] <= config.get("retrieval.second_hop.max_terms")
+    assert len(res.second_hop["added"]) <= config.get("retrieval.second_hop.slots")
 
 
 def test_retrieved_and_dropped_types(env, source_copy):
