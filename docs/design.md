@@ -67,7 +67,10 @@ The 10x corpus (52,166 documents) took 3,224.75 s to build from cold, 93% of it 
 peak memory (`docs/evidence/scale-10x.json`). Full-rebuild time breaks first, while incremental runs stay
 in seconds (2.08 s for 150 changes, `docs/evidence/indexer-timings.json`). Retrieval degrades next: recall@8
 fell from 0.622 to 0.514 and p50 latency rose from 33 ms to 227 ms, with 0 leaks
-(`docs/evidence/retrieval-10x.json`).
+(`docs/evidence/retrieval-10x.json`). A load-gated attribution finds no single cause of the recall drop
+(`recall_primary`: no single candidate above the 10x spread of 3 questions), while the p95 rise from 59.4 ms
+to 283.1 ms comes mainly from the keyword ranker's SQL with its ACL predicate (`p95_primary`: `keyword_sql`);
+no tuned setting shipped ([attrib-10x.json](evidence/attrib-10x.json)).
 
 ### Failing halfway and recovering
 
