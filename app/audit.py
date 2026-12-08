@@ -11,6 +11,7 @@ document text or result rows: `finish_call` accepts only those typed fields.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import uuid
@@ -30,10 +31,12 @@ ABORTED = "aborted"
 # Every key a JSON line may carry; nothing else is ever written.
 LOG_KEYS = frozenset({
     "ts", "event", "call_id", "run_id", "user_id", "tool", "args", "status", "decision", "row_count",
-    "doc_ids", "latency_ms", "config_hash", "attempted_status", "reason",
+    "doc_ids", "latency_ms", "config_hash", "attempted_status", "reason", "plan_cost", "plan_cost_capped",
+    "cost_sqlstate",
 })
 
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:#-]{0,63}$")
+_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 _CONNECT_TIMEOUT_S = 5
 
 
@@ -121,9 +124,18 @@ def _close_unlogged(cid: str, url: str | None) -> None:
         pass  # left `started`; reconcile_aborted closes it
 
 
+def _cost(value: float | None, name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be a finite number >= 0")
+    return float(value)
+
+
 def finish_call(
     cid: str, *, status: str, decision: str | None = None, row_count: int | None = None,
     doc_ids: Iterable[str] | None = None, latency_ms: float | None = None, url: str | None = None,
+    plan_cost: float | None = None, plan_cost_capped: float | None = None, cost_sqlstate: str | None = None,
 ) -> bool:
     """Set the final status of a `started` call. Returns False, writing an `error` JSON line and leaving the
     row alone, when the call is no longer `started` (already aborted or finished)."""
@@ -131,16 +143,21 @@ def finish_call(
         raise ValueError(f"final status must be one of {FINAL_STATUSES}")
     if row_count is not None and (isinstance(row_count, bool) or not isinstance(row_count, int) or row_count < 0):
         raise ValueError("row_count must be a non-negative int")
+    plan_cost, plan_cost_capped = _cost(plan_cost, "plan_cost"), _cost(plan_cost_capped, "plan_cost_capped")
+    if cost_sqlstate is not None and (not isinstance(cost_sqlstate, str) or not _SQLSTATE.match(cost_sqlstate)):
+        raise ValueError("cost_sqlstate must be a five-character SQLSTATE")
     ids = _doc_ids(doc_ids)
     try:
         with _connect(url) as conn:
             row = conn.execute(
                 "UPDATE audit.tool_calls SET status = %s, decision = %s, row_count = %s, doc_ids = %s,"
                 " latency_ms = coalesce(%s, extract(epoch FROM clock_timestamp() - started_at) * 1000),"
+                " plan_cost = %s, plan_cost_capped = %s, cost_sqlstate = %s,"
                 " finished_at = clock_timestamp()"
                 " WHERE call_id = %s AND status = 'started'"
                 " RETURNING run_id, user_id, tool, latency_ms, config_hash",
-                (status, decision, row_count, ids, latency_ms, uuid.UUID(cid)),
+                (status, decision, row_count, ids, latency_ms, plan_cost, plan_cost_capped, cost_sqlstate,
+                 uuid.UUID(cid)),
             ).fetchone()
             current = None
             if row is None:
@@ -158,7 +175,8 @@ def finish_call(
         run_id, user_id, tool, latency, chash = row
         _append({"event": status, "call_id": cid, "run_id": str(run_id), "user_id": user_id, "tool": tool,
                  "status": status, "decision": decision, "row_count": row_count, "doc_ids": ids,
-                 "latency_ms": latency, "config_hash": chash})
+                 "latency_ms": latency, "config_hash": chash, "plan_cost": plan_cost,
+                 "plan_cost_capped": plan_cost_capped, "cost_sqlstate": cost_sqlstate})
     except OSError as exc:
         raise AuditUnavailable("audit log line could not be written") from exc
     return True

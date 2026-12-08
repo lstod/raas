@@ -14,7 +14,7 @@ from app.main import AGENT_UNAVAILABLE
 
 SPEC_COLUMNS = {
     "call_id", "run_id", "user_id", "tool", "args", "status", "decision", "row_count", "doc_ids", "latency_ms",
-    "config_hash", "started_at", "finished_at",
+    "config_hash", "started_at", "finished_at", "plan_cost", "plan_cost_capped", "cost_sqlstate",
 }
 SENTINEL_ROW_VALUE = "SENTINEL-ROW-7f3a"
 SENTINEL_DOC_TEXT = "SENTINEL DOCUMENT TEXT 9c1e"
