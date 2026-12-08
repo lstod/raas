@@ -735,34 +735,113 @@ def _timed(rec: Recorder, stage: str, fn):
 
 def _vector_wrapper(rec: Recorder, inner):
     def _vector_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter):
-        embed_before = rec.stage_ms("embed")
+        embed_before, pf_before = rec.stage_ms("embed"), rec.stage_ms("postfilter")
         t0 = rec.clock()
         ids = inner(conn, principals, query, candidates, exclude_superseded, acl_filter)
         span = (rec.clock() - t0) * 1000.0
-        rec.add("vector_sql", (span - (rec.stage_ms("embed") - embed_before)) / 1000.0)
+        inside = (rec.stage_ms("embed") - embed_before) + (rec.stage_ms("postfilter") - pf_before)
+        rec.add("vector_sql", (span - inside) / 1000.0)
         rec.capture("vector", list(ids))
-        rec.capture("vector_call", {"principals": list(principals), "candidates": int(candidates),
-                                    "exclude_superseded": bool(exclude_superseded), "acl_filter": bool(acl_filter)})
+        call = rec._cur["lists"].pop("pf_vector_call", None) if rec._cur is not None else None
+        rec.capture("vector_call", call or {"principals": list(principals), "candidates": int(candidates),
+                                            "exclude_superseded": bool(exclude_superseded),
+                                            "acl_filter": bool(acl_filter)})
         return ids
     return _vector_ranker
 
 
 def _keyword_wrapper(rec: Recorder, inner):
     def _keyword_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter):
+        pf_before = rec.stage_ms("postfilter")
         t0 = rec.clock()
         ids = inner(conn, principals, query, candidates, exclude_superseded, acl_filter)
-        rec.add("keyword_sql", rec.clock() - t0)
+        span = (rec.clock() - t0) * 1000.0
+        rec.add("keyword_sql", (span - (rec.stage_ms("postfilter") - pf_before)) / 1000.0)
         rec.capture("keyword", list(ids))
         return ids
     return _keyword_ranker
 
 
-def _rank_wrapper(rec: Recorder, inner):
+def _rank_wrapper(rec: Recorder, inner, acloff: bool):
     def _rank(conn, user_principals, query, mode, candidates, **kwargs):
-        ranked = inner(conn, user_principals, query, mode, candidates, **kwargs)
+        if acloff:
+            # research only: the pre-recheck top 8 is scored, never served or written as text
+            ranked = inner(conn, user_principals, query, mode, candidates,
+                           exclude_superseded=kwargs.get("exclude_superseded", True), acl_filter=False)
+        else:
+            ranked = inner(conn, user_principals, query, mode, candidates, **kwargs)
         rec.capture("fused", [c for c, _ in ranked])
         return ranked
     return _rank
+
+
+POSTFILTER_SQL = "SELECT chunks.chunk_id FROM chunks WHERE chunks.chunk_id = ANY(%(ids)s) AND {where}"
+
+
+def postfilter(conn, ids: list[str], principals, exclude_superseded: bool) -> list[str]:
+    """`ids` the user may open, in rank order, by one `acl_where` query."""
+    from app import retrieval
+
+    if not ids:
+        return []
+    where, params = retrieval.acl_where(principals, exclude_superseded)
+    rows = conn.execute(POSTFILTER_SQL.format(where=where), {**params, "ids": list(ids)}).fetchall()
+    permitted = {r[0] for r in rows}
+    return [c for c in ids if c in permitted]
+
+
+def _pf_ranker(rec: Recorder, inner, kind: str):
+    """PF: the ranker without the ACL predicate at LIMIT 400 (`ef_search` pinned at 100 by the cell's settings),
+    then one `acl_where` query, kept in rank order and cut to the shipped candidates."""
+    def ranker(conn, principals, query, candidates, exclude_superseded, acl_filter):
+        raw = inner(conn, principals, query, PF_DEPTH, exclude_superseded, acl_filter=False)
+        t0 = rec.clock()
+        kept = postfilter(conn, raw, principals, exclude_superseded)[: int(candidates)]
+        rec.add("postfilter", rec.clock() - t0)
+        rec.capture(f"pf_{kind}", {"raw": len(raw), "kept": len(kept),
+                                   "underfilled": len(raw) >= PF_DEPTH and len(kept) < int(candidates)})
+        if kind == "vector":
+            rec.capture("pf_vector_call", {"principals": list(principals), "candidates": PF_DEPTH,
+                                           "exclude_superseded": bool(exclude_superseded), "acl_filter": False})
+        return kept
+    return ranker
+
+
+def quote_lexeme(lx: str) -> str:
+    return "'" + lx.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def lexeme_df(conn) -> tuple[dict[str, int], int]:
+    """S3's lexeme document frequency for the connected database, once, outside windows."""
+    n_chunks = int(conn.execute("SELECT count(*) FROM chunks").fetchone()[0])
+    rows = conn.execute("SELECT word, ndoc FROM ts_stat('SELECT tsv FROM chunks')").fetchall()
+    return {w: int(n) for w, n in rows}, n_chunks
+
+
+def s3_lexemes(lexemes: list[str], df: dict[str, int], n_chunks: int) -> list[str]:
+    keep = [lx for lx in lexemes if df.get(lx, 0) <= S3_MAX_DF_SHARE * n_chunks]
+    if not keep:
+        keep = sorted(lexemes, key=lambda lx: (df.get(lx, 0), lx))[:S3_FALLBACK_N]
+    return keep
+
+
+def s3_keyword_ranker(df: dict[str, int], n_chunks: int, rec: Recorder | None = None):
+    """S3, the bounded keyword ranker: only the question's lexemes in at most 5% of the chunks (else the 2
+    rarest); the rest of the shipped KEYWORD_SQL is unchanged."""
+    def _keyword_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter):
+        from app import retrieval
+
+        lexemes = conn.execute(retrieval.LEXEMES_SQL, (query,)).fetchone()[0]
+        if not lexemes:
+            return []
+        keep = s3_lexemes(list(lexemes), df, n_chunks)
+        if rec is not None:
+            rec.capture("s3_lexemes", {"n_question": len(lexemes), "n_kept": len(keep)})
+        tsq = " | ".join(quote_lexeme(lx) for lx in keep)
+        where, params = retrieval._where(principals, exclude_superseded, acl_filter)
+        params = {**params, "tsq": tsq, "candidates": int(candidates)}
+        return [r[0] for r in conn.execute(retrieval.KEYWORD_SQL.format(where=where), params).fetchall()]
+    return _keyword_ranker
 
 
 def _recheck_wrapper(rec: Recorder, inner):
@@ -777,11 +856,11 @@ def _recheck_wrapper(rec: Recorder, inner):
 
 
 @contextlib.contextmanager
-def research_path(cell: Cell | str, *, clock=None, keyword_ranker=None):
+def research_path(cell: Cell | str, *, clock=None, s3_df: tuple[dict, int] | None = None):
     """Patch `app.retrieval` for `cell` and restore every attribute (`is`-identical) on exit or exception.
 
     Yields a `Recorder`; `rec.call(conn, asker, question, source_dir)` runs one timed `search_permitted`.
-    `keyword_ranker` replaces the shipped keyword ranker (S3, S4, X3).
+    Bounded-keyword cells (S3, S4, X3) need `s3_df`, the database's (lexeme df, chunk count).
     """
     import time
 
@@ -791,13 +870,20 @@ def research_path(cell: Cell | str, *, clock=None, keyword_ranker=None):
     rec = Recorder(cell, clock or time.perf_counter)
     originals = {name: getattr(retrieval, name) for name in PATCHED}
     try:
+        vector, keyword = originals["_vector_ranker"], originals["_keyword_ranker"]
+        if cell.spec["keyword"] == "bounded":
+            if s3_df is None:
+                raise ValueError(f"{cell.id} needs the database's lexeme document frequencies")
+            keyword = s3_keyword_ranker(*s3_df, rec=rec)
+        if cell.acl == "post_filter":
+            vector, keyword = _pf_ranker(rec, vector, "vector"), _pf_ranker(rec, keyword, "keyword")
         rec.proxy = EmbedderProxy(originals["embed"].get_embedder(), rec)
         retrieval.embed = EmbedShim(originals["embed"], rec.proxy)
         retrieval._vector_settings = vector_settings_for(cell)
         retrieval.effective_principals = _timed(rec, "principals", originals["effective_principals"])
-        retrieval._vector_ranker = _vector_wrapper(rec, originals["_vector_ranker"])
-        retrieval._keyword_ranker = _keyword_wrapper(rec, keyword_ranker or originals["_keyword_ranker"])
-        retrieval._rank = _rank_wrapper(rec, originals["_rank"])
+        retrieval._vector_ranker = _vector_wrapper(rec, vector)
+        retrieval._keyword_ranker = _keyword_wrapper(rec, keyword)
+        retrieval._rank = _rank_wrapper(rec, originals["_rank"], cell.acloff)
         retrieval._hydrate = _timed(rec, "hydrate", originals["_hydrate"])
         retrieval._recheck = _recheck_wrapper(rec, originals["_recheck"])
         yield rec

@@ -672,6 +672,97 @@ def test_embedder_proxy_counts_texts():
     assert proxy.count == 0 and set(proxy.cache) == {"a b", "c d"}
 
 
+class LoggingConn:
+    """Delegates to a real connection and records each statement and its parameters."""
+
+    def __init__(self, conn):
+        self._conn, self.log = conn, []
+
+    def execute(self, sql, params=None, **kw):
+        self.log.append((str(sql), params))
+        return self._conn.execute(sql, params, **kw)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+# --- AC-9: .acloff, PF and S3 ------------------------------------------------------------------------
+def test_pf_postfilter_order_and_ef_search(app_index, mini_conn):
+    from app import retrieval
+    from eval.common import SourceTruth
+
+    conn = LoggingConn(mini_conn)
+    truth = SourceTruth(app_index.source)
+    with attrib.research_path("PF.hybrid") as rec:
+        hits, record = rec.call(conn, "u001", "Finance note trailer turnaround checklist", app_index.source)
+    sql = [s for s, _ in conn.log]
+    assert "SET LOCAL hnsw.ef_search = 100" in sql and not any("ef_search = 400" in s for s in sql)
+    vec = [(s, p) for s, p in conn.log if "<=>" in s and "ORDER BY" in s]
+    kw = [(s, p) for s, p in conn.log if "ts_rank_cd" in s]
+    assert vec and kw
+    for s, p in vec + kw:  # both rankers ran without the ACL predicate at depth 400
+        assert "chunks.acl &&" not in s and p["candidates"] == 400
+    post = [(s, p) for s, p in conn.log if s.startswith("SELECT chunks.chunk_id FROM chunks WHERE chunks.chunk_id = ANY")]
+    assert len(post) == 2 and all("chunks.acl &&" in s for s, _ in post)
+    # the kept ids are the raw ranking's permitted ids, in rank order, cut to 40
+    principals = retrieval.effective_principals(mini_conn, "u001")
+    openable = {c for (c,) in mini_conn.execute(
+        "SELECT chunk_id FROM chunks WHERE acl && %s::text[] AND NOT superseded", (principals,)).fetchall()}
+    with mini_conn.transaction():
+        attrib.vector_settings_for(attrib.parse_cell("PF.hybrid"))(mini_conn, 400)
+        raw_vector = [r[0] for r in mini_conn.execute(vec[0][0], vec[0][1]).fetchall()]
+    raw_keyword = [r[0] for r in mini_conn.execute(kw[0][0], kw[0][1]).fetchall()]
+    for key, raw in (("vector", raw_vector), ("keyword", raw_keyword)):
+        kept = record["lists"][key]
+        assert kept == [c for c in raw if c in openable][:40]
+        assert record["lists"][f"pf_{key}"] == {"raw": len(raw), "kept": len(kept), "underfilled": False}
+    assert record["lists"]["vector_call"]["candidates"] == 400 and record["lists"]["vector_call"]["acl_filter"] is False
+    assert record["stages"]["postfilter"] > 0
+    assert all(truth.can_open("u001", h.doc_id) for h in hits)
+
+
+def test_pf_keeps_rank_order():
+    conn = RecordingConn(rows={"chunk_id = ANY": [("c3",), ("c1",)]})
+    assert attrib.postfilter(conn, ["c1", "c2", "c3", "c4"], ["u1"], True) == ["c1", "c3"]
+    assert "chunks.acl && %(principals)s::text[]" in conn.sql[0] and conn.params[0]["ids"] == ["c1", "c2", "c3", "c4"]
+
+
+def test_s3_keeps_rare_lexemes():
+    df, n = {"common": 900, "mid": 60, "rare": 3, "rarer": 1}, 1000
+    assert attrib.s3_lexemes(["common", "mid", "rare"], df, n) == ["rare"]
+    assert attrib.s3_lexemes(["common", "mid", "unseen"], df, n) == ["unseen"]
+    assert attrib.s3_lexemes(["common", "mid", "x50"], {**df, "x50": 50}, n) == ["x50"]  # at most 5%
+    assert attrib.s3_lexemes(["common", "mid"], df, n) == ["mid", "common"]  # none qualify: the 2 rarest
+    conn = RecordingConn(rows={"unnest(to_tsvector": [(["common", "mid", "rare"],)]})
+    attrib.s3_keyword_ranker(df, n)(conn, ["u1"], "q", 40, True, True)
+    from app import retrieval
+    kw_sql, kw_params = conn.sql[-1], conn.params[-1]
+    assert kw_sql == retrieval.KEYWORD_SQL.format(where=retrieval.acl_where(["u1"], True)[0])
+    assert kw_params["tsq"] == "'rare'" and kw_params["candidates"] == 40
+
+
+def test_s3_on_mini_index(app_index, mini_conn):
+    df, n = attrib.lexeme_df(mini_conn)
+    assert n > 0 and df and max(df.values()) <= n
+    with attrib.research_path("S3.hybrid", s3_df=(df, n)) as rec:
+        hits, record = rec.call(mini_conn, "u001", "What does Finance note FIN-00004 say?", app_index.source)
+    assert record["lists"]["s3_lexemes"]["n_kept"] <= record["lists"]["s3_lexemes"]["n_question"]
+    with pytest.raises(ValueError):
+        with attrib.research_path("X3.hybrid"):
+            pass
+
+
+def test_acloff_rank_runs_without_filter(app_index, mini_conn):
+    from eval.common import SourceTruth
+
+    truth = SourceTruth(app_index.source)
+    with attrib.research_path("S0.hybrid.acloff") as rec:
+        hits, record = rec.call(mini_conn, "u006", "Finance note", app_index.source)
+    pre = record["lists"]["recheck_in"]
+    assert any(not truth.can_open("u006", c.rsplit("#", 1)[0]) for c in pre)  # unpermitted chunks were ranked
+    assert all(truth.can_open("u006", h.doc_id) for h in hits)  # but the recheck still drops them
+
+
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):
     no_connect(monkeypatch)
     h = HarnessRepo(tmp_path)

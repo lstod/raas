@@ -477,12 +477,14 @@ def keyword_uses(tree: ast.AST) -> list[str]:
 
 
 def test_layer_off_switches_appear_only_where_allowed():
+    """`recheck` only in the permission timing demo; `acl_filter` there and in the Q1 research harness, which
+    measures with it and never serves its hits."""
+    allowed = {"scripts/permission_timing.py": set(LAYER_SWITCHES), "scripts/attrib_10x.py": {"acl_filter"}}
     for rel, text in repo_python_files():
         if rel.parts[0] == "tests":
             continue
         uses = keyword_uses(ast.parse(text))
-        if rel.as_posix() != "scripts/permission_timing.py":
-            assert not set(uses) & set(LAYER_SWITCHES), (rel, uses)
+        assert not set(uses) & set(LAYER_SWITCHES) - allowed.get(rel.as_posix(), set()), (rel, uses)
         if rel.as_posix() != "eval/leak_sweep.py":
             assert "_view" not in uses, (rel, uses)
     assert keyword_uses(ast.parse("f(recheck = False)")) == ["recheck"]
