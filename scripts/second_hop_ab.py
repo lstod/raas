@@ -4,6 +4,9 @@
     python -m scripts.second_hop_ab preregister --commit-a SHA --commit-b SHA [--source DIR]
     python -m scripts.second_hop_ab coord --step build-N -- python -m scripts.second_hop_ab build N
     python -m scripts.second_hop_ab coord --step precheck -- python -m scripts.second_hop_ab precheck
+    python -m scripts.second_hop_ab coord --step paid-<arm>-bN -- python -m scripts.second_hop_ab paid --arm ARM --build N
+    python -m scripts.second_hop_ab coord --step leak -- python -m scripts.second_hop_ab leak
+    python -m scripts.second_hop_ab latency
 
 `coord` runs one heavy step under the cross-lane lock convention: locks are directories under
 `<dir of the git common dir>/runs/locks` (`RAAS_LOCK_DIR` overrides), created with `mkdir` and holding
@@ -702,6 +705,334 @@ def precheck(*, evidence: Path | None = None, conn=None, source: str | None = No
     return 0
 
 
+# --- paid runs ------------------------------------------------------------------------------------------------
+WORKTREES = {"control": config.ROOT.parent / "q2-ab-off", "treatment": config.ROOT.parent / "q2-ab-on"}
+ARM_COMMIT = {"control": "commit_a", "treatment": "commit_b"}
+MAX_USD = 1.5
+RUN_METRICS = ("judge_correct", "judge_faithful", "refusal_accuracy", "false_refusal_rate", "string_correct",
+               "citation_precision", "citation_recall", "raw_citation_validity", "wrong_version_rate")
+
+
+def next_run_id(data: dict, arm: str, n: int) -> str:
+    """The run id for `arm` on build `n`, or Refused when the §4 order or the repeat rule forbids it."""
+    if arm not in ARM_COMMIT:
+        raise Refused(f"arm must be one of {sorted(ARM_COMMIT)}")
+    if data.get("bar_failed"):
+        raise Refused(f"the bar has failed: {data['bar_failed'].get('reason')}")
+    if data.get("result") == "fail":
+        raise Refused("the A/B has already failed")
+    if not (data.get("precheck") or {}).get("passed"):
+        raise Refused("the precheck has not passed")
+    builds = [b["n"] for b in data.get("builds") or []]
+    if not builds or n != max(builds):
+        raise Refused(f"build {n} is not the latest build ({max(builds) if builds else 'none'})")
+    runs_n = [r for r in data.get("runs") or [] if r["build"] == n]
+    counted_arms = {r["arm"] for r in runs_n if r.get("counted")}
+    pending = [a for a in ARM_ORDER[n] if a not in counted_arms]
+    if not pending:
+        raise Refused(f"build {n} already has both counted runs")
+    if pending[0] != arm:
+        raise Refused(f"build {n} runs {', '.join(ARM_ORDER[n])} in that order; next is {pending[0]}")
+    tries = [r for r in runs_n if r["arm"] == arm]
+    if len(tries) >= 2:
+        raise Refused(f"{arm} on build {n} already has a repeat")
+    return f"q2ab-{arm}-b{n}" + ("-r2" if tries else "")
+
+
+def worktree_head(path: Path) -> str | None:
+    res = _git(path, "rev-parse", "HEAD", check=False)
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def run_fields(run_dir: Path) -> dict:
+    """The §4 run fields from an eval run dir (`summary.json`, `results.jsonl`)."""
+    summary_path, results_path = run_dir / "summary.json", run_dir / "results.jsonl"
+    if not summary_path.exists():
+        return {"usd": None, "complete": False, "judge_errors": None, "permission_denied": None,
+                "unfaithful_rows": None, "second_hop_fired": None, "second_hop_terms_dropped_by_df": None,
+                "counted": False, **{m: None for m in RUN_METRICS}}
+    s = json.loads(summary_path.read_text(encoding="utf-8"))
+    rows = [json.loads(line) for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()] \
+        if results_path.exists() else []
+    hops = [r.get("second_hop") or {} for r in rows]
+    complete, judge_errors = bool(s.get("complete")), s.get("judge_errors")
+    return {
+        "usd": s.get("usd"), "complete": complete, "judge_errors": judge_errors,
+        "permission_denied": s.get("permission_denied"),
+        "unfaithful_rows": sum(1 for r in rows if r.get("judge") and r["judge"].get("faithful") is False),
+        "second_hop_fired": sum(1 for h in hops if h.get("fired")),
+        "second_hop_terms_dropped_by_df": sum(int(h.get("n_terms") or 0) - int(h.get("n_terms_kept") or 0)
+                                              for h in hops),
+        "counted": complete and judge_errors == 0,
+        **{m: s.get(m) for m in RUN_METRICS},
+    }
+
+
+def paid(arm: str, n: int, *, evidence: Path | None = None,
+         runner: Callable[[list[str], dict, Path], int] | None = None) -> int:
+    state, data = _gate(evidence, in_coord=True)
+    run_id = next_run_id(data, arm, n)
+    block = data["preregistration"]
+    worktree = Path(WORKTREES[arm])
+    head = worktree_head(worktree)
+    if head != block[ARM_COMMIT[arm]]:
+        raise Refused(f"{worktree} is at {head or 'nothing'}, not {ARM_COMMIT[arm]} {block[ARM_COMMIT[arm]]}")
+    url = os.environ.get("DATABASE_URL")
+    if database_name(url) != DATABASE:
+        raise Refused(f"DATABASE_URL must name {DATABASE}")
+    start = {"arm": arm, "build": n, "run_id": run_id, "prereg_sha": state.tag_sha,
+             "prereg_block_sha256": state.block_sha256, "started_at": now(), "worktree": str(worktree),
+             "git_sha": head}
+    data.setdefault("runs", []).append(start)
+    write_evidence(data, evidence)
+    cmd = ["uv", "run", "python", "-m", "eval.run", "--model", "real", "--judge", "real", "--max-usd", str(MAX_USD),
+           "--run-id", run_id, "--database", DATABASE]
+    code = (runner or _run_in)(cmd, {**os.environ, "DATABASE_URL": url}, worktree)
+    fields = run_fields(worktree / "runs" / f"eval-{run_id}")
+    data = read_evidence(evidence)
+    record = next(r for r in data["runs"] if r["run_id"] == run_id)
+    record.update(fields, exit_code=code, run_dir=str(worktree / "runs" / f"eval-{run_id}"))
+    if not record["counted"] and run_id.endswith("-r2"):
+        data["bar_failed"] = {"reason": f"{run_id} was not complete with 0 judge errors after a repeat",
+                              "run_id": run_id, "at": now()}
+    write_evidence(data, evidence)
+    print(json.dumps({"run_id": run_id, "counted": record["counted"], "usd": record["usd"]}))
+    return 0 if record["counted"] else 1
+
+
+def _run_in(cmd: list[str], env: dict, cwd: Path) -> int:
+    return subprocess.run(cmd, env=env, cwd=cwd).returncode
+
+
+# --- full leak sweep ------------------------------------------------------------------------------------------
+def leak(*, evidence: Path | None = None,
+         runner: Callable[[list[str], dict, Path], subprocess.CompletedProcess] | None = None) -> int:
+    _, data = _gate(evidence, in_coord=True)
+    if [b["n"] for b in data.get("builds") or []] != [1]:
+        raise Refused("the full sweep runs on build 1, before build 2 replaces it")
+    if {r["arm"] for r in counted_runs(data, 1)} != {"control", "treatment"}:
+        raise Refused("build 1 lacks a counted control and treatment run")
+    url = os.environ.get("DATABASE_URL")
+    if database_name(url) != DATABASE:
+        raise Refused(f"DATABASE_URL must name {DATABASE}")
+    worktree = Path(WORKTREES["treatment"])
+    out_dir = WORK_ROOT / RUNS_DIR_REL
+    cmd = ["uv", "run", "python", "-m", "eval.leak_sweep", "--full", "--out", str(out_dir)]
+    res = (runner or _capture_in)(cmd, {**os.environ, "DATABASE_URL": url}, worktree)
+    lines = [line for line in (res.stdout or "").splitlines() if line.strip().startswith("{")]
+    summary = json.loads(lines[-1]) if lines else {}
+    data = read_evidence(evidence)
+    data["leak_full"] = {"leaks": summary.get("leaks"), "filter_mismatches": summary.get("filter_mismatches"),
+                         "recheck_failures": summary.get("recheck_failures"), "seconds": summary.get("seconds"),
+                         "path": summary.get("path"), "exit_code": res.returncode, "worktree": str(worktree),
+                         "at": now()}
+    write_evidence(data, evidence)
+    print(json.dumps(data["leak_full"]))
+    return 0 if res.returncode == 0 else 1
+
+
+def _capture_in(cmd: list[str], env: dict, cwd: Path) -> subprocess.CompletedProcess:
+    res = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True)
+    sys.stderr.write(res.stderr)
+    return res
+
+
+# --- latency --------------------------------------------------------------------------------------------------
+LOAD_POLL_S = 30
+LOAD_SAMPLE_S = 5
+WAIT_MAX_S = 8 * 3600
+ATTEMPTS = 5
+TIMED_PASSES = 5
+CLOCK_DRIFT_MAX_S = 30
+LATENCY_RECHECK_REL = "followup/latency-recheck.json"
+UNCONFIRMED_10X_P95_MS = 514
+
+
+def gate_open(load: tuple[float, float, float]) -> bool:
+    return load[0] <= LATENCY_ALLOWANCE["load_1m_start_max"] and load[1] <= LATENCY_ALLOWANCE["load_5m_start_max"]
+
+
+def window_valid(samples_1m: list[float], wall_s: float, mono_s: float) -> bool:
+    return bool(samples_1m) and max(samples_1m) <= LATENCY_ALLOWANCE["window_1m_max"] + EPS \
+        and abs(wall_s - mono_s) <= CLOCK_DRIFT_MAX_S
+
+
+def _pct(values: list[float], q: float) -> float | None:
+    import numpy as np
+
+    return round(float(np.percentile(values, q)), 2) if values else None
+
+
+def note_10x(recheck: Path | None) -> str:
+    base = None
+    if recheck and recheck.exists():
+        windows = json.loads(recheck.read_text(encoding="utf-8")).get("windows") or []
+        valid = [w for w in windows if w.get("scale") == "10x" and w.get("valid") and w.get("p95_ms") is not None]
+        base = valid[-1]["p95_ms"] if valid else None
+    head = ("not measured; when it fires the second hop adds one bounded count statement and one more search, "
+            "roughly doubling retrieval time, so at 10x expect up to about twice the retrieval p95 of "
+            "`runs/followup/latency-recheck.json`")
+    if base is None:
+        return head + f" (or {UNCONFIRMED_10X_P95_MS} ms, unconfirmed, if that file is absent)"
+    return head + f" ({base} ms at 10x, so up to about {round(2 * base, 2)} ms)"
+
+
+class LoadSampler:
+    """Samples `load()` every `every` seconds on a thread, plus once at start and once at stop."""
+
+    def __init__(self, load: Callable[[], tuple[float, float, float]], every: float):
+        import threading
+
+        self.load, self.every, self.samples = load, every, []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def _take(self) -> None:
+        self.samples.append(tuple(round(float(x), 2) for x in self.load()))
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.every):
+            self._take()
+
+    def __enter__(self):
+        self._take()
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join()
+        self._take()
+
+
+def run_window(questions: list[dict], conn, source: str, *, search: Callable, timer: Callable[[], float],
+               load: Callable, wall: Callable[[], float], mono: Callable[[], float], sample_every: float) -> dict:
+    """A warm-up pass, then `TIMED_PASSES` passes, each question searched with the flag off and on in
+    alternating order; `count_df` is timed on its own as `df_ms`."""
+    times: dict[str, list[float]] = {"off": [], "on": []}
+    df_ms: list[float] = []
+    fired = timed_on = 0
+    real_df = hop.count_df
+
+    def timed_df(*a, **kw):
+        t0 = timer()
+        try:
+            return real_df(*a, **kw)
+        finally:
+            if recording:
+                df_ms.append((timer() - t0) * 1000)
+
+    recording = False
+    hop.count_df = timed_df
+    w0, m0 = wall(), mono()
+    try:
+        with LoadSampler(load, sample_every) as sampler:
+            for p in range(TIMED_PASSES + 1):
+                recording = p > 0
+                for i, q in enumerate(questions):
+                    order = (False, True) if (i + p) % 2 == 0 else (True, False)
+                    for enabled in order:
+                        t0 = timer()
+                        res = search(q["asker"], q["question"], conn=conn, source_dir=source, enabled=enabled)
+                        ms = (timer() - t0) * 1000
+                        if recording:
+                            times["on" if enabled else "off"].append(ms)
+                            if enabled:
+                                timed_on += 1
+                                fired += bool(getattr(res, "fired", False))
+    finally:
+        hop.count_df = real_df
+    wall_s, mono_s = wall() - w0, mono() - m0
+    ones = [s[0] for s in sampler.samples]
+    return {
+        "started_at": now(), "valid": window_valid(ones, wall_s, mono_s), "load_max_1m": max(ones),
+        "load_mean_1m": round(sum(ones) / len(ones), 3), "n_samples": len(ones), "wall_s": round(wall_s, 2),
+        "mono_s": round(mono_s, 2),
+        "p50_ms": {arm: _pct(v, 50) for arm, v in times.items()},
+        "p95_ms": {arm: _pct(v, 95) for arm, v in times.items()},
+        "n_timings": {arm: len(v) for arm, v in times.items()},
+        "df_ms": {"p50": _pct(df_ms, 50), "p95": _pct(df_ms, 95), "n": len(df_ms)},
+        "fired_rate": fired / timed_on if timed_on else None,
+    }
+
+
+def latency_run(questions: list[dict], conn, source: str, *, root: Path | None = None,
+                search: Callable | None = None, load: Callable | None = None, sleep: Callable | None = None,
+                timer: Callable | None = None, wall: Callable | None = None, mono: Callable | None = None,
+                procs: Callable | None = None, after_acquire: Callable | None = None,
+                poll: float = LOAD_POLL_S, sample_every: float = LOAD_SAMPLE_S, wait_max: float = WAIT_MAX_S,
+                attempts: int = ATTEMPTS, recheck: Path | None = None) -> dict:
+    """Wait for the load gate without a lock, then run one window under `q2-heavy`; repeat until a window is
+    valid or `attempts` windows (or waits) are spent. A lock held by another lane sends it back to waiting."""
+    import time
+
+    root = root or lock_dir()
+    search, load, sleep = search or hop.search, load or os.getloadavg, sleep or time.sleep
+    timer, wall, mono = timer or time.perf_counter, wall or time.time, mono or time.monotonic
+    windows: list[dict] = []
+    used = lock_waits = 0
+    while used < attempts:
+        waited = 0.0
+        while waited <= wait_max:
+            if gate_open(load()):
+                blockers = try_lock(root, "latency", procs, after_acquire)
+                if not blockers:
+                    break
+                lock_waits += 1
+            sleep(poll)
+            waited += poll
+        else:
+            used += 1
+            windows.append({"valid": False, "reason": f"load gate closed for {wait_max} s"})
+            continue
+        used += 1
+        try:
+            window = run_window(questions, conn, source, search=search, timer=timer, load=load, wall=wall, mono=mono,
+                                sample_every=sample_every)
+        finally:
+            release(root)
+        window["attempt"] = used
+        windows.append(window)
+        if window["valid"]:
+            break
+    valid = [w for w in windows if w.get("valid")]
+    final = valid[-1] if valid else None
+    return {
+        "thresholds": LATENCY_ALLOWANCE, "allowance": LATENCY_ALLOWANCE["allowance"],
+        "allowance_source": LATENCY_ALLOWANCE["source"], "sample_s": sample_every, "poll_s": poll, "attempts_used": used,
+        "lock_waits": lock_waits, "windows": windows, "valid": final is not None,
+        "p50_ms": final["p50_ms"] if final else None, "p95_ms": final["p95_ms"] if final else None,
+        "df_ms": final["df_ms"] if final else None, "fired_rate": final["fired_rate"] if final else None,
+        "n_timings": final["n_timings"] if final else None,
+        "note_10x": note_10x(recheck if recheck is not None else lock_dir().parent / LATENCY_RECHECK_REL),
+    }
+
+
+def latency(*, evidence: Path | None = None, conn=None, source: str | None = None,
+            questions: list[dict] | None = None, **kw) -> int:
+    _, data = _gate(evidence, in_coord=False)
+    if not data.get("builds"):
+        raise Refused("no A/B build to time")
+    from app import db
+    from eval.common import load_questions, require_source
+
+    source = source or str(require_source(None))
+    own = conn is None
+    if own and database_name(config.database_url()) != DATABASE:
+        raise Refused(f"DATABASE_URL must name {DATABASE}")
+    conn = db.connect() if own else conn
+    try:
+        result = latency_run(questions or load_questions(None), conn, source, **kw)
+    finally:
+        if own:
+            conn.close()
+    data = read_evidence(evidence)
+    data["latency"] = result
+    write_evidence(data, evidence)
+    print(json.dumps({k: result[k] for k in ("valid", "attempts_used", "p95_ms", "fired_rate")}))
+    return 0 if result["valid"] else 1
+
+
 # --- CLI ------------------------------------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m scripts.second_hop_ab", description=__doc__.split("\n\n")[0])
@@ -717,6 +1048,11 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build", help="rebuild raas_q2ab and measure it (inside coord)")
     b.add_argument("n", type=int)
     sub.add_parser("precheck", help="the free precheck on build 1 (inside coord)")
+    pd = sub.add_parser("paid", help="one paid eval run in an arm's worktree (inside coord)")
+    pd.add_argument("--arm", required=True, choices=sorted(ARM_COMMIT))
+    pd.add_argument("--build", required=True, type=int)
+    sub.add_parser("leak", help="the full leak sweep from worktree B on build 1 (inside coord)")
+    sub.add_parser("latency", help="the load-gated latency windows (takes the lock per window)")
     args = ap.parse_args(argv)
     if args.command == "coord":
         cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
@@ -728,6 +1064,12 @@ def main(argv: list[str] | None = None) -> int:
             return build(args.n)
         if args.command == "precheck":
             return precheck()
+        if args.command == "paid":
+            return paid(args.arm, args.build)
+        if args.command == "leak":
+            return leak()
+        if args.command == "latency":
+            return latency()
     except Refused as exc:
         print(f"{args.command}: refusing: {exc}", file=sys.stderr)
         return 2

@@ -672,3 +672,306 @@ def test_heldout_metrics_eval_set_extraction_uses_the_top_docs_chunks():
     rows = {r["question_id"]: r for r in res["questions"]}
     assert rows["q-hard-024"]["extracted"] and rows["q-hard-024"]["top_doc"] == "LDR-00003"
     assert not rows["q-hard-021"]["extracted"]                     # Harrowgate is only in the second doc
+
+
+# --- paid, leak, latency (T13) --------------------------------------------------------------------------------
+def ab_data(**kw) -> dict:
+    data = {"preregistration": BLOCK, "precheck": {"passed": True}, "builds": [{"n": 1}], "runs": []}
+    data.update(kw)
+    return data
+
+
+def run(arm, build, counted=True, run_id=None):
+    return {"arm": arm, "build": build, "counted": counted, "run_id": run_id or f"q2ab-{arm}-b{build}"}
+
+
+def test_paid_order_follows_the_preregistered_arm_order():
+    assert ab.next_run_id(ab_data(), "control", 1) == "q2ab-control-b1"
+    with pytest.raises(ab.Refused, match="next is control"):
+        ab.next_run_id(ab_data(), "treatment", 1)
+    assert ab.next_run_id(ab_data(runs=[run("control", 1)]), "treatment", 1) == "q2ab-treatment-b1"
+    with pytest.raises(ab.Refused, match="both counted"):
+        ab.next_run_id(ab_data(runs=[run("control", 1), run("treatment", 1)]), "control", 1)
+    b2 = ab_data(builds=[{"n": 1}, {"n": 2}], runs=[run("control", 1), run("treatment", 1)])
+    assert ab.next_run_id(b2, "treatment", 2) == "q2ab-treatment-b2"
+    with pytest.raises(ab.Refused, match="next is treatment"):
+        ab.next_run_id(b2, "control", 2)
+    with pytest.raises(ab.Refused, match="not the latest"):
+        ab.next_run_id(b2, "control", 1)
+    with pytest.raises(ab.Refused, match="precheck"):
+        ab.next_run_id(ab_data(precheck={"passed": False}), "control", 1)
+    with pytest.raises(ab.Refused):
+        ab.next_run_id(ab_data(result="fail", failed_at="precheck"), "control", 1)
+
+
+def test_paid_repeat_rule_allows_one_r2_then_refuses():
+    first_bad = ab_data(runs=[run("control", 1, counted=False)])
+    assert ab.next_run_id(first_bad, "control", 1) == "q2ab-control-b1-r2"
+    unfinished = ab_data(runs=[{"arm": "control", "build": 1, "run_id": "q2ab-control-b1"}])
+    assert ab.next_run_id(unfinished, "control", 1) == "q2ab-control-b1-r2"
+    both_bad = ab_data(runs=[run("control", 1, False), run("control", 1, False, "q2ab-control-b1-r2")])
+    with pytest.raises(ab.Refused, match="repeat"):
+        ab.next_run_id(both_bad, "control", 1)
+    with pytest.raises(ab.Refused, match="bar has failed"):
+        ab.next_run_id(ab_data(bar_failed={"reason": "x"}), "treatment", 2)
+
+
+@pytest.fixture
+def arms(tmp_path, stage, monkeypatch) -> dict:
+    """Worktrees for both arms whose HEADs are the block's commits A and B."""
+    shas = {}
+    for arm in ("control", "treatment"):
+        wt = tmp_path / f"wt-{arm}"
+        wt.mkdir()
+        git(wt, "init", "-q")
+        git(wt, "commit", "-q", "--allow-empty", "-m", arm)
+        shas[arm] = git(wt, "rev-parse", "HEAD")
+        monkeypatch.setitem(ab.WORKTREES, arm, wt)
+    block = {**BLOCK, "commit_a": shas["control"], "commit_b": shas["treatment"]}
+    stage["evidence"].write_text(json.dumps(ab_data(preregistration=block)))
+    return shas
+
+
+class EvalRun:
+    """Stands in for `uv run python -m eval.run` in an arm worktree: writes summary.json and results.jsonl."""
+
+    def __init__(self, complete=True, judge_errors=0):
+        self.complete, self.judge_errors, self.calls = complete, judge_errors, []
+
+    def __call__(self, cmd, env, cwd):
+        self.calls.append((cmd, env, cwd))
+        run_id = cmd[cmd.index("--run-id") + 1]
+        run_dir = Path(cwd) / "runs" / f"eval-{run_id}"
+        run_dir.mkdir(parents=True)
+        rows = [{"question_id": "q1", "judge": {"correct": True, "faithful": False},
+                 "second_hop": {"enabled": True, "fired": True, "n_terms": 5, "n_terms_kept": 2, "added": ["A#0"]}},
+                {"question_id": "q2", "judge": None,
+                 "second_hop": {"enabled": True, "fired": False, "n_terms": 1, "n_terms_kept": 0, "added": []}},
+                {"question_id": "q3", "judge": {"correct": False, "faithful": True}, "second_hop": None}]
+        (run_dir / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        summary = {"usd": 1.23, "complete": self.complete, "judge_errors": self.judge_errors,
+                   "permission_denied": {"n": 8, "refused": 8, "unrefused": []},
+                   **{m: 0.5 for m in ab.RUN_METRICS}}
+        (run_dir / "summary.json").write_text(json.dumps(summary))
+        return 0
+
+
+def test_paid_writes_the_start_record_then_the_run_fields(stage, arms):
+    runner = EvalRun()
+    assert ab.paid("control", 1, runner=runner) == 0
+    [(cmd, env, cwd)] = runner.calls
+    assert cmd == ["uv", "run", "python", "-m", "eval.run", "--model", "real", "--judge", "real", "--max-usd", "1.5",
+                   "--run-id", "q2ab-control-b1", "--database", "raas_q2ab"]
+    assert Path(cwd) == ab.WORKTREES["control"] and env["DATABASE_URL"] == Q2AB_URL
+    [r] = evidence_of(stage)["runs"]
+    start = {"arm", "build", "run_id", "prereg_sha", "prereg_block_sha256", "started_at", "worktree", "git_sha"}
+    assert start <= set(r)
+    assert (r["arm"], r["build"], r["run_id"], r["git_sha"]) == ("control", 1, "q2ab-control-b1", arms["control"])
+    assert (r["prereg_sha"], r["prereg_block_sha256"]) == ("a" * 40, "b" * 64)
+    assert r["usd"] == 1.23 and r["counted"] is True and r["unfaithful_rows"] == 1
+    assert r["second_hop_fired"] == 1 and r["second_hop_terms_dropped_by_df"] == 4
+    assert r["permission_denied"]["refused"] == 8 and r["judge_correct"] == 0.5
+
+
+def test_paid_start_record_survives_a_crashed_run(stage, arms):
+    def crash(cmd, env, cwd):
+        assert [r["run_id"] for r in evidence_of(stage)["runs"]] == ["q2ab-control-b1"]
+        return 1
+    assert ab.paid("control", 1, runner=crash) == 1
+    [r] = evidence_of(stage)["runs"]
+    assert r["counted"] is False and r["complete"] is False and r["exit_code"] == 1
+
+
+def test_paid_second_bad_run_fails_the_bar(stage, arms):
+    assert ab.paid("control", 1, runner=EvalRun(judge_errors=1)) == 1
+    assert ab.paid("control", 1, runner=EvalRun(complete=False)) == 1
+    data = evidence_of(stage)
+    assert [r["run_id"] for r in data["runs"]] == ["q2ab-control-b1", "q2ab-control-b1-r2"]
+    assert data["bar_failed"]["run_id"] == "q2ab-control-b1-r2"
+    with pytest.raises(ab.Refused, match="bar has failed"):
+        ab.paid("control", 1, runner=EvalRun())
+
+
+def test_paid_refuses_a_worktree_at_the_wrong_commit(stage, arms):
+    git(ab.WORKTREES["control"], "commit", "-q", "--allow-empty", "-m", "drift")
+    runner = EvalRun()
+    with pytest.raises(ab.Refused, match="commit_a"):
+        ab.paid("control", 1, runner=runner)
+    assert runner.calls == [] and evidence_of(stage)["runs"] == []
+
+
+def test_paid_refuses_outside_coord_and_before_the_tag(stage, arms, monkeypatch):
+    monkeypatch.delenv(ab.COORD_ENV)
+    with pytest.raises(ab.Refused, match="coord"):
+        ab.paid("control", 1, runner=EvalRun())
+    monkeypatch.setenv(ab.COORD_ENV, "paid")
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "no tag"))
+    assert ab.main(["paid", "--arm", "control", "--build", "1"]) == 2
+
+
+def sweep_runner(summary: dict, code: int = 0):
+    calls = []
+
+    def runner(cmd, env, cwd):
+        calls.append((cmd, env, cwd))
+        return subprocess.CompletedProcess(cmd, code, stdout="noise\n" + json.dumps(summary) + "\n", stderr="")
+    return runner, calls
+
+
+def test_leak_runs_the_full_sweep_from_worktree_b_after_both_build1_runs(stage, arms):
+    runner, calls = sweep_runner({"leaks": 0, "filter_mismatches": 0, "recheck_failures": 0, "seconds": 812.4,
+                                  "path": "/x/leak.json"})
+    with pytest.raises(ab.Refused, match="counted control and treatment"):
+        ab.leak(runner=runner)
+    set_evidence(stage, runs=[run("control", 1), run("treatment", 1)])
+    assert ab.leak(runner=runner) == 0
+    [(cmd, env, cwd)] = calls
+    assert cmd[:6] == ["uv", "run", "python", "-m", "eval.leak_sweep", "--full"]
+    assert Path(cwd) == ab.WORKTREES["treatment"] and env["DATABASE_URL"] == Q2AB_URL
+    lf = evidence_of(stage)["leak_full"]
+    assert {k: lf[k] for k in ("leaks", "filter_mismatches", "recheck_failures", "seconds", "path")} == {
+        "leaks": 0, "filter_mismatches": 0, "recheck_failures": 0, "seconds": 812.4, "path": "/x/leak.json"}
+
+
+def test_leak_refuses_after_build2_or_on_another_database(stage, arms, monkeypatch):
+    runner, calls = sweep_runner({})
+    set_evidence(stage, builds=[{"n": 1}, {"n": 2}], runs=[run("control", 1), run("treatment", 1)])
+    with pytest.raises(ab.Refused, match="build 1"):
+        ab.leak(runner=runner)
+    set_evidence(stage, builds=[{"n": 1}])
+    monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5435/raas")
+    with pytest.raises(ab.Refused, match="raas_q2ab"):
+        ab.leak(runner=runner)
+    assert calls == []
+
+
+def test_latency_validity_at_the_allowance_boundary():
+    assert ab.window_valid([1.0, 4.5], 100.0, 100.0) is True
+    assert ab.window_valid([1.0, 4.51], 100.0, 100.0) is False
+    assert ab.window_valid([], 1.0, 1.0) is False
+    assert ab.gate_open((3.0, 4.0, 9.0)) and not ab.gate_open((3.01, 1.0, 1.0)) and not ab.gate_open((1.0, 4.01, 1.0))
+
+
+QS = [{"id": f"q{i}", "asker": "u001", "question": f"question {i}"} for i in range(4)]
+
+
+class Clock:
+    def __init__(self, jump_at_end: float = 0.0):
+        self.t, self.jump, self.calls = 1000.0, jump_at_end, 0
+
+    def mono(self):
+        self.t += 0.001
+        return self.t
+
+    def wall(self):
+        self.calls += 1
+        return self.t + (self.jump if self.calls > 1 else 0.0)
+
+
+def hop_search(seen=None, check=None):
+    from app.second_hop import SecondHop
+
+    def search(asker, question, *, conn, source_dir, enabled):
+        if check:
+            check()
+        if seen is not None:
+            seen.append(enabled)
+        return SecondHop([], [], fired=enabled and question.endswith("1"))
+    return search
+
+
+def test_latency_window_samples_decide_validity(locks):
+    loads = iter([(2.0, 2.0, 2.0)] + [(4.5, 2.0, 2.0)] * 10_000)
+    clock = Clock()
+    seen = []
+    res = ab.latency_run(QS, None, "src", root=locks, search=hop_search(seen), load=lambda: next(loads),
+                         sleep=lambda s: None, wall=clock.wall, mono=clock.mono, poll=1, sample_every=0.001,
+                         recheck=Path("/nonexistent"))
+    w = res["windows"][0]
+    assert res["valid"] is True and w["load_max_1m"] == 4.5 and res["attempts_used"] == 1
+    assert res["allowance"] == 1.5 and res["allowance_source"].startswith("_followup-brief.md")
+    assert {"df_ms", "note_10x", "windows"} <= set(res)
+    assert res["n_timings"] == {"off": 20, "on": 20} and len(seen) == 2 * 4 * 6
+    assert seen[:4] == [False, True, True, False] and res["fired_rate"] == 0.25
+    loads2 = iter([(2.0, 2.0, 2.0)] + [(4.51, 2.0, 2.0)] * 10_000)
+    res2 = ab.latency_run(QS, None, "src", root=locks, search=hop_search(), load=lambda: next(loads2),
+                          sleep=lambda s: None, wall=Clock().wall, mono=Clock().mono, poll=1, sample_every=0.001,
+                          attempts=1, wait_max=0, recheck=Path("/nonexistent"))
+    assert res2["valid"] is False and res2["windows"][0]["load_max_1m"] == 4.51
+
+
+def test_latency_a_60s_wall_clock_jump_invalidates_the_window(locks):
+    clock = Clock(jump_at_end=60.0)
+    res = ab.latency_run(QS, None, "src", root=locks, search=hop_search(), load=lambda: (1.0, 1.0, 1.0),
+                         sleep=lambda s: None, wall=clock.wall, mono=clock.mono, poll=1, sample_every=0.001,
+                         attempts=1, recheck=Path("/nonexistent"))
+    assert res["valid"] is False and res["windows"][0]["wall_s"] - res["windows"][0]["mono_s"] > 30
+
+
+def test_latency_holds_q2_heavy_only_while_the_window_runs(locks):
+    loads = iter([(9.0, 9.0, 9.0)] * 4 + [(1.0, 1.0, 1.0)] * 10_000)
+    polls = []
+
+    def sleep(s):
+        polls.append((locks / ab.Q2_LOCK).exists())
+
+    in_window = []
+    res = ab.latency_run(QS, None, "src", root=locks, load=lambda: next(loads), sleep=sleep,
+                         search=hop_search(check=lambda: in_window.append((locks / ab.Q2_LOCK).is_dir())),
+                         wall=Clock().wall, mono=Clock().mono, poll=30, sample_every=0.001,
+                         recheck=Path("/nonexistent"))
+    assert polls == [False] * 4 and in_window and all(in_window)
+    assert not (locks / ab.Q2_LOCK).exists() and res["valid"] is True and res["attempts_used"] == 1
+
+
+def test_latency_q1_window_after_the_gate_opens_sends_it_back_to_waiting(locks):
+    appeared = []
+
+    def q1_starts():
+        if not appeared:
+            appeared.append(1)
+            put_lock(locks, ab.Q1_LOCK, os.getpid())
+
+    def sleep(s):
+        assert not (locks / ab.Q2_LOCK).exists()
+        if (locks / ab.Q1_LOCK).exists():
+            import shutil
+            shutil.rmtree(locks / ab.Q1_LOCK)
+
+    res = ab.latency_run(QS, None, "src", root=locks, search=hop_search(), load=lambda: (1.0, 1.0, 1.0), sleep=sleep,
+                         after_acquire=q1_starts, wall=Clock().wall, mono=Clock().mono, poll=30, sample_every=0.001,
+                         recheck=Path("/nonexistent"))
+    assert res["lock_waits"] == 1 and res["attempts_used"] == 1 and res["valid"] is True
+    assert len(res["windows"]) == 1 and not (locks / ab.Q2_LOCK).exists()
+
+
+def test_latency_times_count_df_separately(locks, monkeypatch):
+    from app.second_hop import SecondHop
+
+    def search(asker, question, *, conn, source_dir, enabled):
+        if enabled:
+            ab.hop.count_df(conn, asker, ["X"], max_df=40, exclude_superseded=True)
+        return SecondHop([], [], fired=enabled)
+    original = ab.hop.count_df
+    monkeypatch.setattr(ab.hop, "count_df", lambda *a, **kw: {"X": 1})
+    res = ab.latency_run(QS, None, "src", root=locks, search=search, load=lambda: (1.0, 1.0, 1.0),
+                         sleep=lambda s: None, wall=Clock().wall, mono=Clock().mono, sample_every=0.001,
+                         recheck=Path("/nonexistent"))
+    assert res["df_ms"]["n"] == 20 and res["df_ms"]["p95"] is not None and res["fired_rate"] == 1.0
+    assert ab.hop.count_df is not original                          # restored to the monkeypatched stub
+
+
+def test_latency_note_10x_reads_the_recheck_file_or_says_unconfirmed(tmp_path):
+    assert ab.note_10x(tmp_path / "absent.json").endswith("(or 514 ms, unconfirmed, if that file is absent)")
+    f = tmp_path / "latency-recheck.json"
+    f.write_text(json.dumps({"windows": [{"scale": "1x", "valid": True, "p95_ms": 10.0},
+                                         {"scale": "10x", "valid": False, "p95_ms": 900.0},
+                                         {"scale": "10x", "valid": True, "p95_ms": 120.5}]}))
+    assert "(120.5 ms at 10x, so up to about 241.0 ms)" in ab.note_10x(f)
+
+
+def test_latency_refuses_before_the_tag(stage, monkeypatch):
+    set_evidence(stage, builds=[{"n": 1}])
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "no tag"))
+    monkeypatch.delenv(ab.COORD_ENV)
+    assert ab.main(["latency"]) == 2
