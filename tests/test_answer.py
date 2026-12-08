@@ -239,15 +239,20 @@ SECOND_HOP_KEYS = {"enabled", "fired", "n_terms", "n_terms_kept", "added"}
 FIRING_QUESTION = "Who audited fuel surcharge reconciliation?"
 
 
-def second_hop_on(monkeypatch) -> None:
-    """Flag on, with `max_df` above the sourcegen index's size: its few names each match more than 40 chunks."""
+def pin_second_hop(monkeypatch, **settings) -> None:
     data = json.loads(json.dumps(config.load()))
-    data["retrieval"]["second_hop"].update(enabled=True, max_df=100_000)
+    data["retrieval"]["second_hop"].update(settings)
     monkeypatch.setattr(config, "load", lambda: data)
 
 
-def test_second_hop_flag_off_retrieves_exactly_the_first_hop(env):
+def second_hop_on(monkeypatch) -> None:
+    """Flag on, with `max_df` above the sourcegen index's size: its few names each match more than 40 chunks."""
+    pin_second_hop(monkeypatch, enabled=True, max_df=100_000)
+
+
+def test_second_hop_flag_off_retrieves_exactly_the_first_hop(env, monkeypatch):
     idx, log = env
+    pin_second_hop(monkeypatch, enabled=False)
     with db.connect(idx.url) as conn:
         kept, dropped = retrieval._search_checked("u012", FIRING_QUESTION, conn=conn, source_dir=str(idx.source))
     res = answer("u012", FIRING_QUESTION, model=FakeModel(), source_dir=idx.source)

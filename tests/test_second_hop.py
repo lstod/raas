@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import re
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from app import answer as answer_mod
-from app import db, provider, retrieval
+from app import config, db, provider, retrieval
 from app import second_hop as sh
 from app.principals import effective_principals
 from app.provider import FakeModel
@@ -212,11 +213,24 @@ def test_search_flag_off_is_one_unchanged_first_hop_call(monkeypatch, no_model):
     assert (res.fired, res.n_terms, res.n_terms_kept, res.added) == (False, 0, 0, [])
 
 
-def test_search_flag_off_follows_the_config_default(monkeypatch, no_model):
-    assert sh.settings() == {"enabled": False, "max_terms": 6, "max_df": 40, "slots": 3}
-    spy = Spy((FIRST, []))
+def test_search_settings_are_the_deployment_config():
+    assert {k: v for k, v in sh.settings().items() if k != "enabled"} == {"max_terms": 6, "max_df": 40, "slots": 3}
+    assert isinstance(sh.settings()["enabled"], bool)
+
+
+@pytest.mark.parametrize("enabled, n_calls", [(False, 1), (True, 2)])
+def test_search_flag_off_follows_the_config_default(monkeypatch, no_model, enabled, n_calls):
+    cfg = json.loads(json.dumps(config.load()))
+    cfg["retrieval"]["second_hop"]["enabled"] = enabled
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    assert sh.settings() == {"enabled": enabled, "max_terms": 6, "max_df": 40, "slots": 3}
+    spy = Spy((FIRST, []), (SECOND, []))
     monkeypatch.setattr(retrieval, "_search_checked", spy)
-    assert sh.search("u001", QUESTION, conn=object()).kept is FIRST and len(spy.calls) == 1
+    stub_df(monkeypatch, lambda t: 1)
+    res = sh.search("u001", QUESTION, conn=object())
+    assert len(spy.calls) == n_calls and res.fired is enabled
+    if not enabled:
+        assert res.kept is FIRST
 
 
 def test_search_flag_on_merges_at_most_slots_new_hits_in_k(monkeypatch, no_model):

@@ -219,7 +219,10 @@ def test_coord_lock_dir_is_the_main_checkouts_for_every_worktree(tmp_path, monke
 
 
 # --- preregistration (T11) ------------------------------------------------------------------------------------
-DEPLOYMENT = (Path(ab.config.ROOT) / "config" / "deployment.yaml").read_text()
+# Commit A's config whichever commit is checked out: in commit B's worktree the flag line reads true.
+DEPLOYMENT = re.sub(r"(?m)^(\s*enabled:\s*)true\b", r"\g<1>false",
+                    (Path(ab.config.ROOT) / "config" / "deployment.yaml").read_text(), count=1)
+assert DEPLOYMENT.count("    enabled: false") == 1
 
 
 @pytest.fixture

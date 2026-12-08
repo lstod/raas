@@ -517,8 +517,11 @@ def test_run_result_rows_carry_stop_reason(run_env):
     assert answer_calls and {c["stop_reason"] for c in answer_calls} == {"end_turn"}
 
 
-def test_run_result_rows_carry_second_hop(run_env):
+def test_run_result_rows_carry_second_hop(run_env, monkeypatch):
     built, kw, runs = run_env
+    cfg = json.loads(json.dumps(config.load()))
+    cfg["retrieval"]["second_hop"]["enabled"] = False
+    monkeypatch.setattr(config, "load", lambda: cfg)
     code, _ = run_mod.run(model="fake", judge_mode="fake", run_id="hop", workers=2, **kw)
     rows = results(runs / "eval-hop")
     assert code == 0 and rows

@@ -148,6 +148,7 @@ def spy_vector_plans(monkeypatch) -> list[tuple[int, int]]:
 
 
 def test_output_records_every_provenance_field(source, stub_search, monkeypatch, tmp_path, hash_query_embedder):
+    monkeypatch.setattr(rmod.hop, "settings", lambda: {"enabled": False, "max_terms": 6, "max_df": 40, "slots": 3})
     qfile = tmp_path / "questions.yaml"
     qfile.write_text(yaml.safe_dump(QUESTIONS))
     monkeypatch.setattr(rmod.db, "connect", _fake_connect)
