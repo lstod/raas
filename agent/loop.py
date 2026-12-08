@@ -92,6 +92,7 @@ def run_agent(user_id: str, message: str, *, model=None, url: str | None = None,
                     return done(refusal_for(tcall.decision), step,
                                 "refusal_write" if tcall.decision == tools.WRITE_REJECTED else "refusal_permission")
                 results.append({"type": "tool_result", "tool_use_id": tc["id"], "content": tcall.content,
-                                **({"is_error": True} if tcall.decision == tools.INVALID else {})})
+                                **({"is_error": True} if tcall.decision in (tools.INVALID, tools.TOO_EXPENSIVE)
+                                   else {})})
             messages.append({"role": "user", "content": results})
     return done(config.get("agent.step_limit_reply"), max_steps, "step_limit")

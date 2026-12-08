@@ -35,11 +35,18 @@ ALLOWED = sql_exec.ALLOWED
 WRITE_REJECTED = sql_exec.WRITE_REJECTED
 PERMISSION_DENIED = sql_exec.PERMISSION_DENIED
 INVALID = sql_exec.INVALID
+TOO_EXPENSIVE = sql_exec.TOO_EXPENSIVE
+# Fixed, with no digits: an estimate reflects whole-table statistics, so a number would reveal row counts that
+# row-level security hides. The estimate goes only to the audit row.
+TOO_EXPENSIVE_ERROR = ("error: query could not be run: its estimated cost is above the agreed limit, so it was "
+                       "not run. Rewrite it to do less work: read large tables fewer times, or sort and join fewer "
+                       "rows.")
 REFUSALS = (WRITE_REJECTED, PERMISSION_DENIED)
 # Operational faults: the call is audited as `error` and the exception propagates (the API answers 503).
 UNAVAILABLE = (sql_exec.SqlLoginUnavailable, roles.SecretMissing)
 UNAVAILABLE_DECISION = "sql_unavailable"
-AUDIT_STATUS = {ALLOWED: "completed", WRITE_REJECTED: "rejected", PERMISSION_DENIED: "rejected", INVALID: "error"}
+AUDIT_STATUS = {ALLOWED: "completed", WRITE_REJECTED: "rejected", PERMISSION_DENIED: "rejected", INVALID: "error",
+                TOO_EXPENSIVE: "rejected"}
 
 TOOLS: list[dict] = [
     {
@@ -82,6 +89,9 @@ class ToolOutcome:
     content: str = ""
     row_count: int | None = None
     doc_ids: list[str] | None = None
+    plan_cost: float | None = None
+    plan_cost_capped: float | None = None
+    cost_sqlstate: str | None = None
 
 
 @dataclass
@@ -152,10 +162,15 @@ def _run_sql(user_id: str, args: dict, *, url: str | None) -> ToolOutcome:
         return ToolOutcome(INVALID, TOOL_ERROR)
     res = sql_exec.run_sql(sql, user_id, url=url)
     decision = res["decision"]
+    cost = res.get("cost") or {}
+    audit_cost = {"plan_cost": cost.get("total"), "plan_cost_capped": cost.get("capped"),
+                  "cost_sqlstate": cost.get("sqlstate")}
     if decision != ALLOWED:
-        return ToolOutcome(decision, TOOL_ERROR if decision == INVALID else "")
+        content = {INVALID: TOOL_ERROR, TOO_EXPENSIVE: TOO_EXPENSIVE_ERROR}.get(decision, "")
+        return ToolOutcome(decision, content, **audit_cost)
     body = {"columns": res["columns"], "rows": res["rows"], "truncated": res["truncated"], "scope": res["scope"]}
-    return ToolOutcome(ALLOWED, json.dumps(body, default=str, ensure_ascii=False), row_count=res["row_count"])
+    return ToolOutcome(ALLOWED, json.dumps(body, default=str, ensure_ascii=False), row_count=res["row_count"],
+                       **audit_cost)
 
 
 def execute(tool: str, user_id: str, args: dict, *, url: str | None = None,
@@ -191,5 +206,7 @@ def call(tool: str, raw_args: Any, *, user_id: str, run_id: str, step: int, inde
     latency_ms = round((time.perf_counter() - t0) * 1000, 1)
     kill_point("after_exec")
     audit.finish_call(cid, status=AUDIT_STATUS[outcome.decision], decision=outcome.decision,
-                      row_count=outcome.row_count, doc_ids=outcome.doc_ids, latency_ms=latency_ms, url=url)
+                      row_count=outcome.row_count, doc_ids=outcome.doc_ids, latency_ms=latency_ms, url=url,
+                      plan_cost=outcome.plan_cost, plan_cost_capped=outcome.plan_cost_capped,
+                      cost_sqlstate=outcome.cost_sqlstate)
     return ToolCall(call_id=cid, tool=tool, decision=outcome.decision, content=outcome.content)
