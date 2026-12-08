@@ -3083,6 +3083,59 @@ def finalize_decision(dec: dict, post: dict | None) -> dict:
     return dec
 
 
+EXACT_BY_PLANNER = "exact_by_planner"
+
+
+def annotate_plan_ruling(data: dict, key: str) -> None:
+    """Label a ruled cell's `answer` rows as exact search: its `settings_at_<scale>` row and its
+    `hnsw_settings` p95 counterfactual (per scale, since the other scale may have used HNSW)."""
+    scale, cell_id = key.split("/", 1)
+    cell = parse_cell(cell_id)
+    ans = data.get("answer") or {}
+    for row in ans.get(f"settings_at_{scale}") or []:
+        if row.get("setting") == cell.setting and cell.mode == "hybrid" and not cell.acloff:
+            row["search_used"] = EXACT_BY_PLANNER
+    for row in ans.get("attribution_table") or []:
+        cf = (row.get("p95_counterfactuals") or {}).get(cell_id) if row.get("row") == "hnsw_settings" else None
+        if cf is not None:
+            cf.setdefault("search_used", {})[scale] = EXACT_BY_PLANNER
+
+
+def plan_ruling(ctx: Ctx, ev: Evidence, key: str, ref: str, finding: str, effect: str) -> dict:
+    """`report --plan-ruling`: record a gate-keeper ruling that the planner served an HNSW-setting cell by exact
+    search. Appends to `rulings[]` and labels that cell and its `answer` rows; every other key is unchanged."""
+    cells = ev.data.get("cells") or {}
+    if key not in cells:
+        raise Refused(f"refused: no cell {key}")
+    cell = parse_cell(key.split("/", 1)[1])
+    pc = cells[key].get("plan_check") or {}
+    n = len(load_questions(ctx))
+    if cell.search != "hnsw" or not cell.uses_vector:
+        raise Refused(f"refused: {key} is not an HNSW-setting vector cell")
+    if (pc.get("n_hnsw"), pc.get("n_no_vector_index"), pc.get("n_other")) != (0, n, 0):
+        raise Refused(f"refused: {key}'s plan_check is not uniformly exact (0/{n}/0)")
+    if cell.setting == (ev.data.get("decision") or {}).get("shipped"):
+        raise Refused(f"refused: {cell.setting} is shipped; a shipped setting's plan is never ruled")
+    if any(r.get("cell") == key and r.get("check") == "plan_check" for r in ev.data.get("rulings") or []):
+        raise Refused(f"refused: a plan_check ruling for {key} is already recorded")
+    if not (ref and finding and effect):
+        raise Refused("refused: --plan-ruling needs --ruling-ref, --finding and --effect")
+    scale = key.split("/", 1)[0]
+    chunks = ((((ev.data.get("snapshot") or {}).get("before") or {}).get("databases") or {})
+              .get(ctx.databases[scale]) or {}).get("chunks")
+    overlap = (cells[key].get("ann") or {}).get("ann_overlap_at_40_mean")
+    entry = {"ref": ref, "cell": key, "check": "plan_check", "finding": finding, "effect": effect,
+             "recorded_at": now_iso(), "git_sha": head_sha(ctx.root), "script_sha256": script_sha(ctx.root)}
+    ev.data.setdefault("rulings", []).append(entry)
+    cells[key]["search_used"] = EXACT_BY_PLANNER
+    cells[key]["plan_note"] = (f"planner chose exact search at ef_search {cell.spec['ef_search']} on {chunks:,} "
+                               f"chunks; overlap@40 = {overlap} is exact vs exact")
+    annotate_plan_ruling(ev.data, key)
+    ev.save()
+    ctx.say(f"plan ruling recorded for {key} ({ref})")
+    return entry
+
+
 def report(ctx: Ctx, guard: Guard, ev: Evidence) -> dict:
     """`snapshot.after`, then attribution, bar, decision and answer from the recorded cells; no timing."""
     ev.data.setdefault("snapshot", {})["after"] = snapshot(ctx, guard)
@@ -3094,6 +3147,9 @@ def report(ctx: Ctx, guard: Guard, ev: Evidence) -> dict:
     dec = finalize_decision(out["decision"], post)
     out["answer"]["shipped"] = dec["shipped"]
     ev.data.update(attribution=out["attribution"], bar=out["bar"], decision=dec, answer=out["answer"], complete=True)
+    for r in ev.data.get("rulings") or []:
+        if r.get("check") == "plan_check":
+            annotate_plan_ruling(ev.data, r["cell"])
     ev.save()
     ctx.say(f"report: shipped {dec['shipped']} ({dec['reason']}); bar "
             + ", ".join(f"{c} {r}" for c, r in out["answer"]["bar_results"].items()))
@@ -3208,6 +3264,13 @@ def post_ship(ctx: Ctx, guard: Guard, ev: Evidence, args) -> None:
 def cmd_report(ctx: Ctx, args) -> int:
     if args.ruling and not args.post_ship:
         raise Refused("refused: --ruling goes with --post-ship")
+    if args.plan_ruling:
+        if args.post_ship or args.ruling:
+            raise Refused("refused: --plan-ruling goes alone (with --ruling-ref, --finding and --effect)")
+        with single_process(ctx):
+            plan_ruling(ctx, Evidence.load(ctx.evidence_path), args.plan_ruling, args.ruling_ref, args.finding,
+                        args.effect)
+        return 0
     with single_process(ctx):
         ev = Evidence.load(ctx.evidence_path)
         record_run(ctx, ev, "report --post-ship" if args.post_ship else "report")
@@ -3240,6 +3303,7 @@ class VerifyView:
         self.windows = data.get("windows") or []
         self.by_id = {w.get("id"): w for w in self.windows}
         self.n = len(load_questions(ctx))
+        self.notes: dict[str, str] = {}
 
     def each(self):
         for key, entry in self.cells.items():
@@ -3313,7 +3377,17 @@ def _v_statement_log(v: VerifyView) -> str | None:
     return bad[0] if bad else None
 
 
+def _plan_ruled(v: VerifyView, key: str, cell: Cell, e: dict, pc: dict) -> bool:
+    """The ruled exception: a recorded plan_check ruling for this cell, a uniformly exact plan, the cell labelled
+    `exact_by_planner`, and its setting not shipped."""
+    return (any(r.get("cell") == key and r.get("check") == "plan_check" for r in v.data.get("rulings") or [])
+            and (pc.get("n_hnsw"), pc.get("n_no_vector_index"), pc.get("n_other")) == (0, v.n, 0)
+            and e.get("search_used") == EXACT_BY_PLANNER
+            and cell.setting != (v.data.get("decision") or {}).get("shipped"))
+
+
 def _v_plan_check(v: VerifyView) -> str | None:
+    ruled = []
     for key, cell, e in v.each():
         pc = e.get("plan_check")
         if not cell.uses_vector:
@@ -3325,7 +3399,12 @@ def _v_plan_check(v: VerifyView) -> str | None:
         want = (0, v.n) if cell.exact else (v.n, None)
         got = (pc.get("n_hnsw"), pc.get("n_no_vector_index") if cell.exact else None)
         if got != want:
+            if not cell.exact and _plan_ruled(v, key, cell, e, pc):
+                ruled.append(key)
+                continue
             return f"{key}: plan_check n_hnsw/n_no_vector_index {got}, expected {want}"
+    if ruled:
+        v.notes["plan_check"] = "ruled: " + ", ".join(ruled)
     return None
 
 
@@ -3587,7 +3666,7 @@ def verify_evidence(ctx: Ctx) -> int:
         if problem:
             print(f"FAIL {name}: {problem}", file=out)
             return 1
-        print(f"ok {name}", file=out)
+        print(f"ok {name}" + (f" ({view.notes[name]})" if name in view.notes else ""), file=out)
     post = (data.get("decision") or {}).get("post_ship_check")
     note = "" if post or (data.get("decision") or {}).get("shipped") == "none" else " (post_ship_check pending)"
     print(f"verify: all {len(VERIFY_CHECKS)} checks passed; shipped {data['decision']['shipped']}{note}", file=out)
@@ -3656,6 +3735,9 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--post-ship", action="store_true")
     rep.add_argument("--ruling", choices=("ship", "no_ship"))
     rep.add_argument("--ruling-ref")
+    rep.add_argument("--plan-ruling", metavar="SCALE/CELL")
+    rep.add_argument("--finding")
+    rep.add_argument("--effect")
     ver = sub.add_parser("verify")
     ver.add_argument("--files", metavar="BASE")
     clean = sub.add_parser("cleanup")

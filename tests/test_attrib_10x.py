@@ -2396,6 +2396,87 @@ def test_verify_flags_each_violation(verify_base, check, mutate):
     assert out.splitlines()[-1].startswith(f"FAIL {check}:"), out
 
 
+RULED = "1x/S1-400.hybrid"
+
+
+def _exact_plan(d, key=RULED, n_hnsw=0, n_exact=90):
+    d["cells"][key]["plan_check"].update(n_hnsw=n_hnsw, n_no_vector_index=n_exact, n_other=0)
+
+
+@pytest.fixture(scope="module")
+def ruled_base(verify_base):
+    """The synthetic evidence with 1x S1-400 served by exact search and the ruling written by `report --plan-ruling`."""
+    import dataclasses
+    import io
+
+    ctx, base = verify_base
+    data = json.loads(json.dumps(base))
+    _exact_plan(data)
+    ctx.evidence_path.write_text(json.dumps(data))
+    assert attrib.main(["report", "--plan-ruling", RULED, "--ruling-ref", "gate-keeper test", "--finding", "f",
+                        "--effect", "e"], dataclasses.replace(ctx, out=io.StringIO())) == 0
+    after = json.loads(ctx.evidence_path.read_text())
+
+    def untouched(d):
+        d = json.loads(json.dumps(d))
+        d.pop("rulings", None)
+        d.pop("answer")
+        for k in ("search_used", "plan_note"):
+            d["cells"][RULED].pop(k, None)
+        return d
+    assert untouched(after) == untouched(data)
+    assert [{k: r[k] for k in ("ref", "cell", "check", "finding", "effect")} for r in after["rulings"]] == [
+        {"ref": "gate-keeper test", "cell": RULED, "check": "plan_check", "finding": "f", "effect": "e"}]
+    assert after["cells"][RULED]["search_used"] == "exact_by_planner"
+    assert after["cells"][RULED]["plan_note"].startswith("planner chose exact search at ef_search 400 on ")
+    row = next(r for r in after["answer"]["settings_at_1x"] if r["setting"] == "S1-400")
+    assert row["search_used"] == "exact_by_planner"
+    assert all("search_used" not in r for r in after["answer"]["settings_at_1x"] if r["setting"] != "S1-400")
+    assert all("search_used" not in r for r in after["answer"]["settings_at_10x"])
+    hnsw = next(r for r in after["answer"]["attribution_table"] if r["row"] == "hnsw_settings")
+    assert hnsw["p95_counterfactuals"]["S1-400.hybrid"]["search_used"] == {"1x": "exact_by_planner"}
+    return ctx, after
+
+
+def _other_cell_ruling(d):
+    d["rulings"][0]["cell"] = "10x/S1-400.hybrid"
+
+
+PLAN_RULING_CASES = [
+    ("ruled uniform exact plan", lambda d: None, True),
+    ("no ruling", lambda d: d.pop("rulings"), False),
+    ("ruling names another cell", _other_cell_ruling, False),
+    ("mixed plan 45/45", lambda d: _exact_plan(d, n_hnsw=45, n_exact=45), False),
+    ("no search_used", lambda d: d["cells"][RULED].pop("search_used"), False),
+    ("ruled setting shipped", lambda d: d["decision"].update(shipped="S1-400"), False),
+]
+
+
+@pytest.mark.parametrize("case, mutate, passes", PLAN_RULING_CASES, ids=[c for c, _, _ in PLAN_RULING_CASES])
+def test_verify_plan_check_ruling(ruled_base, case, mutate, passes):
+    ctx, base = ruled_base
+    data = json.loads(json.dumps(base))
+    mutate(data)
+    code, out = run_verify(ctx, data)
+    if passes:
+        assert code == 0, out
+        assert f"ok plan_check (ruled: {RULED})" in out.splitlines()
+    else:
+        assert code == 1
+        assert out.splitlines()[-1].startswith(f"FAIL plan_check: {RULED}:"), out
+
+
+def test_plan_ruling_refuses_a_plan_that_is_not_uniformly_exact(verify_base, capsys):
+    ctx, base = verify_base
+    data = json.loads(json.dumps(base))
+    _exact_plan(data, n_hnsw=45, n_exact=45)
+    ctx.evidence_path.write_text(json.dumps(data))
+    assert attrib.main(["report", "--plan-ruling", RULED, "--ruling-ref", "r", "--finding", "f", "--effect", "e"],
+                       ctx) == 2
+    assert "not uniformly exact" in capsys.readouterr().err
+    assert json.loads(ctx.evidence_path.read_text()) == data
+
+
 def test_verify_files_allowed_list(tmp_path):
     import dataclasses
     import io
