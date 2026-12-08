@@ -25,15 +25,17 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app import config
+from app import config, db
 from eval.common import SourceTruth
 from scripts import loadgate
 
@@ -242,6 +244,7 @@ class Ctx:
     lock_dir: Path | None = None
     template_poll_s: float = TEMPLATE_POLL_S
     template_max_wait_s: float = TEMPLATE_MAX_WAIT_S
+    raw_connect: Any = None  # (url, autocommit, vector) -> connection; tests inject spies
     out: Any = None
 
     @property
@@ -1062,6 +1065,520 @@ def bare_recall_keys(obj: Any, path: str = "") -> list[str]:
     return found
 
 
+# --- guard, statement log, copies and builds (G; spec §4 Statement log, Copies; AC-11, AC-13, AC-14) ---
+GUARDED_KINDS = ("CREATE", "DROP", "ALTER", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "VACUUM", "ANALYZE", "REINDEX",
+                 "CLUSTER")
+READ_KINDS = ("SELECT", "VALUES", "TABLE", "SHOW")
+TRANSACTION_KINDS = ("BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE")
+FORBIDDEN_CALLS = ("pg_terminate_backend", "pg_cancel_backend")
+ADMIN_DB = "postgres"
+SQL_HEAD = 120
+INDEX_SQL = ("CREATE INDEX chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops) "
+             "WITH (m = {m:d}, ef_construction = {efc:d})")
+HOLDERS_SQL = ("SELECT pid, application_name, client_addr::text, usename, backend_start::text, state "
+               "FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid() ORDER BY pid")
+
+
+class GuardError(RuntimeError):
+    """A statement the harness must never issue (an EXPLAIN of a non-SELECT, a SET outside the allowed three,
+    `ALTER SYSTEM`, or a backend kill)."""
+
+
+class ProtectedTarget(GuardError):
+    """DDL, DML or maintenance aimed at a database not matching `^raas_q1_`; raised before execution."""
+
+
+def is_scratch(name: str | None) -> bool:
+    return bool(name) and re.match(SCRATCH_PATTERN, name) is not None
+
+
+def url_for(name: str) -> str:
+    """The only place a database URL is built: the configured server with an explicit database name."""
+    if not name:
+        raise ValueError("url_for needs an explicit database name")
+    return db.with_database(config.database_url(), name)
+
+
+def url_database(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).path.lstrip("/")
+
+
+_LEADING_COMMENT = re.compile(r"\A\s*(?:--[^\n]*(?:\n|\Z)|/\*.*?\*/)", re.S)
+_STRING = re.compile(r"'(?:[^']|'')*'")
+_SET = re.compile(r"\ASET\s+(?:(LOCAL|SESSION)\s+)?([A-Za-z_][\w.]*)\s*(?:=|\s+TO\s+)\s*(.+?)\s*;?\s*\Z",
+                  re.S | re.I)
+_DATABASE = re.compile(r"\A(CREATE|DROP|ALTER)\s+DATABASE\s+(?:IF\s+EXISTS\s+)?(\"[^\"]+\"|[\w$]+)", re.I)
+
+
+def _strip_sql(sql: str) -> str:
+    while True:
+        m = _LEADING_COMMENT.match(sql)
+        if not m:
+            return sql.strip()
+        sql = sql[m.end():]
+
+
+def _first_word(sql: str) -> str:
+    m = re.match(r"[A-Za-z]+", sql)
+    return m.group(0).upper() if m else ""
+
+
+@dataclass
+class Statement:
+    kind: str
+    target_db: str | None = None  # CREATE/DROP/ALTER DATABASE <name>
+    setting: str | None = None
+    value: str | None = None
+
+
+def classify(sql: str) -> Statement:
+    """The statement's kind by its first keyword (`WITH` resolved to its DML or `SELECT`), with the named database
+    for `... DATABASE` statements and the setting for `SET`."""
+    text = _strip_sql(sql)
+    word = _first_word(text)
+    if word == "WITH":
+        bare = _STRING.sub("''", text).upper()
+        dml = re.search(r"\b(INSERT|UPDATE|DELETE|MERGE)\b", bare)
+        return Statement(dml.group(1) if dml else "SELECT")
+    if word == "SET":
+        m = _SET.match(text)
+        if not m:
+            return Statement("SET", setting="?", value=text[:60])
+        return Statement("SET", setting=m.group(2).lower(), value=m.group(3).strip().strip("'\"").lower())
+    if word in ("CREATE", "DROP", "ALTER"):
+        m = _DATABASE.match(text)
+        if m:
+            return Statement(word, target_db=m.group(2).strip('"'))
+    return Statement(word or "?")
+
+
+def explained(sql: str) -> str:
+    """The statement an EXPLAIN explains (options in parentheses or as bare keywords stripped)."""
+    rest = _strip_sql(sql)[len("EXPLAIN"):].lstrip()
+    if rest.startswith("("):
+        depth = 0
+        for i, ch in enumerate(rest):
+            depth += {"(": 1, ")": -1}.get(ch, 0)
+            if depth == 0:
+                rest = rest[i + 1:].lstrip()
+                break
+    while _first_word(rest) in ("ANALYZE", "ANALYSE", "VERBOSE"):
+        rest = rest[len(_first_word(rest)):].lstrip()
+    return rest
+
+
+def setting_allowed(name: str | None, value: str | None) -> bool:
+    if name in ALLOWED_SETTINGS:
+        allowed = ALLOWED_SETTINGS[name]
+        return bool(value and value.isdigit()) if allowed is None else value in allowed
+    return name in SHIPPED_SETTINGS and value in SHIPPED_SETTINGS[name]
+
+
+def sql_text(query, raw=None) -> str:
+    if isinstance(query, bytes):
+        return query.decode("utf-8", "replace")
+    if isinstance(query, str):
+        return query
+    try:
+        return query.as_string(raw)
+    except Exception:
+        return str(query)
+
+
+class Guard:
+    """The statement log and every connection the harness opens, for one subcommand run.
+
+    `statements[]` gets `{ts, database, target, kind, sql_head}` for every statement that is not a `SELECT`;
+    `SET` (keyed by setting) and transaction control are counted per database in `statement_counts`.
+    """
+
+    def __init__(self, ev: "Evidence | None" = None, raw_connect=None, wall=time.time):
+        self.ev = ev
+        self.data = ev.data if ev is not None else {}
+        self.data.setdefault("statements", [])
+        self.data.setdefault("statement_counts", {})
+        self._raw_connect = raw_connect or (lambda url, autocommit, vector:
+                                            db.connect(url, autocommit=autocommit, vector=vector))
+        self.wall = wall
+        self.open: list[GuardedConnection] = []
+
+    @property
+    def statements(self) -> list[dict]:
+        return self.data["statements"]
+
+    @property
+    def counts(self) -> dict:
+        return self.data["statement_counts"]
+
+    def connect(self, name: str, *, autocommit: bool = True, vector: bool = True) -> "GuardedConnection":
+        raw = self._raw_connect(url_for(name), autocommit, vector)
+        conn = GuardedConnection(raw, name, self)
+        self.open.append(conn)
+        return conn
+
+    def admin(self) -> "GuardedConnection":
+        return self.connect(ADMIN_DB, vector=False)
+
+    def close_on(self, database: str) -> int:
+        """Close the harness's own connections to `database` (before it is used as a template)."""
+        mine = [c for c in self.open if c.database == database and not c.closed]
+        for conn in mine:
+            conn.close()
+        return len(mine)
+
+    def close_all(self) -> None:
+        for conn in self.open:
+            if not conn.closed:
+                conn.close()
+
+    def count(self, database: str, kind: str) -> None:
+        per = self.counts.setdefault(database, {})
+        per[kind] = per.get(kind, 0) + 1
+
+    def log(self, database: str, target: str, kind: str, sql: str) -> None:
+        self.statements.append({"ts": loadgate.iso(self.wall()), "database": database, "target": target,
+                                "kind": kind, "sql_head": " ".join(sql.split())[:SQL_HEAD]})
+
+    def admit(self, database: str, sql: str) -> Statement:
+        """Classify `sql` on `database`; raise before execution if it is not allowed, else log or count it."""
+        st = classify(sql)
+        low = sql.lower()
+        if any(f in low for f in FORBIDDEN_CALLS):
+            raise GuardError(f"the harness never calls {' or '.join(FORBIDDEN_CALLS)}")
+        if st.kind in READ_KINDS and st.kind != "SHOW":
+            return st
+        if st.kind == "SET":
+            if not setting_allowed(st.setting, st.value):
+                raise GuardError(f"SET {st.setting} = {st.value} is outside the allowed settings")
+            self.count(database, f"SET {st.setting}")
+            return st
+        if st.kind in TRANSACTION_KINDS:
+            self.count(database, "TRANSACTION")
+            return st
+        if st.kind == "SHOW":
+            self.log(database, database, st.kind, sql)
+            return st
+        if st.kind == "EXPLAIN":
+            inner = classify(explained(sql))
+            if inner.kind != "SELECT":
+                raise GuardError(f"EXPLAIN of a {inner.kind} statement")
+            self.log(database, database, st.kind, sql)
+            return st
+        if st.kind == "ALTER" and _first_word(_strip_sql(sql)[5:].lstrip()) == "SYSTEM":
+            raise GuardError("ALTER SYSTEM is never issued")
+        target = st.target_db or database
+        if not is_scratch(target):
+            raise ProtectedTarget(f"{st.kind} on {target!r} refused: only databases matching {SCRATCH_PATTERN} may "
+                                  "change")
+        self.log(database, target, st.kind, sql)
+        return st
+
+
+class GuardedCursor:
+    def __init__(self, raw, conn: "GuardedConnection"):
+        self._raw, self._conn = raw, conn
+
+    def execute(self, query, params=None, **kwargs):
+        self._conn.guard.admit(self._conn.database, sql_text(query, self._conn.raw))
+        self._raw.execute(query, params, **kwargs)
+        return self
+
+    def executemany(self, query, params_seq, **kwargs):
+        self._conn.guard.admit(self._conn.database, sql_text(query, self._conn.raw))
+        self._raw.executemany(query, params_seq, **kwargs)
+        return self
+
+    def copy(self, statement, params=None, **kwargs):
+        self._conn.guard.admit(self._conn.database, sql_text(statement, self._conn.raw))
+        return self._raw.copy(statement, params, **kwargs)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._raw.close()
+
+    def __iter__(self):
+        return iter(self._raw)
+
+    def __getattr__(self, name: str):
+        return getattr(self._raw, name)
+
+
+class GuardedConnection:
+    """Every Q1 statement goes through here: classified by its first keyword, refused before execution if it
+    changes a database not matching `^raas_q1_`, and logged. The database is the one the server reports."""
+
+    def __init__(self, raw, name: str, guard: Guard):
+        self.raw, self.guard = raw, guard
+        info = getattr(raw, "info", None)
+        self.database = getattr(info, "dbname", None) or name
+
+    def execute(self, query, params=None, **kwargs):
+        self.guard.admit(self.database, sql_text(query, self.raw))
+        return self.raw.execute(query, params, **kwargs)
+
+    def cursor(self, *args, **kwargs) -> GuardedCursor:
+        return GuardedCursor(self.raw.cursor(*args, **kwargs), self)
+
+    def transaction(self, *args, **kwargs):
+        self.guard.count(self.database, "TRANSACTION")
+        return self.raw.transaction(*args, **kwargs)
+
+    @property
+    def closed(self) -> bool:
+        return bool(getattr(self.raw, "closed", False))
+
+    def close(self) -> None:
+        self.raw.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __getattr__(self, name: str):
+        return getattr(self.raw, name)
+
+
+def statement_log_violations(statements: list[dict], counts: dict | None) -> list[str]:
+    """`verify`'s statement-log check: no change to a database outside `^raas_q1_`, no SET outside the allowed."""
+    out = []
+    for s in statements or []:
+        if s.get("kind") not in ("EXPLAIN", "SHOW") and not is_scratch(s.get("target")):
+            out.append(f"{s.get('kind')} on {s.get('target')!r} at {s.get('ts')}: {s.get('sql_head')}")
+    for database, per in (counts or {}).items():
+        for key in per:
+            name = key[len("SET "):] if key.startswith("SET ") else None
+            if key != "TRANSACTION" and (name is None or (name not in ALLOWED_SETTINGS and name not in SHIPPED_SETTINGS)):
+                out.append(f"{key} counted on {database!r}")
+    return out
+
+
+def guarded_migrate(url: str, guard: Guard) -> list[str]:
+    """`db.migrate(url)` on a scratch database only; the applied versions go into the statement log."""
+    name = url_database(url)
+    if not is_scratch(name):
+        raise ProtectedTarget(f"migrate on {name!r} refused: only databases matching {SCRATCH_PATTERN} may change")
+    applied = db.migrate(url)
+    for version in applied:
+        guard.log(name, name, "MIGRATE", f"apply app/migrations/{version}.sql")
+    return applied
+
+
+def scratch_name(ctx: Ctx, copy: str, scale: str) -> str:
+    return f"{ctx.scratch_prefix}{copy}_{scale}"
+
+
+def budget_for(ctx: Ctx, ev: "Evidence") -> loadgate.Budget:
+    """The 24 h gate-wait budget, persisted into the evidence after every wait."""
+    def persist(b: loadgate.Budget) -> None:
+        ev.data["gate_budget"] = b.to_dict()
+        ev.save()
+    return loadgate.Budget.from_dict(ev.data.get("gate_budget"), ctx.th.total_wait_budget_s, persist=persist)
+
+
+def ungated_wait(ctx: Ctx, budget: loadgate.Budget, what: str) -> dict:
+    """L's ungated wait: wait (budget-counted) while `q2-heavy` or `q7-heavy` is live or an E2 process runs,
+    without taking `q1-window`. Still waiting once the budget is spent stops for a (pre-made) ruling."""
+    try:
+        return loadgate.wait_for_lanes(ctx.th, budget, ctx.lock_dir, ctx.clocks, ctx.kill, ctx.busy_fn())
+    except loadgate.GateBudgetExhausted as exc:
+        raise Stop("lane_lock_after_budget", f"{what}: {exc}") from None
+
+
+def template_holders(admin: GuardedConnection, template: str) -> list[dict]:
+    rows = admin.execute(HOLDERS_SQL, (template,)).fetchall()
+    keys = ("pid", "application_name", "client_addr", "usename", "backend_start", "state")
+    return [dict(zip(keys, r)) for r in rows]
+
+
+def make_copy(ctx: Ctx, guard: Guard, ev: "Evidence", budget: loadgate.Budget, template: str, name: str,
+              record: dict) -> dict:
+    """`CREATE DATABASE <name> TEMPLATE <template>` once no other session is on the template.
+
+    Closes the harness's own connections to the template, waits (L, ungated), then polls `pg_stat_activity`
+    every `template_poll_s` for up to `template_max_wait_s` (budget-counted), recording every holder in
+    `record["template_wait"]`, and stops with `template_busy` if they never leave. Never terminates or cancels a
+    backend. An existing scratch database of the same name (an interrupted copy) is dropped first.
+    """
+    if not is_scratch(name):
+        raise ProtectedTarget(f"copy target {name!r} does not match {SCRATCH_PATTERN}")
+    guard.close_on(template)
+    guard.close_on(name)
+    wait = record.setdefault("template_wait", {"template": template, "polls": 0, "waited_s": 0.0, "holders": [],
+                                               "lane_wait": None, "result": None})
+    wait["lane_wait"] = ungated_wait(ctx, budget, f"copy {name}")
+    clocks = ctx.clocks
+    admin = guard.admin()
+    try:
+        if admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            admin.execute(f'DROP DATABASE "{name}"')
+        t0 = clocks.mono()
+        while True:
+            holders = template_holders(admin, template)
+            wait["polls"] += 1
+            seen = {h["pid"] for h in wait["holders"]}
+            wait["holders"] += [{**h, "seen_at": loadgate.iso(clocks.wall())} for h in holders if h["pid"] not in seen]
+            if not holders:
+                try:
+                    admin.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
+                except Exception as exc:  # a session reached the template between the poll and the CREATE
+                    if "being accessed by other users" not in str(exc):
+                        raise
+                else:
+                    wait["result"] = "created"
+                    wait["waited_s"] = round(clocks.mono() - t0, 1)
+                    return wait
+            elapsed = clocks.mono() - t0
+            wait["waited_s"] = round(elapsed, 1)
+            if elapsed >= ctx.template_max_wait_s:
+                wait["result"] = "template_busy"
+                ev.save()
+                raise Stop("template_busy", f"{template} still has {len(holders)} other session(s) after "
+                                            f"{elapsed:.0f} s; holders recorded for {name}")
+            before = clocks.mono()
+            clocks.sleep(min(ctx.template_poll_s, ctx.template_max_wait_s - elapsed))
+            budget.add(clocks.mono() - before, clocks.wall)
+    finally:
+        admin.close()
+
+
+def delete_chunks(guard: Guard, database: str, chunk_ids: list[str]) -> int:
+    """D and C: delete the chunks from the scratch copy (`VACUUM ANALYZE` follows)."""
+    with guard.connect(database, vector=False) as conn:
+        cur = conn.execute("DELETE FROM chunks WHERE chunk_id = ANY(%s)", (list(chunk_ids),))
+        return int(getattr(cur, "rowcount", 0) or 0)
+
+
+def vacuum_analyze(guard: Guard, database: str) -> None:
+    with guard.connect(database, vector=False) as conn:
+        conn.execute("VACUUM ANALYZE chunks")
+
+
+def maintenance_workers(conn) -> int:
+    return int(conn.execute("SHOW max_parallel_maintenance_workers").fetchone()[0])
+
+
+def index_mb(conn) -> float | None:
+    row = conn.execute("SELECT pg_relation_size('chunks_embedding'::regclass)").fetchone()
+    return round(int(row[0]) / 1048576.0, 1) if row and row[0] is not None else None
+
+
+def _rebuild(conn, m: int, efc: int, clock=time.perf_counter) -> dict:
+    notices: list[str] = []
+    handler = getattr(conn.raw, "add_notice_handler", None)
+    if handler is not None:
+        handler(lambda diag: notices.append(str(getattr(diag, "message_primary", diag))))
+    t0 = clock()
+    conn.execute("DROP INDEX chunks_embedding")
+    conn.execute(INDEX_SQL.format(m=int(m), efc=int(efc)))
+    return {"seconds": round(clock() - t0, 2), "notices": notices}
+
+
+def window_entry(ctx: Ctx, ev: "Evidence", *, wid: str, kind: str, subject_key: str, subject: str, scale: str,
+                 attempt: dict) -> dict:
+    """One `windows[]` entry from a `run_gated` attempt (a gate timeout has no samples)."""
+    w = attempt.get("window") or {}
+    entry = {"id": wid, "kind": kind, subject_key: subject, "scale": scale, "attempt": attempt["attempt"],
+             "prereg_sha256": ev.data.get("prereg_sha256"), "started_at": w.get("started_at"),
+             "finished_at": w.get("finished_at"), "gate": w.get("gate"), "lane_waits": w.get("lane_waits"),
+             "backoffs": w.get("backoffs"), "load_samples": w.get("load_samples"),
+             "load_max_1m": w.get("load_max_1m"), "load_mean_1m": w.get("load_mean_1m"),
+             "limit_1m": w.get("limit_1m"), "foreign_cpu_max": w.get("foreign_cpu_max"),
+             "foreign_cpu_mean": w.get("foreign_cpu_mean"), "slept_s": w.get("slept_s"),
+             "generic_plans": None, "vector_generic_plans": None, "relfilenode_start": None,
+             "relfilenode_end": None, "valid": bool(attempt.get("valid")),
+             "invalid_reason": attempt.get("invalid_reason")}
+    ev.data.setdefault("windows", []).append(entry)
+    return entry
+
+
+def build_index(ctx: Ctx, guard: Guard, ev: "Evidence", budget: loadgate.Budget, database: str, *, scale: str,
+                setting: str, m: int, efc: int, gated: bool) -> dict:
+    """`DROP INDEX chunks_embedding`, then a bulk `CREATE INDEX` with 001's opclass `WITH (m, ef_construction)`.
+
+    Gated builds (S0R, S2) run inside `gated_slot` (kind `build`, workers from the server) and record
+    `timing_status` valid or unconfirmed; if no attempt built the index (gate budget or timeouts), it is built
+    once ungated with `seconds: null`, so the cell still has its index. Ungated builds (D, C) wait on the other
+    lanes only and record informational `seconds` with `timing_status: "ungated"`.
+    """
+    if not is_scratch(database):
+        raise ProtectedTarget(f"build on {database!r} refused: only databases matching {SCRATCH_PATTERN} may change")
+    rec = ev.data.setdefault("builds", {}).setdefault(database, {})
+    rec.update({"scale": scale, "setting": setting, "m": int(m), "ef_construction": int(efc), "method": "bulk",
+                "seconds": None, "index_mb": None, "notices": [], "timing_status": None, "window_ids": []})
+    if not gated:
+        rec["lane_wait"] = ungated_wait(ctx, budget, f"build {database}")
+        with guard.connect(database, vector=False) as conn:
+            out = _rebuild(conn, m, efc)
+            rec.update(seconds=out["seconds"], notices=out["notices"], index_mb=index_mb(conn),
+                       timing_status="ungated")
+        ev.save()
+        return rec
+    with guard.connect(database, vector=False) as conn:
+        workers = maintenance_workers(conn)
+    rec["workers"] = workers
+
+    def prepare(_n):
+        return guard.connect(database, vector=False)
+
+    def body(_slot, conn):
+        return _rebuild(conn, m, efc)
+
+    def cleanup(conn):
+        if conn is not None and not conn.closed:
+            conn.close()
+
+    out = loadgate.run_gated(body, ctx.th, "build", budget, id=f"build-{database}", workers=workers,
+                             prepare=prepare, cleanup=cleanup, loadavg=ctx.loadavg, foreign=ctx.foreign,
+                             clocks=ctx.clocks, busy=ctx.busy_fn(), d=ctx.lock_dir, kill=ctx.kill)
+    built = None
+    for a in out["attempts"]:
+        wid = f"w-{scale}-build-{setting}-{a['attempt']}"
+        window_entry(ctx, ev, wid=wid, kind="build", subject_key="build", subject=database, scale=scale, attempt=a)
+        rec["window_ids"].append(wid)
+        if a.get("result"):
+            built = a["result"]
+            rec["notices"] = built["notices"]
+    if out["status"] == "valid":
+        rec.update(seconds=built["seconds"], timing_status="valid")
+    else:
+        rec.update(timing_status="unconfirmed", unconfirmed_reason=out["reason"])
+        if out["reason"] == "gate_budget":
+            budget.mark_unconfirmed(f"build {database}")
+        if built is None:
+            rec["lane_wait"] = ungated_wait(ctx, budget, f"build {database}")
+            with guard.connect(database, vector=False) as conn:
+                rec["notices"] = _rebuild(conn, m, efc)["notices"]
+            rec["built_ungated_after"] = out["reason"]
+    with guard.connect(database, vector=False) as conn:
+        rec["index_mb"] = index_mb(conn)
+    ev.save()
+    return rec
+
+
+def cmd_cleanup(ctx: Ctx, args) -> int:
+    """Drop the scratch databases (`^raas_q1_`), only when asked with `--yes`."""
+    if not getattr(args, "yes", False):
+        raise Refused("refused: cleanup drops every database matching "
+                      f"^{ctx.scratch_prefix}; rerun with --yes to confirm")
+    with single_process(ctx):
+        guard = Guard(raw_connect=ctx.raw_connect)
+        with guard.admin() as admin:
+            names = [r[0] for r in admin.execute("SELECT datname FROM pg_database WHERE starts_with(datname, %s) "
+                                                 "ORDER BY datname", (ctx.scratch_prefix,)).fetchall()]
+            for name in names:
+                admin.execute(f'DROP DATABASE "{name}"')
+                ctx.say(f"cleanup: dropped {name}")
+        if not names:
+            ctx.say("cleanup: nothing to drop")
+    return 0
+
+
 # --- CLI ----------------------------------------------------------------------------------------------
 def run_measuring(ctx: Ctx, cmd: str, fn) -> int:
     reason = refusal(ctx)
@@ -1089,7 +1606,7 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-COMMANDS: dict[str, Any] = {}
+COMMANDS: dict[str, Any] = {"cleanup": cmd_cleanup}
 
 
 def command(name: str):

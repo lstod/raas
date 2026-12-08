@@ -80,6 +80,10 @@ class FakeClock:
         self.m += s
         self.w += s
 
+    def jump(self, s: float) -> None:
+        """A host sleep: the calendar moves, the monotonic clock doesn't."""
+        self.w += s
+
     def clocks(self) -> loadgate.Clocks:
         return loadgate.Clocks(self.mono, self.wall, self.sleep)
 
@@ -880,6 +884,306 @@ def test_no_bare_recall_key():
     out = attrib.score_pass([_q("q1", "u1", ["A"])], [_rec(["A#1"])], truth)
     assert attrib.bare_recall_keys(out) == []
     assert attrib.bare_recall_keys({"m": {"recall": 1}, "l": [{"recall": 0}]}) == [".m.recall", ".l[0].recall"]
+
+
+# --- AC-11, AC-13, AC-14: guard, statement log, copies and builds -------------------------------------
+class SpyConn(RecordingConn):
+    """A recording connection that reports `dbname` as the server would; `on_execute(sql)` runs first."""
+
+    def __init__(self, dbname, rows=None, on_execute=None):
+        super().__init__(rows)
+        from types import SimpleNamespace
+        self.info = SimpleNamespace(dbname=dbname)
+        self.closed = False
+        self._on_execute = on_execute
+
+    def execute(self, sql, params=None, **kw):
+        if self._on_execute is not None:
+            self._on_execute(sql)
+        return super().execute(sql, params, **kw)
+
+    def add_notice_handler(self, fn):
+        self._notice = fn
+
+    def close(self):
+        self.closed = True
+
+
+def spy_guard(spy, ev=None):
+    return attrib.Guard(ev, raw_connect=lambda url, autocommit, vector: spy)
+
+
+CHANGES = tuple(attrib.GUARDED_KINDS)
+
+
+def changed(spy) -> list[str]:
+    return [s for s in spy.sql if attrib.classify(s).kind in CHANGES]
+
+
+def quiet_ctx(tmp_path, fake=None, **kw) -> attrib.Ctx:
+    fake = fake or FakeClock()
+    return attrib.Ctx(root=tmp_path, evidence_rel="ev.json", run_lock_path=tmp_path / "run.lock",
+                      lists_dir=tmp_path / "lists", th=FAST, loadavg=lambda: QUIET, foreign=no_foreign,
+                      clocks=fake.clocks(), busy=lambda: [], **kw)
+
+
+@pytest.mark.parametrize("protected", ["raas", "raas_10x"])
+def test_guard_refuses_protected_targets(tmp_path, monkeypatch, protected):
+    spy = SpyConn(protected, rows={"pg_database": [(protected,)], "SHOW": [("2",)]})
+    ctx = quiet_ctx(tmp_path, raw_connect=lambda url, autocommit, vector: spy)
+    ev = attrib.Evidence(tmp_path / "ev.json", {})
+    budget = loadgate.Budget()
+    guard = spy_guard(spy, ev)
+    migrated = []
+    monkeypatch.setattr(attrib.db, "migrate", lambda url=None: migrated.append(url) or [])
+    calls = [
+        # named directly, then through a URL that the server reports as the protected database
+        lambda: attrib.build_index(ctx, guard, ev, budget, protected, scale="1x", setting="S2", m=32, efc=200,
+                                   gated=False),
+        lambda: attrib.build_index(ctx, guard, ev, budget, "raas_q1_t_q1_x", scale="1x", setting="S2", m=32,
+                                   efc=200, gated=False),
+        lambda: attrib.build_index(ctx, guard, ev, budget, "raas_q1_t_q1_x", scale="1x", setting="S0R", m=16,
+                                   efc=64, gated=True),
+        lambda: attrib.delete_chunks(guard, "raas_q1_t_q1_x", ["a#0"]),
+        lambda: attrib.vacuum_analyze(guard, "raas_q1_t_q1_x"),
+        lambda: attrib.make_copy(ctx, guard, ev, budget, "raas_test_app_q1", protected, {}),
+        lambda: attrib.guarded_migrate(attrib.url_for(protected), guard),
+    ]
+    for call in calls:
+        with pytest.raises(attrib.ProtectedTarget):
+            call()
+    ctx.scratch_prefix = "raas"  # even a cleanup told to drop everything named raas* is refused by the guard
+    with pytest.raises(attrib.ProtectedTarget):
+        attrib.cmd_cleanup(ctx, type("A", (), {"yes": True})())
+    assert changed(spy) == [] and migrated == []
+    assert attrib.statement_log_violations(ev.data["statements"], ev.data["statement_counts"]) == []
+
+
+def test_guard_allows_select_explain_select_and_three_sets():
+    spy = SpyConn("raas")
+    guard = spy_guard(spy)
+    conn = guard.connect("raas")
+    allowed = [
+        "SELECT 1",
+        "  -- a comment\nSELECT chunk_id FROM chunks LIMIT 1",
+        "WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+        "WITH x AS (SELECT 'delete me' AS a) SELECT a FROM x",
+        "EXPLAIN (FORMAT JSON) SELECT chunk_id FROM chunks ORDER BY embedding <=> '[1]'::vector LIMIT 40",
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) WITH c AS (SELECT 1) SELECT * FROM c",
+        "SET plan_cache_mode = force_custom_plan",
+        "SET LOCAL enable_indexscan = off",
+        "SET LOCAL hnsw.ef_search = 400",
+        "SET LOCAL hnsw.iterative_scan = relaxed_order",  # the shipped SET LOCAL, unchanged
+        "SHOW max_parallel_maintenance_workers",
+    ]
+    for sql in allowed:
+        conn.execute(sql)
+    with conn.transaction():
+        attrib.vector_settings_for(attrib.parse_cell("X.hybrid"))(conn, 40)
+    refused = [
+        "EXPLAIN ANALYZE DELETE FROM chunks",
+        "EXPLAIN (ANALYZE) UPDATE chunks SET superseded = true",
+        "WITH d AS (DELETE FROM chunks RETURNING 1) SELECT * FROM d",
+        "SET work_mem = '1GB'",
+        "SET LOCAL hnsw.max_scan_tuples = 100",
+        "SET jit = off",
+        "SET maintenance_work_mem TO '4GB'",
+        "SET max_parallel_maintenance_workers = 4",
+        "SET enable_indexscan = on",
+        "SET LOCAL hnsw.ef_search = 'abc'",
+        "SET LOCAL hnsw.iterative_scan = strict_order",
+        "ALTER SYSTEM SET jit = off",
+        "SELECT pg_terminate_backend(42)",
+        "SELECT pg_cancel_backend(42)",
+        "VACUUM ANALYZE chunks",
+        "ANALYZE chunks",
+        "REINDEX INDEX chunks_embedding",
+        "DROP INDEX chunks_embedding",
+        "CREATE DATABASE \"raas_copy\" TEMPLATE \"raas\"",
+        "DROP DATABASE IF EXISTS raas_10x",
+        "TRUNCATE chunks",
+        "INSERT INTO chunks VALUES (1)",
+    ]
+    n = len(spy.sql)
+    for sql in refused:
+        with pytest.raises(attrib.GuardError):
+            conn.execute(sql)
+    assert len(spy.sql) == n, "a refused statement reached the connection"
+    counts = guard.counts["raas"]
+    assert counts["SET plan_cache_mode"] == 2 and counts["SET enable_indexscan"] == 2
+    assert counts["SET hnsw.ef_search"] == 2 and counts["SET hnsw.iterative_scan"] == 2
+    assert counts["TRANSACTION"] == 1
+    assert [s["kind"] for s in guard.statements] == ["EXPLAIN", "EXPLAIN", "SHOW"]
+    assert all(s["database"] == "raas" and s["target"] == "raas" for s in guard.statements)
+
+
+def test_no_implicit_db_url():
+    import ast
+
+    tree = ast.parse((ROOT / "scripts/attrib_10x.py").read_text())
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    def enclosing_function(node):
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return node.name
+        return None
+
+    seen = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        owner = node.func.value.id if isinstance(node.func.value, ast.Name) else None
+        name = (owner, node.func.attr)
+        if name in (("db", "connect"), ("db", "migrate"), ("psycopg", "connect")):
+            seen.append(name)
+            has_url = bool(node.args) or any(k.arg in ("url", "conninfo") for k in node.keywords)
+            assert has_url, f"line {node.lineno}: {owner}.{node.func.attr}() without an explicit URL"
+            arg = node.args[0] if node.args else None
+            assert not (isinstance(arg, ast.Constant) and arg.value is None), f"line {node.lineno}: URL None"
+        if name == ("config", "database_url"):
+            assert enclosing_function(node) == "url_for", f"line {node.lineno}: config.database_url() outside url_for"
+    assert ("db", "connect") in seen and ("db", "migrate") in seen
+
+
+def test_statement_log_flags_protected_target():
+    admin = SpyConn("postgres")
+    scratch = SpyConn("raas_q1_t_q1_new")
+    guard = attrib.Guard(raw_connect=lambda url, autocommit, vector: admin if url.endswith("/postgres") else scratch)
+    guard.admin().execute('CREATE DATABASE "raas_q1_t_q1_new" TEMPLATE "raas"')
+    conn = guard.connect("raas_q1_t_q1_new")
+    conn.execute("DELETE FROM chunks WHERE chunk_id = ANY(%s)", (["a#0"],))
+    conn.execute("VACUUM ANALYZE chunks")
+    conn.execute("SET plan_cache_mode = force_custom_plan")
+    log = guard.statements
+    assert [(s["database"], s["target"], s["kind"]) for s in log] == [
+        ("postgres", "raas_q1_t_q1_new", "CREATE"), ("raas_q1_t_q1_new", "raas_q1_t_q1_new", "DELETE"),
+        ("raas_q1_t_q1_new", "raas_q1_t_q1_new", "VACUUM")]
+    assert set(log[0]) == {"ts", "database", "target", "kind", "sql_head"}
+    assert log[0]["sql_head"].startswith("CREATE DATABASE")
+    assert attrib.statement_log_violations(log, guard.counts) == []
+    bad = log + [{"ts": "t", "database": "raas", "target": "raas", "kind": "VACUUM", "sql_head": "VACUUM chunks"},
+                 {"ts": "t", "database": "postgres", "target": "raas_10x", "kind": "DROP", "sql_head": "DROP ..."},
+                 {"ts": "t", "database": "raas", "target": "raas", "kind": "MIGRATE", "sql_head": "apply 003"}]
+    flagged = attrib.statement_log_violations(bad, {**guard.counts, "raas": {"SET work_mem": 1}})
+    assert len(flagged) == 4 and "SET work_mem" in flagged[-1]
+    assert attrib.statement_log_violations(log, {"raas": {"SET hnsw.ef_search": 3, "TRANSACTION": 9}}) == []
+
+
+def test_template_wait_then_busy(tmp_path):
+    fake = FakeClock()
+    holder = (4242, "psql", "10.0.0.2", "someone", "2026-12-07 10:00:00+00", "idle")
+    spy = SpyConn("postgres", rows={"pg_stat_activity": [holder]})
+    ctx = quiet_ctx(tmp_path, fake)
+    ev = attrib.Evidence(tmp_path / "ev.json", {})
+    budget = loadgate.Budget()
+    guard = spy_guard(spy, ev)
+    record: dict = {}
+    with pytest.raises(attrib.Stop) as stop:
+        attrib.make_copy(ctx, guard, ev, budget, "raas_test_tpl", "raas_q1_t_q1_copy", record)
+    assert stop.value.reason == "template_busy"
+    wait = record["template_wait"]
+    assert wait["result"] == "template_busy" and wait["polls"] == 7200 // 30 + 1
+    assert fake.m == 7200 and budget.waited_s == 7200
+    assert [h["pid"] for h in wait["holders"]] == [4242]
+    assert set(wait["holders"][0]) >= {"pid", "application_name", "client_addr", "usename", "backend_start", "state"}
+    assert not any("CREATE DATABASE" in s for s in spy.sql)
+    assert not any(k in s for s in spy.sql for k in attrib.FORBIDDEN_CALLS)
+    assert json.loads((tmp_path / "ev.json").read_text())  # saved before stopping
+
+    # the holder leaves after three polls: the copy is made
+    polls = {"n": 0}
+
+    def rows_after(sql):
+        if "pg_stat_activity" in sql:
+            polls["n"] += 1
+            spy2._rows = {"pg_stat_activity": [holder] if polls["n"] < 4 else []}
+    spy2 = SpyConn("postgres", rows={"pg_stat_activity": [holder]}, on_execute=rows_after)
+    record = {}
+    out = attrib.make_copy(ctx, spy_guard(spy2, ev), ev, budget, "raas_test_tpl", "raas_q1_t_q1_copy", record)
+    assert out["result"] == "created" and out["polls"] == 4 and out["waited_s"] == 90
+    assert spy2.sql[-1] == 'CREATE DATABASE "raas_q1_t_q1_copy" TEMPLATE "raas_test_tpl"'
+    assert not any(k in s for s in spy2.sql for k in attrib.FORBIDDEN_CALLS)
+
+
+def test_build_timing_status(tmp_path):
+    def build_spy(fake=None):
+        def on_execute(sql):
+            if fake is not None and sql.startswith("CREATE INDEX"):
+                fake.jump(5)  # the host slept during the build: the window is invalid
+        return SpyConn("raas_q1_t_q1_b", rows={"SHOW": [("2",)], "pg_relation_size": [(3 * 1048576,)]},
+                       on_execute=on_execute)
+
+    def run(spy, fake, gated, budget=None):
+        ctx = quiet_ctx(tmp_path, fake)
+        ev = attrib.Evidence(tmp_path / "ev.json", {"prereg_sha256": "p"})
+        rec = attrib.build_index(ctx, spy_guard(spy, ev), ev, budget or loadgate.Budget(), "raas_q1_t_q1_b",
+                                 scale="1x", setting="S2", m=32, efc=200, gated=gated)
+        return rec, ev
+
+    spy = build_spy()
+    rec, ev = run(spy, FakeClock(), gated=True)
+    assert rec["timing_status"] == "valid" and rec["seconds"] is not None and rec["workers"] == 2
+    assert rec["index_mb"] == 3.0 and rec["method"] == "bulk" and (rec["m"], rec["ef_construction"]) == (32, 200)
+    (w,) = ev.data["windows"]
+    assert w["id"] == rec["window_ids"][0] and w["kind"] == "build" and w["limit_1m"] == 6.0 and w["valid"]
+    assert w["prereg_sha256"] == "p" and w["load_samples"]
+    assert "WITH (m = 32, ef_construction = 200)" in [s for s in spy.sql if s.startswith("CREATE INDEX")][0]
+    assert spy.sql.index("DROP INDEX chunks_embedding") < next(
+        i for i, s in enumerate(spy.sql) if s.startswith("CREATE INDEX"))
+
+    fake = FakeClock()
+    spy = build_spy(fake)
+    rec, ev = run(spy, fake, gated=True)
+    assert rec["timing_status"] == "unconfirmed" and rec["unconfirmed_reason"] == "attempts"
+    assert rec["seconds"] is None and len(rec["window_ids"]) == 5
+    assert [w["invalid_reason"] for w in ev.data["windows"]] == ["slept"] * 5
+    assert sum(s.startswith("CREATE INDEX") for s in spy.sql) == 5
+
+    spy = build_spy()
+    budget = loadgate.Budget(budget_s=0)
+    rec, ev = run(spy, FakeClock(), gated=True, budget=budget)
+    assert (rec["timing_status"], rec["unconfirmed_reason"], rec["built_ungated_after"]) == (
+        "unconfirmed", "gate_budget", "gate_budget")
+    assert rec["seconds"] is None and rec["window_ids"] == [] and budget.unconfirmed_by_budget == [
+        "build raas_q1_t_q1_b"]
+    assert sum(s.startswith("CREATE INDEX") for s in spy.sql) == 1, "the index is still built for the cell"
+
+    spy = build_spy()
+    rec, ev = run(spy, FakeClock(), gated=False)
+    assert rec["timing_status"] == "ungated" and rec["seconds"] is not None and rec["window_ids"] == []
+    assert "windows" not in ev.data
+    assert not (tmp_path / "locks" / loadgate.WINDOW_LOCK).exists()
+
+
+def test_cleanup_drops_only_q1_scratch(tmp_path, db_url):
+    prefix = "raas_q1_t_q1_cleanup_"
+    keep = "rq1_t_q1_cleanup_keep"
+    names = [prefix + "a", prefix + "b"]
+    admin_url = attrib.db.with_database(db_url, "postgres")
+
+    def existing():
+        with psycopg.connect(admin_url, autocommit=True) as c:
+            return {r[0] for r in c.execute("SELECT datname FROM pg_database WHERE datname = ANY(%s)",
+                                            (names + [keep],)).fetchall()}
+    with psycopg.connect(admin_url, autocommit=True) as c:
+        for name in names + [keep]:
+            c.execute(f'DROP DATABASE IF EXISTS "{name}"')
+            c.execute(f'CREATE DATABASE "{name}"')
+    try:
+        ctx = attrib.Ctx(root=tmp_path, run_lock_path=tmp_path / "run.lock", scratch_prefix=prefix)
+        assert attrib.main(["cleanup"], ctx) == 2
+        assert existing() == set(names + [keep])
+        assert attrib.main(["cleanup", "--yes"], ctx) == 0
+        assert existing() == {keep}
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as c:
+            for name in names + [keep]:
+                c.execute(f'DROP DATABASE IF EXISTS "{name}"')
 
 
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):
