@@ -1556,6 +1556,19 @@ def test_npz_check_rejects_missing_hash(app_index, tmp_path):
         assert not attrib.npz_check(conn, tmp_path / "absent.npz")["passed"]
 
 
+def test_npz_check_records_checkout_relative_path(app_index, tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    (checkout / ".cache").mkdir(parents=True)
+    real = _db_npz(app_index.url, tmp_path / "export.npz")
+    (checkout / ".cache" / "embeddings.npz").symlink_to(real)
+    monkeypatch.setattr(attrib, "ROOT", checkout)
+    with attrib.Guard().connect(attrib.url_database(app_index.url)) as conn:
+        rec = attrib.npz_check(conn, checkout / ".cache" / "embeddings.npz")
+    assert rec["passed"] and rec["path"] == ".cache/embeddings.npz", "relative, symlink not followed"
+    assert attrib.display_path(real) == str(real), "a path outside the checkout is kept as given"
+    assert attrib.display_path(attrib.Ctx().npz["1x"]) == ".cache/embeddings.npz"
+
+
 def test_displacement_fields():
     import numpy as np
 

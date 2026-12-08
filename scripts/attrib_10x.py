@@ -200,6 +200,16 @@ def sha256_file(path: str | Path) -> str:
     return h.hexdigest()
 
 
+def display_path(path: str | Path) -> str:
+    """`path` relative to the checkout when it lies inside it (symlinks not followed), so the committed evidence
+    never carries an absolute home path; any other path as given."""
+    p = Path(path).absolute()
+    try:
+        return p.relative_to(Path(ROOT).absolute()).as_posix()
+    except ValueError:
+        return str(path)
+
+
 class Refused(SystemExit):
     """Exit 2: a refusal check failed (named in the message) or another Q1 process is running."""
 
@@ -1973,7 +1983,7 @@ def npz_check(conn, path: str | Path, n: int = NPZ_CHECK_N, tol: float = NPZ_CHE
 
     from indexer.run import recorded_embedder
 
-    out = {"path": str(path), "passed": False, "reason": None, "npz_sha256": None, "n_chunks": None,
+    out = {"path": display_path(path), "passed": False, "reason": None, "npz_sha256": None, "n_chunks": None,
            "missing_hashes": None, "file_embedder": None, "index_embedder": None, "n_checked": 0,
            "max_abs_diff": None}
     if not Path(path).exists():
