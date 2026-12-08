@@ -211,6 +211,7 @@ def evaluate_scale(url: str, source: Path, questions: list[dict]) -> dict:
     return {
         "database": url.rsplit("/", 1)[-1].split("?", 1)[0],
         "source_dir": str(source),
+        "second_hop": res["second_hop"],
         "documents": int(documents),
         "chunks": int(chunks),
         "n_questions": res["n_questions"],
