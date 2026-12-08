@@ -48,7 +48,7 @@
           "6. answered, every fact shown -> citation_stripped_or_truncated if stop_reason is max_tokens; else partial_answer if the answer holds an alternate of at least one but not every fact set; else undetermined (wrong_or_unsupported_value)"
         ]
       },
-      "git_sha": "240d0962cce30cb92b03b9268c8b1359106e3ef5",
+      "git_sha": "cd63ffff636ee9567e33fe577015746d7c6ea2af",
       "inputs": {
         "ranks_by_run": {
           "q2ab-control-b1": {
@@ -80,7 +80,7 @@
           {
             "config_hash": "3f1b03129343efee",
             "database": "raas_q2ab",
-            "dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off/runs/eval-q2ab-control-b1",
+            "dir": "q2-ab-off/runs/eval-q2ab-control-b1",
             "git_sha": "2bb849d402fd79f631ddd06b6869d4db184bb27f",
             "has_calls": true,
             "platform": "darwin",
@@ -91,7 +91,7 @@
           {
             "config_hash": "3f1b03129343efee",
             "database": "raas_q2ab",
-            "dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off/runs/eval-q2ab-control-b2",
+            "dir": "q2-ab-off/runs/eval-q2ab-control-b2",
             "git_sha": "2bb849d402fd79f631ddd06b6869d4db184bb27f",
             "has_calls": true,
             "platform": "darwin",
@@ -102,7 +102,7 @@
           {
             "config_hash": "3f1b03129343efee",
             "database": "raas_q2ab",
-            "dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off/runs/eval-q2ab-control-b3",
+            "dir": "q2-ab-off/runs/eval-q2ab-control-b3",
             "git_sha": "2bb849d402fd79f631ddd06b6869d4db184bb27f",
             "has_calls": true,
             "platform": "darwin",
@@ -8639,7 +8639,7 @@
           "6. answered, every fact shown -> citation_stripped_or_truncated if stop_reason is max_tokens; else partial_answer if the answer holds an alternate of at least one but not every fact set; else undetermined (wrong_or_unsupported_value)"
         ]
       },
-      "git_sha": "240d0962cce30cb92b03b9268c8b1359106e3ef5",
+      "git_sha": "cd63ffff636ee9567e33fe577015746d7c6ea2af",
       "inputs": {
         "ranks_by_run": {
           "q2ab-treatment-b1": {
@@ -8671,7 +8671,7 @@
           {
             "config_hash": "627ff2dd7596f9e9",
             "database": "raas_q2ab",
-            "dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on/runs/eval-q2ab-treatment-b1",
+            "dir": "q2-ab-on/runs/eval-q2ab-treatment-b1",
             "git_sha": "2ab573224a6c766a2979a09b0eb219a8cf7deabc",
             "has_calls": true,
             "platform": "darwin",
@@ -8682,7 +8682,7 @@
           {
             "config_hash": "627ff2dd7596f9e9",
             "database": "raas_q2ab",
-            "dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on/runs/eval-q2ab-treatment-b2",
+            "dir": "q2-ab-on/runs/eval-q2ab-treatment-b2",
             "git_sha": "2ab573224a6c766a2979a09b0eb219a8cf7deabc",
             "has_calls": true,
             "platform": "darwin",
@@ -8693,7 +8693,7 @@
           {
             "config_hash": "627ff2dd7596f9e9",
             "database": "raas_q2ab",
-            "dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on/runs/eval-q2ab-treatment-b3",
+            "dir": "q2-ab-on/runs/eval-q2ab-treatment-b3",
             "git_sha": "2ab573224a6c766a2979a09b0eb219a8cf7deabc",
             "has_calls": true,
             "platform": "darwin",
@@ -17439,10 +17439,10 @@
     "exit_code": 0,
     "filter_mismatches": 0,
     "leaks": 0,
-    "path": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2/runs/q2ab/leak-20261208T052903099915Z.json",
+    "path": "q2/runs/q2ab/leak-20261208T052903099915Z.json",
     "recheck_failures": 0,
     "seconds": 1062.07,
-    "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on"
+    "worktree": "q2-ab-on"
   },
   "per_category": {
     "hard": {
@@ -18272,7 +18272,7 @@
     "tuning_note": "The extractor rules were drafted after reading the shown chunks of the 90 eval questions, which are also the test set. The rare-term filter keeps rare filler person names, so the second query is not filler-free."
   },
   "preregistration_sha256": "43852ef6607cf509fb8911b64e3d8db0f0c7abc80c54004d0ed713a912103764",
-  "reported_at": "2026-12-08T05:41:22+00:00",
+  "reported_at": "2026-12-08T05:54:25+00:00",
   "reported_metrics": {
     "C": {
       "citation_precision": 0.95696,
@@ -18321,7 +18321,7 @@
       "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
       "raw_citation_validity": 1.0,
       "refusal_accuracy": 0.7,
-      "run_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off/runs/eval-q2ab-control-b1",
+      "run_dir": "q2-ab-off/runs/eval-q2ab-control-b1",
       "run_id": "q2ab-control-b1",
       "second_hop_fired": 0,
       "second_hop_terms_dropped_by_df": 0,
@@ -18329,7 +18329,7 @@
       "string_correct": 0.633333,
       "unfaithful_rows": 0,
       "usd": 0.7012176,
-      "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off",
+      "worktree": "q2-ab-off",
       "wrong_version_rate": 0.0
     },
     {
@@ -18354,7 +18354,7 @@
       "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
       "raw_citation_validity": 1.0,
       "refusal_accuracy": 0.766667,
-      "run_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on/runs/eval-q2ab-treatment-b1",
+      "run_dir": "q2-ab-on/runs/eval-q2ab-treatment-b1",
       "run_id": "q2ab-treatment-b1",
       "second_hop_fired": 10,
       "second_hop_terms_dropped_by_df": 69,
@@ -18362,7 +18362,7 @@
       "string_correct": 0.711111,
       "unfaithful_rows": 0,
       "usd": 0.7018903,
-      "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on",
+      "worktree": "q2-ab-on",
       "wrong_version_rate": 0.0
     },
     {
@@ -18387,7 +18387,7 @@
       "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
       "raw_citation_validity": 1.0,
       "refusal_accuracy": 0.766667,
-      "run_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on/runs/eval-q2ab-treatment-b2",
+      "run_dir": "q2-ab-on/runs/eval-q2ab-treatment-b2",
       "run_id": "q2ab-treatment-b2",
       "second_hop_fired": 10,
       "second_hop_terms_dropped_by_df": 69,
@@ -18395,7 +18395,7 @@
       "string_correct": 0.711111,
       "unfaithful_rows": 1,
       "usd": 0.6910179,
-      "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on",
+      "worktree": "q2-ab-on",
       "wrong_version_rate": 0.0
     },
     {
@@ -18420,7 +18420,7 @@
       "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
       "raw_citation_validity": 1.0,
       "refusal_accuracy": 0.688889,
-      "run_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off/runs/eval-q2ab-control-b2",
+      "run_dir": "q2-ab-off/runs/eval-q2ab-control-b2",
       "run_id": "q2ab-control-b2",
       "second_hop_fired": 0,
       "second_hop_terms_dropped_by_df": 0,
@@ -18428,7 +18428,7 @@
       "string_correct": 0.633333,
       "unfaithful_rows": 0,
       "usd": 0.6983141,
-      "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off",
+      "worktree": "q2-ab-off",
       "wrong_version_rate": 0.0
     },
     {
@@ -18453,7 +18453,7 @@
       "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
       "raw_citation_validity": 1.0,
       "refusal_accuracy": 0.733333,
-      "run_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off/runs/eval-q2ab-control-b3",
+      "run_dir": "q2-ab-off/runs/eval-q2ab-control-b3",
       "run_id": "q2ab-control-b3",
       "second_hop_fired": 0,
       "second_hop_terms_dropped_by_df": 0,
@@ -18461,7 +18461,7 @@
       "string_correct": 0.666667,
       "unfaithful_rows": 1,
       "usd": 0.6900801,
-      "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-off",
+      "worktree": "q2-ab-off",
       "wrong_version_rate": 0.0
     },
     {
@@ -18486,7 +18486,7 @@
       "prereg_sha": "1905e1e883ff1c57376e16d38efd3698b5a9b6d5",
       "raw_citation_validity": 1.0,
       "refusal_accuracy": 0.811111,
-      "run_dir": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on/runs/eval-q2ab-treatment-b3",
+      "run_dir": "q2-ab-on/runs/eval-q2ab-treatment-b3",
       "run_id": "q2ab-treatment-b3",
       "second_hop_fired": 11,
       "second_hop_terms_dropped_by_df": 71,
@@ -18494,7 +18494,7 @@
       "string_correct": 0.744444,
       "unfaithful_rows": 1,
       "usd": 0.6938139,
-      "worktree": "/Users/mikaylastewart/Brain/Liam/raas-wt/q2-ab-on",
+      "worktree": "q2-ab-on",
       "wrong_version_rate": 0.0
     }
   ],
