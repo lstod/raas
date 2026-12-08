@@ -1,0 +1,637 @@
+{
+ "preregistration": {
+  "cells": {
+   "S0.hybrid": {
+    "setting": "S0",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step1"
+   },
+   "S0.vector": {
+    "setting": "S0",
+    "mode": "vector",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step1"
+   },
+   "X.hybrid": {
+    "setting": "X",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "exact",
+    "kind": "timed",
+    "step": "step1"
+   },
+   "S1-200.hybrid": {
+    "setting": "S1-200",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step1"
+   },
+   "S1-400.hybrid": {
+    "setting": "S1-400",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step1"
+   },
+   "S0R.hybrid": {
+    "setting": "S0R",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "grid"
+   },
+   "S2.hybrid": {
+    "setting": "S2",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "grid"
+   },
+   "S3.hybrid": {
+    "setting": "S3",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "grid"
+   },
+   "S4.hybrid": {
+    "setting": "S4",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "grid"
+   },
+   "PF.hybrid": {
+    "setting": "PF",
+    "mode": "hybrid",
+    "acl": "post_filter",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step2"
+   },
+   "D.hybrid": {
+    "setting": "D",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step2"
+   },
+   "C.hybrid": {
+    "setting": "C",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "timed",
+    "step": "step2"
+   },
+   "S0.keyword": {
+    "setting": "S0",
+    "mode": "keyword",
+    "acl": "in_query",
+    "search": "hnsw",
+    "kind": "recall_only",
+    "step": "step1"
+   },
+   "X.vector": {
+    "setting": "X",
+    "mode": "vector",
+    "acl": "in_query",
+    "search": "exact",
+    "kind": "recall_only",
+    "step": "step1"
+   },
+   "X3.hybrid": {
+    "setting": "X3",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "exact",
+    "kind": "recall_only",
+    "step": "grid"
+   },
+   "S0.hybrid.acloff": {
+    "setting": "S0",
+    "mode": "hybrid",
+    "acl": "none",
+    "search": "hnsw",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "S0.vector.acloff": {
+    "setting": "S0",
+    "mode": "vector",
+    "acl": "none",
+    "search": "hnsw",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "S0.keyword.acloff": {
+    "setting": "S0",
+    "mode": "keyword",
+    "acl": "none",
+    "search": "hnsw",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "X.hybrid.acloff": {
+    "setting": "X",
+    "mode": "hybrid",
+    "acl": "none",
+    "search": "exact",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "X.vector.acloff": {
+    "setting": "X",
+    "mode": "vector",
+    "acl": "none",
+    "search": "exact",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "PF.vector": {
+    "setting": "PF",
+    "mode": "vector",
+    "acl": "post_filter",
+    "search": "hnsw",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "D.X.hybrid": {
+    "setting": "D.X",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "exact",
+    "kind": "recall_only",
+    "step": "step2"
+   },
+   "C.X.hybrid": {
+    "setting": "C.X",
+    "mode": "hybrid",
+    "acl": "in_query",
+    "search": "exact",
+    "kind": "recall_only",
+    "step": "step2"
+   }
+  },
+  "settings": {
+   "S0": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": "X",
+    "build": {
+     "seconds": null,
+     "reason": "built incrementally by the indexer"
+    }
+   },
+   "X": {
+    "search": "exact",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": null
+   },
+   "S1-200": {
+    "search": "hnsw",
+    "ef_search": 200,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": "X"
+   },
+   "S1-400": {
+    "search": "hnsw",
+    "ef_search": 400,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": "X"
+   },
+   "PF": {
+    "search": "hnsw",
+    "ef_search": 100,
+    "keyword": "shipped",
+    "acl": "post_filter",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": "X"
+   },
+   "D": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "dedup",
+    "copy": {
+     "name": "raas_q1_dedup_<scale>",
+     "m": 16,
+     "ef_construction": 64,
+     "build": "ungated, informational seconds"
+    },
+    "exact_reference": "D.X"
+   },
+   "D.X": {
+    "search": "exact",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "dedup",
+    "copy": {
+     "name": "raas_q1_dedup_<scale>",
+     "m": 16,
+     "ef_construction": 64,
+     "build": "ungated, informational seconds"
+    },
+    "exact_reference": null
+   },
+   "C": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "ctrl",
+    "copy": {
+     "name": "raas_q1_ctrl_<scale>",
+     "m": 16,
+     "ef_construction": 64,
+     "build": "ungated, informational seconds"
+    },
+    "exact_reference": "C.X"
+   },
+   "C.X": {
+    "search": "exact",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "ctrl",
+    "copy": {
+     "name": "raas_q1_ctrl_<scale>",
+     "m": 16,
+     "ef_construction": 64,
+     "build": "ungated, informational seconds"
+    },
+    "exact_reference": null
+   },
+   "S0R": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "s0r",
+    "copy": {
+     "name": "raas_q1_s0r_<scale>",
+     "m": 16,
+     "ef_construction": 64,
+     "build": "gated, timed"
+    },
+    "exact_reference": "X"
+   },
+   "S2": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "shipped",
+    "acl": "in_query",
+    "database": "s2",
+    "copy": {
+     "name": "raas_q1_s2_<scale>",
+     "m": 32,
+     "ef_construction": 200,
+     "build": "gated, timed"
+    },
+    "exact_reference": "X"
+   },
+   "S3": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "bounded",
+    "acl": "in_query",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": "X3"
+   },
+   "S4": {
+    "search": "hnsw",
+    "ef_search": null,
+    "keyword": "bounded",
+    "acl": "in_query",
+    "database": "s2",
+    "copy": {
+     "name": "raas_q1_s2_<scale>",
+     "m": 32,
+     "ef_construction": 200,
+     "build": "gated, timed"
+    },
+    "exact_reference": "X3"
+   },
+   "X3": {
+    "search": "exact",
+    "ef_search": null,
+    "keyword": "bounded",
+    "acl": "in_query",
+    "database": "as_built",
+    "copy": null,
+    "exact_reference": null
+   }
+  },
+  "ablations": {
+   "A1": "modes: vector-only, keyword-only and hybrid (S0, X)",
+   "A2": "HNSW vs exact search (X with SET LOCAL enable_indexscan = off in the vector ranker's transaction)",
+   "A3": "ACL: {HNSW, exact} x {in query, none} in vector and hybrid, keyword with the filter on and off, and the post-filter variant PF",
+   "A4": "stage timings: embed, principals, vector_sql, keyword_sql, postfilter, hydrate, recheck, other",
+   "A5": "EXPLAIN (ANALYZE, BUFFERS) on the 10 slowest questions per ranker, S0.hybrid, one gated window per scale",
+   "A6": "displacement: for each question lost (and gained) 1x->10x on S0.hybrid, the displacing chunks",
+   "A7": "near-duplicates: D vs C (size-matched control) and D vs S0",
+   "outside_list": "unexplained"
+  },
+  "qualifying_10x_settings": [
+   "S0",
+   "S1-200",
+   "S1-400",
+   "S2"
+  ],
+  "bar": {
+   "ship_candidates": [
+    "S1-200",
+    "S1-400",
+    "S2"
+   ],
+   "report_only_candidates": [
+    "S3",
+    "S4"
+   ],
+   "R": "fully recalled answerable questions (of 74), hybrid, top 8",
+   "clauses": {
+    "gain10": "R(C,10x) - R(S0,10x) > spread10 and >= 2",
+    "no_drop1": "R(S0,1x) - R(C,1x) <= spread1",
+    "hard": "hard-tier fully recalled(C) >= hard(S0), at both scales",
+    "p95": "P95(C,s) <= 1.10 x P95(S0,s), at both scales, from valid windows",
+    "leaks": "served leak rate is 0 at both scales"
+   },
+   "result": "pass if every clause holds; fail (listing the failing clauses) if any decidable clause fails; undecided if the others hold and a needed latency is unconfirmed",
+   "decision": "only pass can ship; prefer S1 over S2; among S1 values the larger 10x gain ships, a tie goes to 200; S3 and S4 are reported only, as a next step"
+  },
+  "spreads": {
+   "spread1": 1,
+   "source": ".tollpoint/eval-gate/spec.md:347",
+   "spread10": "|R(S0,10x) - R(S0R,10x)| (net); gross flips and the 1x S0-vs-S0R spread reported"
+  },
+  "load_gate": {
+   "thresholds": {
+    "start_max_1m": 3.0,
+    "start_max_5m": 4.0,
+    "base_1m": 3.0,
+    "own_allowance_query": 1.5,
+    "own_allowance_build": null,
+    "sample_s": 5,
+    "poll_s": 30,
+    "max_wait_s": 28800,
+    "attempts": 5,
+    "total_wait_budget_s": 86400,
+    "sleep_tolerance_s": 2,
+    "exclusive_patterns": [
+     "latency_recheck",
+     "scripts.scale_run",
+     "eval.retrieval10x"
+    ]
+   },
+   "allowances": {
+    "query": 1.5,
+    "build": "1 + max_parallel_maintenance_workers",
+    "never_raised": true
+   },
+   "limits_1m": {
+    "query": 4.5,
+    "build_at_2_workers": 6.0
+   },
+   "attempts": 5,
+   "max_wait_s_per_window": 28800,
+   "total_wait_budget_s": 86400,
+   "sample_s": 5,
+   "sleep_tolerance_s": 2,
+   "exclusive_patterns": [
+    "latency_recheck",
+    "scripts.scale_run",
+    "eval.retrieval10x"
+   ],
+   "foreign_cpu": "summed %CPU of the 5 busiest processes outside the harness's tree and the Docker VM; recorded, never gated",
+   "calibration": "one S0.hybrid query window at 10x on a quiet machine; own_load_1m = max 1m - 1m at open; exceeds_allowance is recorded and the allowance is never raised",
+   "locks": {
+    "dir": "dirname(git rev-parse --path-format=absolute --git-common-dir)/runs/locks; RAAS_LOCK_DIR overrides in tests",
+    "names": {
+     "own": "q1-window",
+     "waits_on": [
+      "q2-heavy",
+      "q7-heavy"
+     ]
+    },
+    "create": "atomic mkdir, then owner.json {pid, id, started_at} by temp file plus os.replace",
+    "gated_sequence": [
+     "1 wait for the load gate, holding no lock",
+     "2 wait (never refuse, budget-counted) while q2-heavy or q7-heavy is held by a live pid; if it waited, back to 1",
+     "3 acquire q1-window with mkdir and write owner.json",
+     "4 re-check q2-heavy and q7-heavy; on a hit release q1-window, append a backoff event naming the lock and its owner, and back to 1 (no attempt spent)",
+     "5 run the window or build",
+     "6 release q1-window in a finally; end relfilenode, plan counts, validity, plan check and any further waiting happen after the release"
+    ],
+    "ungated": "ungated heavy work waits (budget-counted) while q2-heavy or q7-heavy is held, without taking q1-window",
+    "liveness": "live unless owner.json parses, pid is an integer and os.kill(pid, 0) raises ProcessLookupError; a missing, unreadable or pid-less owner.json is live; PermissionError is live",
+    "stale": "a stale lock gets a stale_lock_removed event, is removed and (q1-window) taken; a live lock from any lane is never removed",
+    "event": {
+     "file": "events.jsonl",
+     "shape": [
+      "ts",
+      "lane",
+      "event",
+      "lock",
+      "owner"
+     ],
+     "lane": "q1",
+     "events": [
+      "stale_lock_removed",
+      "backoff"
+     ]
+    },
+    "single_process": "an exclusive flock on runs/attrib-10x.lock; a second Q1 process exits 2 already_running"
+   },
+   "template_wait": {
+    "poll_s": 30,
+    "max_s": 7200,
+    "budget_counted": true,
+    "on_timeout": "exit 3 template_busy; never pg_terminate_backend or pg_cancel_backend"
+   }
+  },
+  "timed_cells": [
+   "S0.hybrid",
+   "S0.vector",
+   "X.hybrid",
+   "S1-200.hybrid",
+   "S1-400.hybrid",
+   "S0R.hybrid",
+   "S2.hybrid",
+   "S3.hybrid",
+   "S4.hybrid",
+   "PF.hybrid",
+   "D.hybrid",
+   "C.hybrid"
+  ],
+  "recall_only_cells": [
+   "S0.keyword",
+   "X.vector",
+   "X3.hybrid",
+   "S0.hybrid.acloff",
+   "S0.vector.acloff",
+   "S0.keyword.acloff",
+   "X.hybrid.acloff",
+   "X.vector.acloff",
+   "PF.vector",
+   "D.X.hybrid",
+   "C.X.hybrid"
+  ],
+  "work_order": {
+   "subcommands": [
+    "prereg",
+    "calibrate",
+    "step1",
+    "build",
+    "grid",
+    "step2",
+    "report",
+    "verify"
+   ],
+   "step1": [
+    "snapshot.before",
+    "npz_check at both scales",
+    "provenance and reference",
+    "per scale (1x then 10x): timed S0.hybrid, S0.vector, X.hybrid, S1-200.hybrid, S1-400.hybrid; reproduce check right after S0.hybrid; then recall-only S0.keyword, X.vector",
+    "EXPLAIN window at 1x then 10x"
+   ],
+   "build": [
+    "per scale (1x then 10x): copies s0r and s2, gated timed builds"
+   ],
+   "grid": [
+    "ts_stat per database (ungated)",
+    "per scale (1x then 10x): timed S0R.hybrid, S2.hybrid, S3.hybrid, S4.hybrid; then recall-only X3.hybrid"
+   ],
+   "step2": [
+    "recall-only S0.hybrid.acloff, S0.vector.acloff, S0.keyword.acloff, X.hybrid.acloff, X.vector.acloff (1x then 10x)",
+    "near-duplicate and control sets (1x then 10x)",
+    "dedup and control copies with ungated builds (1x then 10x)",
+    "timed PF.hybrid, D.hybrid, C.hybrid (1x then 10x)",
+    "recall-only PF.vector, D.X.hybrid, C.X.hybrid (1x then 10x)",
+    "displacement"
+   ],
+   "timed_order": "step 1, then build and grid, then step 2's timed cells"
+  },
+  "protocol": {
+   "call": "search_permitted(asker, question, 8, conn=fresh, source_dir=...) for all questions of the questions file in file order; source/ at 1x, runs/source-10x/ at 10x",
+   "connection": "every window and every recall-only pass opens a fresh autocommit connection and sets plan_cache_mode = force_custom_plan for the session",
+   "set_local_unprepared": "the research path sends the shipped SET LOCALs with prepare=False (the statements are unchanged): Postgres counts a generic plan for every execution of a prepared parameterless statement, so prepared SETs would put generic_plans above 0 in every window although no query plan depends on the connection's history",
+   "timed": "wait for the gate; a warm-up pass of 90 calls discarded (stage timings and embed counts too); 5 timed passes of 90 calls (450); relfilenode and generic plans recorded after q1-window is released; invalid if generic_plans or vector_generic_plans > 0, the relfilenode changed, the load exceeded its limit or the host slept; per-question plan check untimed after the window",
+   "recall_only": "one untimed, ungated pass of 90 calls on a fresh connection with plan_check and generic plans 0 (a pass with plans > 0 is redone, up to 5, then exit 3); latency_status not_timed",
+   "fallback": "a timed cell the 24 h budget leaves unconfirmed before any attempt completed gets one ungated pass run like a recall-only cell: recall_from fallback_pass, latency unconfirmed (gate_budget)",
+   "scoring": "gold recall, MRR, hard-tier recall, overlap@40 and plan_check of a timed cell come from pass 1 of the earliest completed attempt (recall_from first_pass), valid or not; only p50, p95 and stages need a valid window",
+   "R1": "a valid timed cell records per-call totals and stages of its valid window, stages{} for all 8 stages and other_bound_ok; an unconfirmed timed cell and every recall-only cell record stages null, other_bound_ok null and null p50/p95/p95_question_median; invalid windows keep load samples, counts and validity but no stage data",
+   "R2": "metrics.n_calls is 450 for first_pass (the completed attempt the recall comes from), 90 for fallback_pass and recall_only_pass; nondeterministic_questions is an integer for first_pass and null otherwise",
+   "R3": "embedded_texts is stored per completed unit: 450 on every cell or calibration window (warm-up not counted), 90 per vector or hybrid pass and 0 per keyword pass; the cell-level value copies the unit its recall comes from; plan checks and EXPLAIN reuse captured query vectors",
+   "plan_check": "EXPLAIN (FORMAT JSON) of the cell's vector SQL and parameters under its SET LOCALs per question, custom plan: n_hnsw, n_no_vector_index, n_other",
+   "resume": "a timed cell is finished at a valid window, 5 attempts, or unconfirmed by gate_budget; a recall-only cell when its pass completed; the file is written atomically after every cell and an interrupted cell is redone from its start",
+   "exit_codes": {
+    "0": "done",
+    "1": "crash",
+    "2": "refused or already_running",
+    "3": "stop for a ruling: reproduce_mismatch, npz_mismatch, template_busy, lane_lock_after_budget, recall_pass_generic_plans, post_ship_identity"
+   },
+   "reproduce": {
+    "S0.hybrid fully_recalled": {
+     "1x": 46,
+     "10x": 38
+    },
+    "on_mismatch": "exit 3 reproduce_mismatch"
+   },
+   "statement_log": "every non-SELECT statement {ts, database, target, kind, sql_head}; SET and transaction control counted per database; DDL, DML or maintenance on a target not matching ^raas_q1_ raises before executing",
+   "protected": "never drop, rebuild, re-index, migrate, ANALYZE, VACUUM or write raas or raas_10x; never re-embed a chunk or regenerate a source tree; no ALTER SYSTEM"
+  },
+  "metrics": {
+   "gold_recall_at_8": "share of the answerable questions with every gold document in the top 8",
+   "fully_recalled": "count of those questions (R)",
+   "mrr": "mean reciprocal 1-based position of the first gold document's chunk in the top 8 (0 if none)",
+   "hard_recall_at_8": "gold_recall_at_8 over the hard tier",
+   "hard_fully_recalled": "its count",
+   "leak_rate": "share of questions with a served hit the asker can't open per the source",
+   "acloff_scoring": "pre-recheck top 8 against gold documents the asker may open; unpermitted_in_top8 and gold_not_openable recorded",
+   "ann_overlap_at_40": "share of the exact reference's vector top 40 that the HNSW vector ranker returned (mean, min), plus underfilled_questions",
+   "p50_ms/p95_ms": "over the 450 timed calls; p95_question_median_ms over per-question medians",
+   "stages": "embed; vector_sql = vector ranker minus embed; keyword_sql incl. the lexeme query; postfilter (PF only); principals; hydrate; recheck; other = total - sum",
+   "tail": "calls at or above the cell's p95; tail_mean[stage]; tail_share = stage tail sum / tail total sum",
+   "other_bound": "other <= max(5 ms, 5% of total) in at least 99% of a timed cell's calls",
+   "nondeterministic_questions": "questions whose top 8 differs between timed passes",
+   "recall_meanings": "gold recall@8 and HNSW-vs-exact overlap@40 are different measures; no field is named bare recall"
+  },
+  "attribution": {
+   "recall": "one-factor ablations: e(s) = R(ablation,s) - R(reference,s), contribution = e(10x) - e(1x); rows hnsw_settings (X.hybrid vs S0.hybrid), keyword_ranker (S0.vector vs S0.hybrid), acl_filter (PF.hybrid vs S0.hybrid, with hnsw_acl_interaction and no_filter_counterfactual), near_duplicates (D.X.hybrid vs C.X.hybrid), unexplained = dR - sum",
+   "p95": "stage decomposition only: tail_mean(10x) - tail_mean(1x) on S0.hybrid per stage, unexplained = dP - sum; p95_counterfactuals reported, never summed"
+  },
+  "pf": {
+   "depth": 400,
+   "ef_search": 100,
+   "cut": 40
+  },
+  "s3_rule": {
+   "df": "lexeme document frequency per database, once, outside windows: ts_stat('SELECT tsv FROM chunks')",
+   "keep": "the question's lexemes in at most 5% of that database's chunks; if none, the 2 rarest",
+   "rest": "KEYWORD_SQL unchanged",
+   "disclosure": "S3 selects words by document frequency, like the IDF keyword ranker reverted on 2026-12-06 (assistant AC-16), which weighted them; disclosed in the evidence and wherever S3 or S4 is named"
+  },
+  "near_duplicates": {
+   "threshold": 0.95,
+   "rule": "same chunk_hash or cosine > 0.95 to a chunk of a different document; exact, numpy, blocks",
+   "excluded": "near-duplicate chunks of non-planted documents",
+   "npz_check": "every hash present, embedder equal, 100 seeded chunks within 1e-06"
+  },
+  "control": {
+   "seed": 7,
+   "pool": "non-planted chunks that are not near-duplicates",
+   "size": "n_excluded"
+  },
+  "shipping_rule": {
+   "none": "scripts/attrib_10x.py, scripts/loadgate.py, tests/test_attrib_10x.py, tests/test_retrieval.py (allowlist only), tests/test_readme.py, docs/evidence/attrib-10x.json, README.md, docs/design.md",
+   "S1-N": "no-ship files plus config/deployment.yaml (retrieval.ef_search: N) and app/retrieval.py (_vector_settings uses max(int(config.get('retrieval.ef_search', 100)), candidates)); post_ship_check: unpatched search_permitted returns the S1-N cell's top 8 for every question at both scales",
+   "S2": "no-ship files plus app/migrations/003_hnsw_m32.sql and app/retrieval.py (HNSW_OPTIONS); post_ship_check (a) identity on raas_q1_s2_<scale> at both scales, a failure stops for a ruling; (b) raas_q1_s2mig_1x migrated with an explicit URL: reloptions m=32,ef_construction=200, indisvalid, |R(mig,1x) - R(S2,1x)| <= max(spread10, 1), hard-tier recall and gross flips reported; a (b) recall failure records passed false and S2 ships only by a gate-keeper ruling; raas migrated only after every Q1 and Q2 measurement, raas_10x never"
+  },
+  "allowed_settings": {
+   "plan_cache_mode": "force_custom_plan (session, every window and pass)",
+   "enable_indexscan": "off, SET LOCAL in the vector ranker's transaction, exact search only",
+   "hnsw.ef_search": "S1 (200, 400) and PF (pinned 100); otherwise the shipped max(100, candidates)",
+   "shipped_unchanged": "SET LOCAL hnsw.iterative_scan = relaxed_order (app/retrieval.py _vector_settings)",
+   "never": "ALTER SYSTEM, maintenance_work_mem, parallel worker settings, jit, hnsw.max_scan_tuples, any other planner setting"
+  },
+  "tuning_set": {
+   "statement": "The 90 eval questions were also the tuning set.",
+   "questions_path": "eval/questions.yaml",
+   "questions_sha256": "425257cd5807f8486930e30d7e8cca0ff74a6fe13df5af48c11d92e3d4b85487"
+  },
+  "scratch_db_pattern": "^raas_q1_",
+  "written_at": "2026-12-08T04:42:07+00:00"
+ },
+ "prereg_sha256": "80e8efac632b5074d3c38911afac0a974fea1a6f891fa2628c7a47bc0555f61e"
+}
