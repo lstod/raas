@@ -21,10 +21,11 @@ def status_error(cls, code: int):
     return cls(f"status {code}", response=SimpleNamespace(status_code=code, request=REQ, headers={}), body=None)
 
 
-def reply(text="ok", tool_uses=(), input_tokens=1000, output_tokens=200):
+def reply(text="ok", tool_uses=(), input_tokens=1000, output_tokens=200, stop_reason=None):
     blocks = [SimpleNamespace(type="text", text=text)] if text else []
     blocks += [SimpleNamespace(type="tool_use", id=i, name=n, input=a) for i, n, a in tool_uses]
-    return SimpleNamespace(content=blocks, usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens))
+    return SimpleNamespace(content=blocks, usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens),
+                           stop_reason=stop_reason)
 
 
 class StubClient:
@@ -84,7 +85,7 @@ def test_transient_errors_retried_then_success_writes_one_ledger_line(ledger):
     assert len(sleeps) == 3 and sleeps[0] < sleeps[2] and all(s > 0 for s in sleeps)
     rows = lines(ledger)
     assert len(rows) == 1
-    assert set(rows[0]) == {"ts", "model", "purpose", "input_tokens", "output_tokens", "usd"}
+    assert set(rows[0]) == {"ts", "model", "purpose", "input_tokens", "output_tokens", "usd", "stop_reason"}
     assert rows[0]["model"] == "claude-haiku-5-5" and rows[0]["purpose"] == "answer"
     assert (rows[0]["input_tokens"], rows[0]["output_tokens"]) == (1000, 200)
     assert rows[0]["usd"] == pytest.approx((1000 * 0.10 + 200 * 0.50) / 1e6)
@@ -118,6 +119,32 @@ def test_response_that_fails_to_parse_is_still_billed(ledger):
     rows = lines(ledger)
     assert len(rows) == 1 and (rows[0]["input_tokens"], rows[0]["output_tokens"]) == (1000, 200)
     assert rows[0]["usd"] == pytest.approx((1000 * 0.10 + 200 * 0.50) / 1e6)
+
+
+def test_stop_reason_reaches_the_response_and_the_ledger_row(ledger):
+    client = StubClient([reply("cut off mid-num", stop_reason="max_tokens"), reply("done", stop_reason="end_turn")])
+    be, _ = backend(client, ledger)
+    with provider.using(be):
+        first, second = ask(), ask()
+    assert (first.text, first.stop_reason) == ("cut off mid-num", "max_tokens")
+    assert second.stop_reason == "end_turn"
+    assert [r["stop_reason"] for r in lines(ledger)] == ["max_tokens", "end_turn"]
+
+
+def test_stop_reason_is_billed_even_when_parsing_fails(ledger):
+    broken = SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="lookup", input={})],   # no id
+                             usage=SimpleNamespace(input_tokens=10, output_tokens=2), stop_reason="tool_use")
+    be, _ = backend(StubClient([broken]), ledger)
+    with provider.using(be), pytest.raises(AttributeError):
+        ask()
+    assert [r["stop_reason"] for r in lines(ledger)] == ["tool_use"]
+
+
+def test_stop_reason_missing_from_the_sdk_response_is_none(ledger):
+    be, _ = backend(StubClient([SimpleNamespace(content=[], usage=None)]), ledger)
+    with provider.using(be):
+        out = ask()
+    assert out.stop_reason is None and lines(ledger)[0]["stop_reason"] is None
 
 
 def test_gives_up_after_max_attempts(ledger):
@@ -290,6 +317,21 @@ def test_scripted_returns_queued_responses_then_raises(ledger):
     assert (third.text, third.input_tokens, third.output_tokens) == ("model response", 3, 4)
     assert len(fake.requests) == 4 and fake.requests[0]["tools"] == tools
     assert lines(ledger) == []
+
+
+def test_fake_model_stop_reason_defaults_to_end_turn_and_scripted_value_passes_through():
+    scripted = FakeModel("scripted", script=[
+        "plain",
+        {"text": "cut", "stop_reason": "max_tokens"},
+        ModelResponse(text="own", stop_reason="stop_sequence"),
+    ])
+    with provider.using(FakeModel("echo")):
+        echoed = ask()
+    with provider.using(scripted):
+        plain, cut, own = ask(), ask(), ask()
+    assert echoed.stop_reason == "end_turn" and plain.stop_reason == "end_turn"
+    assert (cut.text, cut.stop_reason) == ("cut", "max_tokens")
+    assert own.stop_reason == "stop_sequence"
 
 
 def test_using_is_scoped_to_its_context_and_thread():

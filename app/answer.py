@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app import config, db, provider, retrieval
+from app import config, db, provider, second_hop
 from app.retrieval import Hit
 
 LOG_PATH = config.ROOT / "logs" / "answers.jsonl"
@@ -34,6 +34,8 @@ class AnswerResult:
     retrieved: list[Hit] = field(default_factory=list)  # the hits shown to the model, in prompt order
     dropped: list[str] = field(default_factory=list)    # chunk ids the source recheck dropped
     config_hash: str = ""
+    stop_reason: str | None = None                      # the model call's stop_reason; None when no call was made
+    second_hop: dict = field(default_factory=dict)      # {enabled, fired, n_terms, n_terms_kept, added}: ids and counts
 
 
 def no_answer_text() -> str:
@@ -120,15 +122,20 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
     own = conn is None
     conn = db.connect() if own else conn
     try:
-        kept, dropped = retrieval._search_checked(user_id, question, conn=conn, source_dir=source_dir)
+        hop = second_hop.search(user_id, question, conn=conn, source_dir=source_dir)
     finally:
         if own:
             conn.close()
+    kept, dropped = hop.kept, hop.dropped
+    hop_row = {"enabled": bool(second_hop.settings().get("enabled", False)), "fired": hop.fired,
+               "n_terms": hop.n_terms, "n_terms_kept": hop.n_terms_kept, "added": list(hop.added)}
 
     in_tokens = out_tokens = 0
+    stop_reason = None
     if kept:
         resp = _call_model(model, system_prompt(), build_messages(kept, question))
         in_tokens, out_tokens = resp.input_tokens, resp.output_tokens
+        stop_reason = getattr(resp, "stop_reason", None)
         text, citations = finalize(resp.text, kept)
     else:
         text, citations = no_answer_text(), []
@@ -140,6 +147,8 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
         retrieved=list(kept),
         dropped=list(dropped),
         config_hash=config.config_hash(),
+        stop_reason=stop_reason,
+        second_hop=hop_row,
     )
     _log({
         "run_id": run_id,
@@ -150,6 +159,8 @@ def answer(user_id: str, question: str, *, model=None, conn=None, source_dir: st
         "dropped": result.dropped,
         "input_tokens": in_tokens,
         "output_tokens": out_tokens,
+        "stop_reason": stop_reason,
+        "second_hop": hop_row,
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         "config_hash": result.config_hash,
     })
