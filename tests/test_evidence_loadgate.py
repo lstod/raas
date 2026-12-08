@@ -192,7 +192,8 @@ def test_dead_pid_lock_is_removed_and_logged(lock_dir, name):
     assert lines[0]["lane"] == "q7" and lines[0]["event"] == "stale_lock_removed"
     assert lines[0]["lock"] == name and lines[0]["owner"] == owner
     block = ev.locks_block(lk)
-    assert block["events"] == lines and block["lock_dir"] == str(lock_dir)
+    assert block["events"] == lines and block["lock_dir"] == "$RAAS_LOCK_DIR"
+    assert not Path(block["lock_dir"]).is_absolute()
 
 
 @pytest.mark.parametrize("kind", ["missing", "unreadable", "not_json", "no_pid"])
@@ -286,3 +287,15 @@ def test_lock_dir_default_is_under_the_git_common_dir(monkeypatch):
     common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=config.ROOT,
                             capture_output=True, text=True, check=True).stdout.strip()
     assert ev.lock_dir() == Path(common).parent / "runs" / "locks"
+
+
+def test_recorded_lock_dir_is_relative_to_the_main_checkout(monkeypatch, tmp_path):
+    monkeypatch.delenv("RAAS_LOCK_DIR", raising=False)
+    assert ev.recorded_lock_dir() == "runs/locks"
+    assert ev.locks_block()["lock_dir"] == "runs/locks"
+    root = ev.lock_dir().parent.parent
+    monkeypatch.setenv("RAAS_LOCK_DIR", str(root / "runs" / "other-locks"))
+    assert ev.recorded_lock_dir() == "runs/other-locks"
+    monkeypatch.setenv("RAAS_LOCK_DIR", str(tmp_path / "locks"))
+    assert ev.recorded_lock_dir() == "$RAAS_LOCK_DIR"
+    assert not Path(ev.locks_block()["lock_dir"]).is_absolute()

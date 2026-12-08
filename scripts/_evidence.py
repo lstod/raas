@@ -380,13 +380,27 @@ WAITS_ON = ("q1-window", "q2-heavy")
 LOCK_POLL_S = 30
 
 
+def _main_checkout_root() -> Path:
+    """The dir of the git common dir: the main checkout, which every worktree shares."""
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=config.ROOT,
+                            capture_output=True, text=True, check=True).stdout.strip()
+    return Path(common).parent
+
+
 def lock_dir() -> Path:
     """`$RAAS_LOCK_DIR`, else `<dir of the git common dir>/runs/locks` (shared by every worktree)."""
     if os.environ.get("RAAS_LOCK_DIR"):
         return Path(os.environ["RAAS_LOCK_DIR"])
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=config.ROOT,
-                            capture_output=True, text=True, check=True).stdout.strip()
-    return Path(common).parent / "runs" / "locks"
+    return _main_checkout_root() / "runs" / "locks"
+
+
+def recorded_lock_dir() -> str:
+    """`lock_dir()` as evidence records it, never absolute: relative to the main checkout root (`runs/locks` by
+    default), or `$RAAS_LOCK_DIR` when an override points outside that root."""
+    try:
+        return lock_dir().resolve().relative_to(_main_checkout_root().resolve()).as_posix()
+    except ValueError:
+        return "$RAAS_LOCK_DIR"
 
 
 def _read_owner(lock: Path) -> dict | None:
@@ -531,5 +545,5 @@ def heavy_lock(name: str = "q7-heavy", step: str | None = None, **kwargs: Any) -
 def locks_block(*locks: HeavyLock) -> dict:
     """The `locks` block an evidence file records: where the locks live, what Q7 waits on, every stale removal
     and backoff, and each hold."""
-    return {"lock_dir": str(lock_dir()), "lane": LANE, "waits_on": list(WAITS_ON),
+    return {"lock_dir": recorded_lock_dir(), "lane": LANE, "waits_on": list(WAITS_ON),
             "events": [e for lk in locks for e in lk.events], "holds": [h for lk in locks for h in lk.holds]}
