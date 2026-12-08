@@ -1110,6 +1110,9 @@ def write_run(root: Path, run_id: str, rows: list[dict]) -> str:
     return str(d)
 
 
+TAG_SHA = "a" * 40                                                  # the stage fixture's q2-prereg commit
+
+
 def stage_full_ab(stage, rows=None) -> dict:
     rows = rows or base_rows()
     data = decision_data()
@@ -1122,6 +1125,8 @@ def stage_full_ab(stage, rows=None) -> dict:
         r["second_hop_terms_dropped_by_df"] = 11
     data["runs"].append({"run_id": "q2ab-control-b1-r2", "arm": "control", "build": 1, "counted": False,
                          "usd": 0.2})
+    for rec in [*data["builds"], data["precheck"], *data["runs"]]:
+        rec["prereg_sha"] = TAG_SHA
     for n in (1, 2, 3):
         for flag in ("off", "on"):
             p = stage["root"] / ab.retrieval_rel(n, flag)
@@ -1182,8 +1187,10 @@ def test_report_twice_leaves_the_block_alone(stage):
 
 
 def test_report_after_a_precheck_fail_writes_every_key_in_one_shape(stage):
-    set_evidence(stage, builds=[{"n": 1, "retrieval": {"off": {"leak_rate": 0}, "on": {"leak_rate": 0}}}],
-                 precheck={"passed": False, "failed_checks": ["fully_recalled_gain"]}, result="fail",
+    set_evidence(stage, builds=[{"n": 1, "retrieval": {"off": {"leak_rate": 0}, "on": {"leak_rate": 0}},
+                                 "prereg_sha": TAG_SHA}],
+                 precheck={"passed": False, "failed_checks": ["fully_recalled_gain"], "prereg_sha": TAG_SHA},
+                 result="fail",
                  failed_at="precheck", runs=[])
     called = []
     assert ab.report(questions=QUESTIONS, breakdown_fn=lambda *a, **k: called.append(1)) == 0
@@ -1210,3 +1217,38 @@ def test_report_records_a_breakdown_error_without_failing(stage):
 def test_report_refuses_before_the_tag(stage, monkeypatch):
     monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(None, None, "no tag"))
     assert ab.main(["report"]) == 2
+
+
+def test_report_writes_the_prereg_tag_and_the_sha_it_points_to(stage):
+    stage_full_ab(stage)
+    assert ab.report(questions=QUESTIONS, breakdown_fn=lambda runs, questions_path=None: {}) == 0
+    data = evidence_of(stage)
+    assert data["prereg_tag"] == "q2-prereg" and data["prereg_sha"] == TAG_SHA
+    assert {r["prereg_sha"] for r in [*data["builds"], data["precheck"], *data["runs"]]} == {TAG_SHA}
+
+
+@pytest.mark.parametrize("where", ["build", "precheck", "run", "missing"])
+def test_report_refuses_a_record_whose_prereg_sha_differs(stage, where):
+    data = stage_full_ab(stage)
+    if where == "build":
+        data["builds"][1]["prereg_sha"] = "c" * 40
+    elif where == "precheck":
+        data["precheck"]["prereg_sha"] = "c" * 40
+    elif where == "run":
+        data["runs"][-1]["prereg_sha"] = "c" * 40
+    else:
+        del data["runs"][2]["prereg_sha"]
+    ab.write_evidence(data, stage["evidence"])
+    before = stage["evidence"].read_text()
+    with pytest.raises(ab.Refused, match="prereg_sha"):
+        ab.report(questions=QUESTIONS, breakdown_fn=lambda runs, questions_path=None: {})
+    assert stage["evidence"].read_text() == before
+    assert ab.main(["report"]) == 2
+
+
+def test_report_refuses_when_the_local_tag_has_moved(stage, monkeypatch):
+    stage_full_ab(stage)
+    monkeypatch.setattr(ab, "prereg_state", lambda repo=None, evidence=None: ab.PreregState(
+        TAG_SHA, None, "local q2-prereg (d...) differs from origin's"))
+    with pytest.raises(ab.Refused, match="differs from origin"):
+        ab.report(questions=QUESTIONS, breakdown_fn=lambda runs, questions_path=None: {})

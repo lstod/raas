@@ -1274,10 +1274,22 @@ def arm_breakdowns(pairs_: dict[int, dict[str, dict]], *, questions_path: str | 
     return out
 
 
+def prereg_sha_mismatches(data: dict, tag_sha: str) -> list[str]:
+    """Build, precheck and run records whose `prereg_sha` is not the commit q2-prereg points to."""
+    records = [(f"build {b.get('n')}", b) for b in data.get("builds") or []]
+    if data.get("precheck"):
+        records.append(("precheck", data["precheck"]))
+    records += [(f"run {r.get('run_id')}", r) for r in data.get("runs") or []]
+    return [f"{name} ({rec.get('prereg_sha') or 'missing'})" for name, rec in records if rec.get("prereg_sha") != tag_sha]
+
+
 def report(*, evidence: Path | None = None, questions: list[dict] | None = None,
            questions_path: str | Path | None = None, retrieval: Callable[[int, str], dict | None] | None = None,
            breakdown_fn: Callable | None = None) -> int:
-    _, data = _gate(evidence, in_coord=False)
+    state, data = _gate(evidence, in_coord=False)
+    bad = prereg_sha_mismatches(data, state.tag_sha)
+    if bad:
+        raise Refused(f"records whose prereg_sha is not {PREREG_TAG}'s {state.tag_sha}: {', '.join(bad)}")
     if questions is None:
         from eval.common import load_questions
 
@@ -1291,6 +1303,8 @@ def report(*, evidence: Path | None = None, questions: list[dict] | None = None,
     for b in data.get("builds") or []:
         b["changed_input_rows"] = decision["changed_input_rows"].get(b["n"], [])
     data.update({
+        "prereg_tag": PREREG_TAG,
+        "prereg_sha": state.tag_sha,
         "checks": decision["checks"],
         "unfaithful": decision["unfaithful"],
         "asymmetry_note": ASYMMETRY_NOTE,
