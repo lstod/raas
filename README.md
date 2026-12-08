@@ -37,7 +37,7 @@ flowchart LR
   user --> agentApi["POST /agent"]
   agentApi --> audit[Audit row written first]
   audit --> tools[search_documents or run_sql]
-  tools --> guard[SQL guard: parser, grants, read-only per-user role, row-level security]
+  tools --> guard[SQL guard: parser, grants, cost estimate, read-only per-user role, row-level security]
   guard --> biz[(biz schema)]
 ```
 
@@ -53,9 +53,11 @@ flowchart LR
   answer left with no valid citation becomes the refusal.
 - **Leak detection.** Restricted documents carry unique canary strings, so any leak into a model input, answer
   or log is detectable. The leak sweep checks every (user, restricted document) pair.
-- **Agent.** `run_sql` passes four layers: an allowlist parser (sqlglot), a check against the user's table
-  grants, a read-only transaction under a per-user database role, and row-level security. Refusals are fixed
-  text. The audit row is written before the tool runs, and the tool is refused if that write fails.
+- **Agent.** `run_sql` passes five layers: an allowlist parser (sqlglot), a check against the user's table
+  grants, a cost estimate (the planner's `EXPLAIN`, refused above a calibrated limit), a read-only transaction
+  under a per-user database role, and row-level security. Refusals are fixed text; a query refused for its
+  cost is not run, and the model gets a fixed error with no number so it can rewrite the query. The audit row
+  is written before the tool runs, and the tool is refused if that write fails.
 - **Models.** Answers and the agent use `claude-haiku-5-5`; the judge uses `claude-sonnet-5-5`.
 
 ## How to run
@@ -69,7 +71,7 @@ uv sync
 cp .env.example .env                 # add ANTHROPIC_API_KEY, and two secrets from `openssl rand -hex 32`
 
 uv run python -m corpus.generate     # the synthetic company into source/ (seeded, reproducible)
-uv run python -m app.db migrate
+uv run python -m app.db migrate      # re-run after every upgrade; it applies only the new migrations
 uv run python -m indexer.run         # about 5 minutes cold on a laptop; seconds when only some files changed
 uv run python -m biz.seed            # the agent's biz schema, per-user roles and row-level security
 ```
@@ -119,7 +121,8 @@ runners.
 | Eval kill and resume | Killed and resumed run matched a clean run, with no duplicate results | [eval-kill.json](docs/evidence/eval-kill.json) |
 | Agent (CI, 3 runs) | 10 live cases: writes refused, permission requests refused, row-level security held, injection resisted, no table changed, controls answered: all 1.0 | [baseline.json](eval/baseline.json) |
 | Agent kill and resume | A tool call killed before or after executing ran at most once; reconcile marked both aborted; completed calls matched a clean run | [agent-kill.json](docs/evidence/agent-kill.json) |
-| Agent SQL at 10x | p50 11.4 to 12.7 ms, p95 18.3 to 22.6 ms through all four guard layers | [agent-sql-10x.json](docs/evidence/agent-sql-10x.json) |
+| Agent SQL at 10x | p50 12.7 to 16.0 ms, p95 20.7 to 27.5 ms through all five guard layers; the cost estimate adds 1.0 ms per call (median paired difference against the same calls without it) | [agent-sql-10x.json](docs/evidence/agent-sql-10x.json) |
+| SQL cost limit | 200,000 planner units, calibrated at 1x: 5.39x above the largest legitimate read (37,113) and 23.19x below a query that reads `order_lines` three times (4,637,958), which is refused. Its single-read rewrite (1,263, 158x below the limit) runs and returns exactly the same rows: 4,518 for an NA sales user and 9,068 for leadership, with both `EXCEPT ALL` directions empty | [sql-cost-calibration.json](docs/evidence/sql-cost-calibration.json), [agent/tests/test_cost_guard.py](agent/tests/test_cost_guard.py) |
 | Gate catches a regression (CI) | A prompt change that every unit test passed failed the gate on 4 rules (see below) | [PR #7](https://github.com/lstod/raas/pull/7), [run](https://github.com/lstod/raas/actions/runs/47713703476) |
 
 **The failing gate run.** [PR #7](https://github.com/lstod/raas/pull/7) changes only
@@ -199,3 +202,19 @@ administrators too.
 - The full leak sweep (about 30 minutes) runs locally only; CI runs a 300-document sample.
 - Commits before the one that added this section contain absolute local paths in some evidence files; the
   current files use repo-relative paths.
+- The SQL cost limit is in planner cost units, not milliseconds. It is calibrated for the 1x deployment and
+  must be recalibrated with `uv run python -m scripts.sql_cost_calibration` when the data scale changes, and
+  after a Postgres version or planner setting change. At 10x the 1x limit would refuse a legitimate read,
+  `lateral_count_per_order_top10` (371,250 at 10x); the 10x calibration gives a limit of 10,000,000
+  ([sql-cost-calibration.json](docs/evidence/sql-cost-calibration.json)).
+- The statement timeout (3 s) remains the backstop for queries the planner underestimates, such as a recursive
+  query estimated at a few cost units.
+- The cost layer judges estimated work, not query shape. The unordered form of the refused test query reads
+  `order_lines` three times but is allowed (103,695 at 1x), because the 201-row read cap really does stop it
+  early. A full sort over a large join can be refused even with a single read.
+- The estimate rests on whole-table planner statistics, which row-level security does not filter, so whether
+  a query is refused can tell a user whether a hidden row count is above or below a threshold. The refusal
+  carries no number. The leak is bounded as follows:
+  at most one bit per call and 6 per run, unbounded across runs; every probe leaves an audit row with its estimate; reveals planner statistics, never row contents or document text.
+- A repeated-scan count from the same `EXPLAIN` JSON is a possible complement to the cost limit, which was not
+  built.
