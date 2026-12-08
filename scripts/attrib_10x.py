@@ -1384,7 +1384,9 @@ def budget_for(ctx: Ctx, ev: "Evidence") -> loadgate.Budget:
     def persist(b: loadgate.Budget) -> None:
         ev.data["gate_budget"] = b.to_dict()
         ev.save()
-    return loadgate.Budget.from_dict(ev.data.get("gate_budget"), ctx.th.total_wait_budget_s, persist=persist)
+    budget = loadgate.Budget.from_dict(ev.data.get("gate_budget"), ctx.th.total_wait_budget_s, persist=persist)
+    ev.data["gate_budget"] = budget.to_dict()
+    return budget
 
 
 def ungated_wait(ctx: Ctx, budget: loadgate.Budget, what: str) -> dict:

@@ -35,6 +35,35 @@ def lock_dir(tmp_path, monkeypatch):
     return d
 
 
+@pytest.fixture(autouse=True)
+def connect_spy(monkeypatch):
+    """Fails any test that opens `raas` or `raas_10x`, through `psycopg.connect` or `app.db.connect`."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    protected = set(attrib.PROTECTED.values())
+    opened: list[str] = []
+    real_psycopg, real_db = psycopg.connect, attrib.db.connect
+
+    def check(conninfo, kwargs):
+        name = conninfo_to_dict(conninfo or "", **{k: v for k, v in kwargs.items() if k == "dbname"}).get("dbname")
+        opened.append(name)
+        if name in protected:
+            pytest.fail(f"a test opened the protected database {name!r}")
+
+    def spy_psycopg(conninfo="", *a, **kw):
+        check(conninfo, kw)
+        return real_psycopg(conninfo, *a, **kw)
+
+    def spy_db(url=None, *a, **kw):
+        check(url or attrib.config.database_url(), {})
+        return real_db(url, *a, **kw)
+
+    monkeypatch.setattr(psycopg, "connect", spy_psycopg)
+    monkeypatch.setattr(attrib.db, "connect", spy_db)
+    yield opened
+    assert not protected & set(opened), f"opened {sorted(protected & set(opened))}"
+
+
 def no_connect(monkeypatch):
     def refuse(*a, **k):
         raise AssertionError("a refused subcommand must not open a database connection")
@@ -2388,3 +2417,153 @@ def test_verify_files_allowed_list(tmp_path):
     code, out = files("S2")
     assert code == 1 and "app/other.py" in out and "config/deployment.yaml" in out
     assert attrib.main(["verify", "--files", "no-such-ref"], dataclasses.replace(h.ctx, out=io.StringIO())) == 1
+
+
+# --- AC-17, AC-23, AC-24: the whole pipeline on the mini index ---------------------------------------
+E2E_PREFIX = "raas_q1_t_q1_e2e_"
+E2E_TEMPLATES = {"1x": "rq1_t_q1_e2e_1x", "10x": "rq1_t_q1_e2e_10x"}  # protected to the guard: not ^raas_q1_
+
+
+def _admin(url):
+    return psycopg.connect(attrib.db.with_database(url, "postgres"), autocommit=True)
+
+
+def _copy_template(url, template, name):
+    import time
+
+    with _admin(url) as c:
+        c.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        for _ in range(40):
+            try:
+                c.execute(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
+                return
+            except psycopg.errors.ObjectInUse:
+                time.sleep(0.25)
+    raise AssertionError(f"{template} stayed in use")
+
+
+def _e2e_databases(url) -> list[str]:
+    with _admin(url) as c:
+        return [r[0] for r in c.execute("SELECT datname FROM pg_database WHERE starts_with(datname, %s) "
+                                        "OR datname = ANY(%s) ORDER BY datname",
+                                        (E2E_PREFIX, list(E2E_TEMPLATES.values()))).fetchall()]
+
+
+def _drop_e2e(url):
+    names = _e2e_databases(url)
+    with _admin(url) as c:
+        for name in names:
+            c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def test_pipeline_on_mini_index(app_index, hash_query_embedder, tmp_path, monkeypatch, lock_dir, connect_spy):
+    """prereg, calibrate, step1, build, grid, step2, report and verify on two copies of the mini index, then a
+    crash mid-step2 and a resume that repeats no finished cell or copy.
+
+    The mini index is too small for the planner to pick HNSW under the in-query ACL filter, so the plan check's
+    EXPLAINs run for real and are then reported as the at-scale plan (HNSW cells `hnsw`, exact cells
+    `no_vector_index`); nothing else is patched.
+    """
+    import io
+
+    import yaml
+
+    from tests.eval_support import mini_questions
+
+    _drop_e2e(app_index.url)
+    for name in E2E_TEMPLATES.values():
+        _copy_template(app_index.url, attrib.url_database(app_index.url), name)
+    try:
+        h = HarnessRepo(tmp_path)
+        h.repo.commit("mini questions", {attrib.QUESTIONS_REL: yaml.safe_dump(mini_questions(), sort_keys=False)})
+        urls = {s: attrib.url_for(n) for s, n in E2E_TEMPLATES.items()}
+        npz = {s: _db_npz(urls[s], tmp_path / f"embeddings-{s}.npz") for s in attrib.SCALES}
+        with attrib.db.connect(urls["10x"]) as c:
+            docs, chunks = (c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("documents", "chunks"))
+        marker = tmp_path / "10x-marker.json"
+        marker.write_text(json.dumps({"database": E2E_TEMPLATES["10x"], "documents": docs, "chunks": chunks}))
+        ctx = attrib.Ctx(root=h.repo.path, questions_path=h.repo.path / attrib.QUESTIONS_REL,
+                         run_lock_path=tmp_path / "run.lock", lists_dir=tmp_path / "lists",
+                         databases=dict(E2E_TEMPLATES), sources={s: app_index.source for s in attrib.SCALES},
+                         npz=npz, marker_path=marker, latency_recheck_path=tmp_path / "no-recheck.json",
+                         scratch_prefix=E2E_PREFIX, th=FAST, loadavg=lambda: QUIET, foreign=no_foreign,
+                         clocks=FakeClock().clocks(), busy=lambda: [], template_poll_s=0.01, template_max_wait_s=1.0,
+                         out=io.StringIO())
+        guard = attrib.Guard()
+        questions = attrib.load_questions(ctx)
+        ctx.reproduce = {s: attrib.score_pass(questions, attrib.unpatched_pass(ctx, guard, E2E_TEMPLATES[s], s),
+                                              attrib.truth_for(ctx, s))["metrics"]["fully_recalled"]
+                         for s in attrib.SCALES}
+        guard.close_all()
+        h.ctx = ctx
+        h.prereg_and_tag()
+
+        real_plan_check, real_plans = attrib.plan_check, []
+
+        def at_scale_plan(conn, cell, vector_calls, vectors):
+            real = real_plan_check(conn, cell, vector_calls, vectors)
+            if real is None:
+                return None
+            real_plans.append(real)
+            kind = "no_vector_index" if cell.exact else "hnsw"
+            return attrib.plan_check_summary({q: kind for q in real["by_question"]})
+        monkeypatch.setattr(attrib, "plan_check", at_scale_plan)
+
+        def run(*argv) -> int:
+            return attrib.main(list(argv), ctx)
+
+        for cmd in ("calibrate", "step1", "build", "grid"):
+            assert run(cmd) == 0, ctx.out.getvalue()[-3000:]
+
+        real_timed, real_recall, real_copy = attrib.run_timed_cell, attrib.run_recall_only_cell, attrib.make_copy
+
+        def crash(c, guard, ev, budget, cell, scale, **kw):
+            if (scale, cell.id) == ("10x", "PF.hybrid"):
+                raise RuntimeError("injected mid-step2")
+            return real_timed(c, guard, ev, budget, cell, scale, **kw)
+        monkeypatch.setattr(attrib, "run_timed_cell", crash)
+        with pytest.raises(RuntimeError, match="injected mid-step2"):
+            run("step2")
+        before = json.loads(ctx.evidence_path.read_text())
+        finished = set(before["cells"])
+        assert "1x/PF.hybrid" in finished and "10x/PF.hybrid" not in finished
+        assert {attrib.scratch_name(ctx, c, s) for c in ("dedup", "ctrl") for s in attrib.SCALES} <= set(
+            before["builds"])
+
+        rerun, copies = [], []
+
+        def recording(real):
+            def run_one(c, guard, ev, budget, cell, scale, **kw):
+                rerun.append(attrib.cell_key(scale, cell.id))
+                return real(c, guard, ev, budget, cell, scale, **kw)
+            return run_one
+        monkeypatch.setattr(attrib, "run_timed_cell", recording(real_timed))
+        monkeypatch.setattr(attrib, "run_recall_only_cell", recording(real_recall))
+        monkeypatch.setattr(attrib, "make_copy", lambda *a, **k: copies.append(a[5]) or real_copy(*a, **k))
+        assert run("step2") == 0, ctx.out.getvalue()[-3000:]
+        step2 = {attrib.cell_key(s, c) for s in attrib.SCALES
+                 for c in attrib.STEP2_ACLOFF + attrib.STEP2_TIMED + attrib.STEP2_RECALL}
+        assert not set(rerun) & finished, "the resume repeated a finished cell"
+        assert set(rerun) == step2 - finished and len(rerun) == len(set(rerun))
+        assert copies == [], "the resume rebuilt a finished copy"
+
+        assert run("report") == 0
+        ctx.out = io.StringIO()
+        assert run("verify") == 0, ctx.out.getvalue()
+        assert ctx.out.getvalue().splitlines()[-1].startswith(f"verify: all {len(attrib.VERIFY_CHECKS)} checks passed")
+
+        data = json.loads(ctx.evidence_path.read_text())
+        assert data["complete"] is True
+        assert sorted(data["cells"]) == sorted(attrib.cell_key(s, c) for s in attrib.SCALES for c in attrib.ALL_CELLS)
+        assert [r["cmd"] for r in data["runs"]] == ["calibrate", "step1", "build", "grid", "step2", "step2", "report"]
+        assert real_plans and all(p["n_hnsw"] + p["n_no_vector_index"] + p["n_other"] == len(questions)
+                                  for p in real_plans)
+        assert not lock_dir.exists() or not [p for p in lock_dir.iterdir() if p.is_dir()], "a lock remains"
+        assert set(E2E_TEMPLATES.values()) <= set(connect_spy)
+        assert not set(attrib.PROTECTED.values()) & set(connect_spy)
+
+        assert run("cleanup", "--yes") == 0
+        assert _e2e_databases(app_index.url) == sorted(E2E_TEMPLATES.values()), "cleanup dropped every scratch copy"
+    finally:
+        _drop_e2e(app_index.url)
+    assert _e2e_databases(app_index.url) == []
