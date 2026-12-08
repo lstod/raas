@@ -3034,6 +3034,578 @@ def measuring(step):
     return run
 
 
+# --- report, post-ship check and verify (spec §4 Shipping; AC-2, AC-6 to AC-8, AC-14, AC-21, AC-24) -----
+ALLOWED_FILES = {
+    "none": ("scripts/attrib_10x.py", "scripts/loadgate.py", "tests/test_attrib_10x.py", "tests/test_retrieval.py",
+             "tests/test_readme.py", "docs/evidence/attrib-10x.json", "README.md", "docs/design.md"),
+    "S1": ("config/deployment.yaml", "app/retrieval.py"),
+    "S2": ("app/migrations/003_hnsw_m32.sql", "app/retrieval.py"),
+}
+MIG_RELOPTIONS = "m=32,ef_construction=200"
+INDEX_CATALOG_SQL = ("SELECT coalesce(array_to_string(c.reloptions, ','), ''), i.indisvalid FROM pg_class c "
+                     "JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = 'chunks_embedding'")
+ANSWER_FIELDS = ("recall_change", "p95_change", "recall_primary", "p95_primary", "attribution_table",
+                 "settings_at_10x", "settings_at_1x", "valid_qualifying_10x", "recall_meanings",
+                 "embedding_tail_share", "recheck_tail_share", "embedding_drives_p95", "recheck_drives_p95",
+                 "bar_results", "shipped", "tuning_set_disclosure", "s3_history", "latency_reference_note")
+EXPLAIN_FIELDS = ("q", "id", "planning_ms", "execution_ms", "node_types", "index_names", "rows_removed_by_filter",
+                  "shared_hit_blocks", "shared_read_blocks", "jit_ms", "actual_rows")
+
+
+def allowed_files(shipped: str | None) -> set[str]:
+    out = set(ALLOWED_FILES["none"])
+    if shipped and shipped.startswith("S1-"):
+        out |= set(ALLOWED_FILES["S1"])
+    elif shipped == "S2":
+        out |= set(ALLOWED_FILES["S2"])
+    return out
+
+
+def finalize_decision(dec: dict, post: dict | None) -> dict:
+    """The decision with its post-ship check; a recorded `no_ship` ruling turns a shipped S2 into `none`."""
+    dec["post_ship_check"] = post
+    ruling = (post or {}).get("ruling")
+    if ruling and ruling.get("decision") == "no_ship":
+        dec.update(shipped="none", reason=f"{post['setting']} passed the bar but failed its post-ship check; "
+                                          f"gate-keeper ruling no_ship ({ruling.get('ref')})")
+    return dec
+
+
+def report(ctx: Ctx, guard: Guard, ev: Evidence) -> dict:
+    """`snapshot.after`, then attribution, bar, decision and answer from the recorded cells; no timing."""
+    ev.data.setdefault("snapshot", {})["after"] = snapshot(ctx, guard)
+    fill_ann(ctx, ev)
+    out = analyse(ev.data)
+    post = (ev.data.get("decision") or {}).get("post_ship_check")
+    if post and post.get("setting") != out["decision"]["shipped"]:
+        post = None
+    dec = finalize_decision(out["decision"], post)
+    out["answer"]["shipped"] = dec["shipped"]
+    ev.data.update(attribution=out["attribution"], bar=out["bar"], decision=dec, answer=out["answer"], complete=True)
+    ev.save()
+    ctx.say(f"report: shipped {dec['shipped']} ({dec['reason']}); bar "
+            + ", ".join(f"{c} {r}" for c, r in out["answer"]["bar_results"].items()))
+    return dec
+
+
+def unpatched_pass(ctx: Ctx, guard: Guard, database: str, scale: str) -> list[dict]:
+    """One pass of the shipped, unpatched `search_permitted` (hybrid, top 8) over every question, untimed."""
+    from app import retrieval
+
+    source = ctx.sources[scale]
+    conn = open_cell_conn(guard, database)
+    try:
+        out = []
+        for q in load_questions(ctx):
+            hits = retrieval.search_permitted(q["asker"], q["question"], K, mode="hybrid", conn=conn,
+                                              source_dir=str(source))
+            out.append({"top8": [h.chunk_id for h in hits], "docs": [h.doc_id for h in hits]})
+        return out
+    finally:
+        conn.close()
+
+
+def identity_check(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, cell_id: str,
+                   databases: dict[str, str]) -> dict:
+    """Unpatched `search_permitted` on `databases[scale]` returns the cell's top 8 for every question."""
+    questions = load_questions(ctx)
+    out: dict[str, Any] = {"cell": cell_id, "passed": True}
+    for scale in SCALES:
+        cell = ev.data["cells"][cell_key(scale, cell_id)]
+        expected = {r["id"]: r["top8"] for r in cell["questions"]}
+        lane = ungated_wait(ctx, budget, f"post-ship identity {scale}")
+        records = unpatched_pass(ctx, guard, databases[scale], scale)
+        differing = [q["id"] for q, r in zip(questions, records) if r["top8"] != expected.get(q["id"])]
+        out[scale] = {"database": databases[scale], "n_questions": len(records),
+                      "n_identical": len(records) - len(differing), "differing": differing, "lane_wait": lane}
+        out["passed"] = out["passed"] and not differing and len(records) == len(expected)
+    return out
+
+
+def index_catalog(guard: Guard, database: str) -> dict:
+    with guard.connect(database, vector=False) as conn:
+        row = conn.execute(INDEX_CATALOG_SQL).fetchone()
+    return {"reloptions": row[0] if row else None, "indisvalid": bool(row[1]) if row else False}
+
+
+def migrated_check(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, spread10) -> dict:
+    """S2 part (b): a fresh `raas_q1_s2mig_1x` copy, migrated through `guarded_migrate` with its explicit URL, has
+    the m=32 index, valid, and fully recalls within max(spread10, 1) of the S2 cell at 1x."""
+    name = scratch_name(ctx, "s2mig", "1x")
+    rec: dict[str, Any] = {"database": name, "template": ctx.databases["1x"]}
+    make_copy(ctx, guard, ev, budget, ctx.databases["1x"], name, rec)
+    rec["migrated"] = guarded_migrate(url_for(name), guard)
+    rec.update(index_catalog(guard, name))
+    rec["lane_wait"] = ungated_wait(ctx, budget, f"post-ship recall pass {name}")
+    scored = score_pass(load_questions(ctx), unpatched_pass(ctx, guard, name, "1x"), truth_for(ctx, "1x"))
+    s2 = ev.data["cells"][cell_key("1x", "S2.hybrid")]
+    mine = {r["id"] for r in scored["questions"] if r["fully_recalled"]}
+    theirs = {r["id"] for r in s2["questions"] if r["fully_recalled"]}
+    r_mig, r_s2 = scored["metrics"]["fully_recalled"], s2["metrics"]["fully_recalled"]
+    tolerance = max(spread10 if _num(spread10) else 0, 1)
+    rec.update(fully_recalled=r_mig, s2_fully_recalled=r_s2, difference=abs(r_mig - r_s2), tolerance=tolerance,
+               within_tolerance=abs(r_mig - r_s2) <= tolerance,
+               hard_fully_recalled=scored["metrics"]["hard_fully_recalled"],
+               s2_hard_fully_recalled=s2["metrics"].get("hard_fully_recalled"), gross_flips=len(mine ^ theirs),
+               reloptions_ok=rec["reloptions"] == MIG_RELOPTIONS)
+    rec["passed"] = bool(rec["reloptions_ok"] and rec["indisvalid"] is True and rec["within_tolerance"])
+    return rec
+
+
+def post_ship(ctx: Ctx, guard: Guard, ev: Evidence, args) -> None:
+    """`report --post-ship`: S1 identity on `raas`/`raas_10x`; S2 (a) identity on `raas_q1_s2_<scale>` and
+    (b) the migrated 1x copy. An identity failure stops for a ruling; `--ruling` records an S2 ruling."""
+    dec = ev.data.get("decision") or {}
+    shipped = dec.get("shipped")
+    if args.ruling:
+        post = dec.get("post_ship_check")
+        if not args.ruling_ref:
+            raise Refused('refused: --ruling needs --ruling-ref "<gate-keeper id, date>"')
+        if shipped != "S2" or not post or post.get("passed") is not False:
+            raise Refused("refused: a ruling is recorded only for a shipped S2 whose post-ship check failed")
+        post["ruling"] = {"decision": args.ruling, "ref": args.ruling_ref, "recorded_at": now_iso()}
+        ev.data["decision"] = finalize_decision(dec, post)
+        ev.data.setdefault("answer", {})["shipped"] = ev.data["decision"]["shipped"]
+        ev.save()
+        ctx.say(f"post-ship: ruling {args.ruling} recorded; shipped {ev.data['decision']['shipped']}")
+        return
+    if shipped in (None, "none"):
+        ctx.say("post-ship: nothing shipped, nothing to check")
+        return
+    budget = budget_for(ctx, ev)
+    if shipped.startswith("S1-"):
+        ident = identity_check(ctx, guard, ev, budget, f"{shipped}.hybrid", dict(ctx.databases))
+        post = {"setting": shipped, "identity": ident, "passed": ident["passed"], "checked_at": now_iso()}
+    else:
+        ident = identity_check(ctx, guard, ev, budget, "S2.hybrid", {s: scratch_name(ctx, "s2", s) for s in SCALES})
+        post = {"setting": "S2", "identity": ident, "migrated_1x": None, "passed": False, "ruling": None,
+                "checked_at": now_iso()}
+        if ident["passed"]:
+            spread10 = ((ev.data.get("bar") or {}).get("spreads") or {}).get("spread10")
+            post["migrated_1x"] = migrated_check(ctx, guard, ev, budget, spread10)
+            post["passed"] = post["migrated_1x"]["passed"]
+    dec["post_ship_check"] = post
+    ev.data["decision"] = dec
+    ev.save()
+    if not ident["passed"]:
+        raise Stop("post_ship_identity", f"{shipped}: unpatched search_permitted differs from the cell's top 8 ("
+                   + "; ".join(f"{s}: {len(ident[s]['differing'])} questions" for s in SCALES) + ")")
+    ctx.say(f"post-ship: {shipped} passed {post['passed']}")
+
+
+def cmd_report(ctx: Ctx, args) -> int:
+    if args.ruling and not args.post_ship:
+        raise Refused("refused: --ruling goes with --post-ship")
+    with single_process(ctx):
+        ev = Evidence.load(ctx.evidence_path)
+        record_run(ctx, ev, "report --post-ship" if args.post_ship else "report")
+        guard = Guard(ev, raw_connect=ctx.raw_connect)
+        try:
+            if args.post_ship:
+                post_ship(ctx, guard, ev, args)
+            else:
+                report(ctx, guard, ev)
+        finally:
+            guard.close_all()
+            ev.save()
+    return 0
+
+
+def _parse_ts(ts: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(ts) if ts else None
+    except ValueError:
+        return None
+
+
+class VerifyView:
+    """The evidence as `verify` reads it: cells, windows by id, and the number of questions per pass."""
+
+    def __init__(self, ctx: Ctx, data: dict):
+        self.ctx, self.data = ctx, data
+        self.prereg = data.get("preregistration") or {}
+        self.cells = data.get("cells") or {}
+        self.windows = data.get("windows") or []
+        self.by_id = {w.get("id"): w for w in self.windows}
+        self.n = len(load_questions(ctx))
+
+    def each(self):
+        for key, entry in self.cells.items():
+            yield key, parse_cell(key.split("/", 1)[1]), entry
+
+
+def _v_complete(v: VerifyView) -> str | None:
+    return None if v.data.get("complete") is True else "complete is not true (run report)"
+
+
+def _v_cells(v: VerifyView) -> str | None:
+    ids = list(v.prereg.get("cells") or ALL_CELLS)
+    missing = [cell_key(s, c) for s in SCALES for c in ids if cell_key(s, c) not in v.cells]
+    return f"missing cells: {', '.join(missing)}" if missing else None
+
+
+def _v_latency(v: VerifyView) -> str | None:
+    for key, cell, e in v.each():
+        m, st = e.get("metrics") or {}, e.get("latency_status")
+        figures = [m.get(k) for k in ("p50_ms", "p95_ms", "p95_question_median_ms")]
+        if not cell.timed:
+            if st != "not_timed" or any(f is not None for f in figures):
+                return f"{key}: a recall-only cell must be not_timed with no latency figures"
+            continue
+        windows = [v.by_id.get(w) for w in e.get("window_ids") or []]
+        if None in windows:
+            return f"{key}: a window id has no windows[] entry"
+        if st == "valid":
+            if not any(w.get("valid") and w.get("kind") == "cell" for w in windows):
+                return f"{key}: latency valid without a valid window"
+            if not all(_num(f) for f in figures):
+                return f"{key}: valid latency without p50, p95 and p95_question_median"
+        elif st == "unconfirmed":
+            if e.get("unconfirmed_reason") not in ("attempts", "gate_budget"):
+                return f"{key}: unconfirmed without reason attempts or gate_budget"
+            if any(f is not None for f in figures) or any(w.get("valid") for w in windows):
+                return f"{key}: unconfirmed but has latency figures or a valid window"
+        else:
+            return f"{key}: timed cell with latency_status {st!r}"
+    return None
+
+
+def _v_generic_plans(v: VerifyView) -> str | None:
+    for w in v.windows:
+        if w.get("kind") not in ("cell", "calibration", "explain") or not w.get("started_at"):
+            continue
+        plans = (w.get("generic_plans"), w.get("vector_generic_plans"))
+        if None in plans:
+            return f"window {w.get('id')}: generic plan counts not recorded"
+        if any(plans) and w.get("valid"):
+            return f"window {w.get('id')}: valid with generic plans {plans}"
+    for key, _, e in v.each():
+        for p in e.get("passes") or []:
+            if (p.get("generic_plans"), p.get("vector_generic_plans")) != (0, 0):
+                return f"{key}: pass {p.get('pass_id')} has generic plans"
+    return None
+
+
+def _v_snapshot(v: VerifyView) -> str | None:
+    snap = v.data.get("snapshot") or {}
+    before, after = snap.get("before"), snap.get("after")
+    if not snapshot_equal(before, after):
+        return "snapshot.before and snapshot.after differ (or one is missing)"
+    if not (before.get("marker_hit") and after.get("marker_hit")):
+        return "marker_hit is not true"
+    return None
+
+
+def _v_statement_log(v: VerifyView) -> str | None:
+    bad = statement_log_violations(v.data.get("statements") or [], v.data.get("statement_counts"))
+    return bad[0] if bad else None
+
+
+def _v_plan_check(v: VerifyView) -> str | None:
+    for key, cell, e in v.each():
+        pc = e.get("plan_check")
+        if not cell.uses_vector:
+            if pc is not None:
+                return f"{key}: keyword cell with a plan_check"
+            continue
+        if not pc:
+            return f"{key}: no plan_check"
+        want = (0, v.n) if cell.exact else (v.n, None)
+        got = (pc.get("n_hnsw"), pc.get("n_no_vector_index") if cell.exact else None)
+        if got != want:
+            return f"{key}: plan_check n_hnsw/n_no_vector_index {got}, expected {want}"
+    return None
+
+
+def _v_other_bound(v: VerifyView) -> str | None:
+    for key, cell, e in v.each():
+        if cell.timed and e.get("latency_status") == "valid":
+            if e.get("other_bound_ok") is not True:
+                return f"{key}: other_bound_ok is not true"
+            if set(e.get("stages") or {}) != set(STAGES):
+                return f"{key}: stages missing for a valid timed cell"
+        elif e.get("stages") is not None or e.get("other_bound_ok") is not None:
+            return f"{key}: stages or other_bound_ok recorded without valid latency (R1)"
+    return None
+
+
+def _v_recall_from(v: VerifyView) -> str | None:
+    for key, cell, e in v.each():
+        rf = e.get("recall_from")
+        if not cell.timed:
+            if rf != "recall_only_pass":
+                return f"{key}: recall-only cell with recall_from {rf!r}"
+        elif rf == "first_pass":
+            if e.get("recall_from_window_id") not in (e.get("window_ids") or []):
+                return f"{key}: first_pass without its window"
+        elif rf == "fallback_pass":
+            if (e.get("latency_status"), e.get("unconfirmed_reason")) != ("unconfirmed", "gate_budget"):
+                return f"{key}: fallback_pass on a cell not unconfirmed by gate_budget"
+        else:
+            return f"{key}: timed cell with recall_from {rf!r}"
+    return None
+
+
+def _v_n_calls(v: VerifyView) -> str | None:
+    for key, _, e in v.each():
+        first = e.get("recall_from") == "first_pass"
+        want = TIMED_PASSES * v.n if first else v.n
+        if (e.get("metrics") or {}).get("n_calls") != want:
+            return f"{key}: n_calls {(e.get('metrics') or {}).get('n_calls')}, expected {want} (R2)"
+        nd = e.get("nondeterministic_questions")
+        if first != (isinstance(nd, int) and not isinstance(nd, bool)) or (not first and nd is not None):
+            return f"{key}: nondeterministic_questions must be an integer for first_pass only (R2)"
+    return None
+
+
+def _v_embedded_texts(v: VerifyView) -> str | None:
+    window_units = TIMED_PASSES * v.n
+    for w in v.windows:
+        if w.get("kind") in ("cell", "calibration") and w.get("started_at") and w.get("embedded_texts") != window_units:
+            return f"window {w.get('id')}: embedded_texts {w.get('embedded_texts')}, expected {window_units} (R3)"
+    for key, cell, e in v.each():
+        per_pass = v.n if cell.uses_vector else 0
+        for p in e.get("passes") or []:
+            if p.get("embedded_texts") != per_pass:
+                return f"{key}: pass {p.get('pass_id')} embedded_texts {p.get('embedded_texts')}, expected {per_pass}"
+        want = window_units if e.get("recall_from") == "first_pass" else per_pass
+        if e.get("embedded_texts") != want:
+            return f"{key}: embedded_texts {e.get('embedded_texts')}, expected {want} (R3)"
+    return None
+
+
+def _v_leaks(v: VerifyView) -> str | None:
+    for key, _, e in v.each():
+        if (e.get("metrics") or {}).get("leak_rate") != 0:
+            return f"{key}: served leak_rate {(e.get('metrics') or {}).get('leak_rate')}"
+    if "CNRY-" in json.dumps(v.data, ensure_ascii=False):
+        return "the evidence contains CNRY-"
+    return None
+
+
+def _v_bare_recall(v: VerifyView) -> str | None:
+    found = bare_recall_keys({k: x for k, x in v.data.items() if k not in ("preregistration", "attribution")})
+    return f"metric keys named bare recall: {', '.join(found[:5])}" if found else None
+
+
+def _v_explain(v: VerifyView) -> str | None:
+    want = min(EXPLAIN_N, v.n)
+    for scale in SCALES:
+        r = (v.data.get("explain") or {}).get(scale)
+        if not r or r.get("status") != "valid":
+            return f"explain {scale}: missing or not from a valid window"
+        w = v.by_id.get(r.get("window_id"))
+        if not w or w.get("kind") != "explain" or not w.get("valid"):
+            return f"explain {scale}: window {r.get('window_id')} is not a valid explain window"
+        for ranker in ("vector", "keyword"):
+            rows = r.get(ranker) or []
+            if len(rows) != want:
+                return f"explain {scale}: {len(rows)} {ranker} entries, expected {want}"
+            for row in rows:
+                if not (ranker == "keyword" and "skipped" in row) and not set(EXPLAIN_FIELDS) <= set(row):
+                    return f"explain {scale}: a {ranker} entry lacks {sorted(set(EXPLAIN_FIELDS) - set(row))}"
+    return None
+
+
+def _v_load_gate(v: VerifyView) -> str | None:
+    lg = v.prereg.get("load_gate") or {}
+    th = lg.get("thresholds") or {}
+    if th != v.ctx.th.as_dict():
+        return "the harness thresholds differ from the pre-registered ones"
+    if lg.get("exclusive_patterns") != list(v.ctx.th.exclusive_patterns):
+        return "E2 exclusive_patterns differ from the pre-registered ones"
+    if lg.get("locks") != preregistration(v.ctx)["load_gate"]["locks"]:
+        return "the lock rules differ from the pre-registered ones"
+    if (v.data.get("gate_budget") or {}).get("budget_s") != lg.get("total_wait_budget_s"):
+        return "gate_budget.budget_s differs from the pre-registered budget"
+    builds = v.data.get("builds") or {}
+    for w in v.windows:
+        if not w.get("started_at"):
+            continue
+        if w.get("kind") == "build":
+            workers = (builds.get(w.get("build")) or {}).get("workers")
+            limit = th.get("base_1m", 0) + 1 + (workers if workers is not None else 2)
+        else:
+            limit = th.get("base_1m", 0) + th.get("own_allowance_query", 0)
+        if w.get("limit_1m") != limit:
+            return f"window {w.get('id')}: limit_1m {w.get('limit_1m')}, pre-registered {limit}"
+    cal = v.data.get("calibration") or {}
+    if not cal or (cal.get("status") == "measured" and not isinstance(cal.get("exceeds_allowance"), bool)):
+        return "calibration missing or without exceeds_allowance"
+    return None
+
+
+def _v_prereg(v: VerifyView) -> str | None:
+    sha = v.data.get("prereg_sha256")
+    if prereg_sha(v.prereg) != sha:
+        return "preregistration does not hash to prereg_sha256"
+    for r in v.data.get("runs") or []:
+        if r.get("prereg_sha256") != sha:
+            return f"runs[] entry {r.get('cmd')} at {r.get('started_at')} has another prereg_sha256"
+    for w in v.windows:
+        if w.get("prereg_sha256") != sha:
+            return f"window {w.get('id')} has another prereg_sha256"
+    root = Path(v.ctx.root)
+    tag = tag_sha(root)
+    if tag is None:
+        return f"{TAG} tag missing"
+    if git(root, "merge-base", "--is-ancestor", tag, "HEAD").returncode != 0:
+        return f"{TAG} is not an ancestor of HEAD"
+    try:
+        tagged = json.loads(file_at(root, tag, v.ctx.evidence_rel) or "")
+    except ValueError:
+        return f"{v.ctx.evidence_rel} at {TAG} is not JSON"
+    if sorted(tagged) != ["prereg_sha256", "preregistration"] or tagged["prereg_sha256"] != sha \
+            or canonical(tagged["preregistration"]) != canonical(v.prereg):
+        return f"the file at {TAG} is not exactly this pre-registration"
+    tag_time = _parse_ts(git(root, "show", "-s", "--format=%cI", tag).stdout.strip())
+    for w in v.windows:
+        started = _parse_ts(w.get("started_at"))
+        if started is not None and (tag_time is None or started < tag_time):
+            return f"window {w.get('id')} started before the {TAG} commit"
+    return None
+
+
+def _v_shipped(v: VerifyView) -> str | None:
+    dec, bar_out = v.data.get("decision") or {}, v.data.get("bar") or {}
+    expected = decide(bar_out)["shipped"]
+    post = dec.get("post_ship_check")
+    ruling = (post or {}).get("ruling")
+    if ruling and ruling.get("decision") == "no_ship":
+        if dec.get("shipped") != "none":
+            return "a no_ship ruling is recorded but shipped is not none"
+    elif dec.get("shipped") != expected:
+        return f"shipped {dec.get('shipped')!r} is not what the bar gives ({expected!r})"
+    if post is not None:
+        if post.get("setting") != expected:
+            return f"post_ship_check is for {post.get('setting')}, the bar ships {expected}"
+        if not (post.get("passed") is True or (post.get("setting") == "S2" and ruling)):
+            return "post_ship_check did not pass and no ruling is recorded"
+    answer_ = v.data.get("answer") or {}
+    missing = [f for f in ANSWER_FIELDS if f not in answer_]
+    if missing:
+        return f"answer lacks {', '.join(missing)}"
+    if answer_.get("shipped") != dec.get("shipped"):
+        return "answer.shipped differs from decision.shipped"
+    valid_q = [s for s in QUALIFYING_10X if (v.cells.get(cell_key("10x", f"{s}.hybrid")) or {}).get(
+        "latency_status") == "valid"]
+    vq = answer_.get("valid_qualifying_10x") or {}
+    if vq.get("count") != len(valid_q):
+        return f"valid_qualifying_10x.count {vq.get('count')} but {len(valid_q)} qualifying cells are valid"
+    if len(valid_q) < 3 and not vq.get("shortfall"):
+        return "fewer than 3 valid qualifying 10x settings and no shortfall recorded"
+    return None
+
+
+def _v_builds(v: VerifyView) -> str | None:
+    builds, nd = v.data.get("builds") or {}, v.data.get("near_duplicates") or {}
+    before = ((v.data.get("snapshot") or {}).get("before") or {}).get("databases") or {}
+    for scale in SCALES:
+        for copy, spec in COPIES.items():
+            name = scratch_name(v.ctx, copy, scale)
+            b = builds.get(name)
+            if not b:
+                return f"build {name} missing"
+            if (b.get("m"), b.get("ef_construction")) != (spec["m"], spec["ef_construction"]):
+                return f"build {name}: m/ef_construction {(b.get('m'), b.get('ef_construction'))}"
+            if spec["gated"]:
+                if b.get("timing_status") not in ("valid", "unconfirmed"):
+                    return f"build {name}: gated build with timing_status {b.get('timing_status')!r}"
+                if b["timing_status"] == "valid" and not any(
+                        (v.by_id.get(w) or {}).get("valid") for w in b.get("window_ids") or []):
+                    return f"build {name}: valid timing without a valid window"
+            elif b.get("timing_status") != "ungated" or b.get("window_ids"):
+                return f"build {name}: D and C builds are ungated and have no window"
+            if copy in ("dedup", "ctrl"):
+                n_ex = (nd.get(scale) or {}).get("n_excluded")
+                chunks = (before.get(b.get("template")) or {}).get("chunks")
+                if b.get("n_deleted") != n_ex or b.get("chunks_after") != (None if chunks is None or n_ex is None
+                                                                            else chunks - n_ex):
+                    return f"build {name}: {b.get('n_deleted')} deleted, {b.get('chunks_after')} chunks left"
+    return None
+
+
+def _v_near_duplicates(v: VerifyView) -> str | None:
+    for scale in SCALES:
+        r = (v.data.get("near_duplicates") or {}).get(scale) or {}
+        if not (r.get("npz_check") or {}).get("passed"):
+            return f"near_duplicates {scale}: npz_check missing or failed"
+        if r.get("n_control") != r.get("n_excluded") or r.get("n_excluded") is None:
+            return f"near_duplicates {scale}: n_control {r.get('n_control')} != n_excluded {r.get('n_excluded')}"
+    if ((v.data.get("displacement") or {}).get("summary")) is None:
+        return "displacement summary missing"
+    return None
+
+
+def _v_cell_fields(v: VerifyView) -> str | None:
+    for key, cell, e in v.each():
+        if cell.search == "hnsw" and cell.uses_vector:
+            ann = e.get("ann") or {}
+            if ann.get("ann_overlap_at_40_mean") is None or ann.get("ann_overlap_at_40_min") is None \
+                    or ann.get("underfilled_questions") is None:
+                return f"{key}: ann_overlap_at_40 (mean, min) and underfilled_questions missing"
+        if cell.acloff and (e.get("unpermitted_in_top8") is None or e.get("gold_not_openable") is None):
+            return f"{key}: .acloff cell without unpermitted_in_top8 and gold_not_openable"
+        if cell.acl == "post_filter" and e.get("pf_underfilled") is None:
+            return f"{key}: PF cell without pf_underfilled"
+    return None
+
+
+VERIFY_CHECKS = [
+    ("complete", _v_complete), ("cells", _v_cells), ("latency", _v_latency), ("generic_plans", _v_generic_plans),
+    ("snapshot", _v_snapshot), ("statement_log", _v_statement_log), ("plan_check", _v_plan_check),
+    ("other_bound", _v_other_bound), ("recall_from", _v_recall_from), ("n_calls", _v_n_calls),
+    ("embedded_texts", _v_embedded_texts), ("leaks", _v_leaks), ("bare_recall", _v_bare_recall),
+    ("explain", _v_explain), ("load_gate", _v_load_gate), ("prereg", _v_prereg), ("shipped", _v_shipped),
+    ("builds", _v_builds), ("near_duplicates", _v_near_duplicates), ("cell_fields", _v_cell_fields),
+]
+
+
+def verify_evidence(ctx: Ctx) -> int:
+    """AC-24, read-only: exits 1 naming the first failed check."""
+    out = ctx.out or sys.stdout
+    try:
+        data = json.loads(ctx.evidence_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"FAIL evidence: {ctx.evidence_path} unreadable ({exc})", file=out)
+        return 1
+    view = VerifyView(ctx, data)
+    for name, check in VERIFY_CHECKS:
+        problem = check(view)
+        if problem:
+            print(f"FAIL {name}: {problem}", file=out)
+            return 1
+        print(f"ok {name}", file=out)
+    post = (data.get("decision") or {}).get("post_ship_check")
+    note = "" if post or (data.get("decision") or {}).get("shipped") == "none" else " (post_ship_check pending)"
+    print(f"verify: all {len(VERIFY_CHECKS)} checks passed; shipped {data['decision']['shipped']}{note}", file=out)
+    return 0
+
+
+def verify_files(ctx: Ctx, base: str) -> int:
+    """AC-21: `git diff --name-only BASE...HEAD` lists only the files allowed for `decision.shipped`."""
+    out = ctx.out or sys.stdout
+    diff = git(ctx.root, "diff", "--name-only", f"{base}...HEAD")
+    if diff.returncode != 0:
+        print(f"FAIL files: git diff {base}...HEAD failed: {diff.stderr.strip()}", file=out)
+        return 1
+    try:
+        shipped = (json.loads(ctx.evidence_path.read_text(encoding="utf-8")).get("decision") or {}).get("shipped")
+    except (OSError, ValueError):
+        shipped = None
+    shipped = shipped or "none"
+    stray = [f for f in diff.stdout.splitlines() if f.strip() and f not in allowed_files(shipped)]
+    if stray:
+        print(f"FAIL files: not allowed for shipped {shipped}: {', '.join(stray)}", file=out)
+        return 1
+    print(f"ok files: {len(diff.stdout.splitlines())} changed, all allowed for shipped {shipped}", file=out)
+    return 0
+
+
+def cmd_verify(ctx: Ctx, args) -> int:
+    return verify_files(ctx, args.files) if args.files else verify_evidence(ctx)
+
+
 def cmd_cleanup(ctx: Ctx, args) -> int:
     """Drop the scratch databases (`^raas_q1_`), only when asked with `--yes`."""
     if not getattr(args, "yes", False):
@@ -3085,6 +3657,8 @@ COMMANDS: dict[str, Any] = {
     "build": measuring(lambda *a: step_build(*a)),
     "grid": measuring(lambda *a: step_grid(*a)),
     "step2": measuring(lambda *a: step_step2(*a)),
+    "report": lambda *a: cmd_report(*a),
+    "verify": lambda *a: cmd_verify(*a),
     "cleanup": cmd_cleanup,
 }
 

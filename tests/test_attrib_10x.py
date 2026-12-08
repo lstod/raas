@@ -2020,3 +2020,371 @@ def test_second_instance_refused(tmp_path, monkeypatch, capsys):
         assert "already_running" in capsys.readouterr().err
     finally:
         os.close(fd)
+
+
+# --- AC-2, AC-6 to AC-8, AC-14, AC-21, AC-24: report --post-ship and verify ---------------------------
+class PostShip:
+    """Evidence with a shipped setting and its cells, plus stubbed search, copy, catalog and scoring.
+
+    `differ` maps a database to question ids whose unpatched top 8 differs; nothing opens a connection.
+    """
+
+    def __init__(self, tmp_path, monkeypatch, shipped, *, differ=None, catalog=(attrib.MIG_RELOPTIONS, True),
+                 mig_recalled=40, spread10=2):
+        def refuse(*a, **k):
+            raise AssertionError("post-ship tests stub every database access")
+        self.ctx = quiet_ctx(tmp_path, scratch_prefix="raas_q1_t_q1_", raw_connect=refuse)
+        self.questions = attrib.load_questions(self.ctx)
+        self.calls = {"pass": [], "copies": [], "migrate": []}
+        cells = {}
+        for scale in attrib.SCALES:
+            rows = [{"id": q["id"], "top8": [f"{q['id']}#{scale}"], "fully_recalled": i < 40}
+                    for i, q in enumerate(self.questions)]
+            cells[attrib.cell_key(scale, f"{shipped}.hybrid")] = {
+                "metrics": {"fully_recalled": 40, "hard_fully_recalled": 10}, "questions": rows}
+        attrib.Evidence(self.ctx.evidence_path, {
+            "prereg_sha256": "x", "cells": cells, "decision": {"shipped": shipped, "reason": "bar"},
+            "bar": {"spreads": {"spread10": spread10}}, "answer": {"shipped": shipped}}).save()
+        differ = differ or {}
+
+        def unpatched_pass(ctx, guard, database, scale):
+            self.calls["pass"].append(database)
+            return [{"top8": ["other#0"] if q["id"] in differ.get(database, ()) else [f"{q['id']}#{scale}"]}
+                    for q in self.questions]
+
+        def make_copy(ctx, guard, ev, budget, template, name, record):
+            self.calls["copies"].append((template, name))
+            record["created"] = True
+            return record
+
+        def migrate(url):
+            self.calls["migrate"].append(attrib.url_database(url))
+            return ["003_hnsw_m32"]
+
+        def score_pass(questions, records, truth, **kw):
+            rows = [{"id": q["id"], "fully_recalled": i < mig_recalled} for i, q in enumerate(questions)]
+            return {"metrics": {"fully_recalled": mig_recalled, "hard_fully_recalled": 9}, "questions": rows}
+
+        monkeypatch.setattr(attrib, "unpatched_pass", unpatched_pass)
+        monkeypatch.setattr(attrib, "make_copy", make_copy)
+        monkeypatch.setattr(attrib.db, "migrate", migrate)
+        monkeypatch.setattr(attrib, "index_catalog", lambda guard, database: {
+            "reloptions": catalog[0], "indisvalid": catalog[1]})
+        monkeypatch.setattr(attrib, "score_pass", score_pass)
+        monkeypatch.setattr(attrib, "truth_for", lambda ctx, scale: None)
+
+    def run(self, *extra) -> int:
+        return attrib.main(["report", "--post-ship", *extra], self.ctx)
+
+    @property
+    def decision(self) -> dict:
+        return json.loads(self.ctx.evidence_path.read_text())["decision"]
+
+
+def test_post_ship_check_s1(tmp_path, monkeypatch, capsys):
+    ps = PostShip(tmp_path / "a", monkeypatch, "S1-200")
+    assert ps.run() == 0
+    post = ps.decision["post_ship_check"]
+    assert post["setting"] == "S1-200" and post["passed"] is True
+    assert ps.calls["pass"] == ["raas", "raas_10x"], "S1 identity runs on the shipped databases, stubbed"
+    assert {post["identity"][s]["n_identical"] for s in attrib.SCALES} == {len(ps.questions)}
+    assert ps.calls["copies"] == [] and ps.calls["migrate"] == []
+    assert ps.run("--ruling", "ship", "--ruling-ref", "gk, 2026-12-07") == 2, "rulings are for S2 only"
+
+    q = ps.questions[3]["id"]
+    ps = PostShip(tmp_path / "b", monkeypatch, "S1-400", differ={"raas_10x": {q}})
+    assert ps.run() == 3
+    assert "post_ship_identity" in capsys.readouterr().err
+    post = ps.decision["post_ship_check"]
+    assert post["passed"] is False and post["identity"]["10x"]["differing"] == [q]
+    assert post["identity"]["1x"]["differing"] == []
+
+
+def test_post_ship_check_s2(tmp_path, monkeypatch, capsys):
+    s2 = {s: f"raas_q1_t_q1_s2_{s}" for s in attrib.SCALES}
+    mig = "raas_q1_t_q1_s2mig_1x"
+
+    ps = PostShip(tmp_path / "pass", monkeypatch, "S2", mig_recalled=42)
+    assert ps.run() == 0
+    post = ps.decision["post_ship_check"]
+    assert post["passed"] is True and post["identity"]["passed"] is True
+    assert ps.calls["pass"] == [s2["1x"], s2["10x"], mig]
+    assert ps.calls["copies"] == [("raas", mig)]
+    assert ps.calls["migrate"] == [mig], "migrate only ever runs on the s2mig URL"
+    m = post["migrated_1x"]
+    assert (m["fully_recalled"], m["s2_fully_recalled"], m["difference"], m["tolerance"]) == (42, 40, 2, 2)
+    assert m["reloptions_ok"] and m["indisvalid"] is True and m["within_tolerance"]
+    assert (m["hard_fully_recalled"], m["s2_hard_fully_recalled"], m["gross_flips"]) == (9, 10, 2)
+    assert ps.run("--ruling", "no_ship", "--ruling-ref", "gk, 2026-12-07") == 2, "no ruling on a passed check"
+
+    q = ps.questions[0]["id"]
+    ps = PostShip(tmp_path / "ident", monkeypatch, "S2", differ={s2["1x"]: {q}})
+    assert ps.run() == 3
+    assert "post_ship_identity" in capsys.readouterr().err
+    post = ps.decision["post_ship_check"]
+    assert post["passed"] is False and post["migrated_1x"] is None
+    assert ps.calls["copies"] == [] and ps.calls["migrate"] == []
+
+    ps = PostShip(tmp_path / "tol", monkeypatch, "S2", mig_recalled=43)
+    assert ps.run() == 0
+    post = ps.decision["post_ship_check"]
+    assert post["passed"] is False and post["migrated_1x"]["within_tolerance"] is False
+    assert ps.decision["shipped"] == "S2", "a failed check ships S2 only by a ruling"
+    assert ps.run("--ruling", "no_ship") == 2, "a ruling needs --ruling-ref"
+    assert attrib.main(["report", "--ruling", "no_ship", "--ruling-ref", "x"], ps.ctx) == 2
+    assert ps.run("--ruling", "no_ship", "--ruling-ref", "gk, 2026-12-07") == 0
+    dec = json.loads(ps.ctx.evidence_path.read_text())
+    assert dec["decision"]["shipped"] == "none" and dec["answer"]["shipped"] == "none"
+    assert "no_ship" in dec["decision"]["reason"]
+    assert dec["decision"]["post_ship_check"]["ruling"]["ref"] == "gk, 2026-12-07"
+    assert set(ps.calls["migrate"]) == {mig}
+
+    ps = PostShip(tmp_path / "unspread", monkeypatch, "S2", mig_recalled=41, spread10=None)
+    assert ps.run() == 0 and ps.decision["post_ship_check"]["migrated_1x"]["tolerance"] == 1
+
+    for name, catalog in (("rel", ("m=16,ef_construction=64", True)), ("invalid", (attrib.MIG_RELOPTIONS, False))):
+        ps = PostShip(tmp_path / name, monkeypatch, "S2", catalog=catalog)
+        assert ps.run() == 0
+        assert ps.decision["post_ship_check"]["passed"] is False, name
+        assert ps.calls["migrate"] == [mig]
+
+
+def synthetic_evidence(ctx: attrib.Ctx, prereg: dict) -> dict:
+    """A complete evidence file every `verify` check accepts: all cells valid or recall-only, except 10x S2.hybrid,
+    unconfirmed by the gate budget and recalled from a fallback pass."""
+    n = len(attrib.load_questions(ctx))
+    sha, th, t = prereg["prereg_sha256"], ctx.th, attrib.now_iso()
+    windows: list[dict] = []
+    ids = [q["id"] for q in attrib.load_questions(ctx)]
+
+    def window(wid, kind, subject, scale, limit, **kw):
+        windows.append({"id": wid, "kind": kind, kind: subject, "scale": scale, "attempt": 1, "prereg_sha256": sha,
+                        "started_at": t, "finished_at": t, "limit_1m": limit, "valid": True, "invalid_reason": None,
+                        **kw})
+
+    plans = {"generic_plans": 0, "vector_generic_plans": 0}
+    cells, explain, builds = {}, {}, {}
+    for scale in attrib.SCALES:
+        for cid in attrib.ALL_CELLS:
+            cell = attrib.parse_cell(cid)
+            per_pass = n if cell.uses_vector else 0
+            e = {"metrics": {"fully_recalled": 40, "gold_recall_at_8": 0.5, "hard_fully_recalled": 10,
+                             "leak_rate": 0.0, "p50_ms": None, "p95_ms": None, "p95_question_median_ms": None},
+                 "questions": [{"id": q, "fully_recalled": i < 40, "top8": [f"{q}#0"]} for i, q in enumerate(ids)],
+                 "plan_check": None, "stages": None, "other_bound_ok": None, "nondeterministic_questions": None,
+                 "passes": [], "window_ids": []}
+            if cell.uses_vector:
+                e["plan_check"] = ({"n_hnsw": 0, "n_no_vector_index": n, "n_other": 0} if cell.exact
+                                   else {"n_hnsw": n, "n_no_vector_index": 0, "n_other": 0})
+            if not cell.timed:
+                e.update(latency_status="not_timed", recall_from="recall_only_pass", embedded_texts=per_pass,
+                         passes=[{"pass_id": f"{scale}-{cid}-r", "kind": "recall_only", "n_calls": n,
+                                  "embedded_texts": per_pass, **plans}])
+                e["metrics"]["n_calls"] = n
+            elif (scale, cid) == ("10x", "S2.hybrid"):
+                e.update(latency_status="unconfirmed", unconfirmed_reason="gate_budget", recall_from="fallback_pass",
+                         recall_from_window_id=None, embedded_texts=n,
+                         passes=[{"pass_id": f"{scale}-{cid}-f", "kind": "fallback", "n_calls": n,
+                                  "embedded_texts": n, **plans}])
+                e["metrics"]["n_calls"] = n
+            else:
+                wid = f"{scale}-{cid}-w1"
+                window(wid, "cell", cid, scale, th.limit_1m("query"), embedded_texts=attrib.TIMED_PASSES * n,
+                       **plans)
+                e.update(latency_status="valid", unconfirmed_reason=None, recall_from="first_pass",
+                         recall_from_window_id=wid, window_ids=[wid], other_bound_ok=True,
+                         nondeterministic_questions=0, embedded_texts=attrib.TIMED_PASSES * n,
+                         stages={s: {"tail_mean_ms": 1.0, "tail_share": 0.1} for s in attrib.STAGES})
+                e["metrics"].update(p50_ms=10.0, p95_ms=20.0, p95_question_median_ms=19.0,
+                                    n_calls=attrib.TIMED_PASSES * n)
+            if cell.search == "hnsw" and cell.uses_vector:
+                e["ann"] = {"ann_overlap_at_40_mean": 0.9, "ann_overlap_at_40_min": 0.5, "underfilled_questions": 0}
+            if cell.acloff:
+                e.update(unpermitted_in_top8=0, gold_not_openable=0)
+            if cell.acl == "post_filter":
+                e["pf_underfilled"] = 0
+            cells[attrib.cell_key(scale, cid)] = e
+        wid = f"{scale}-explain-w1"
+        window(wid, "explain", "S0.hybrid", scale, th.limit_1m("query"), **plans)
+        row = {f: 1 for f in attrib.EXPLAIN_FIELDS}
+        k = min(attrib.EXPLAIN_N, n)
+        explain[scale] = {"status": "valid", "window_id": wid, "window_ids": [wid],
+                          "vector": [dict(row) for _ in range(k)], "keyword": [dict(row) for _ in range(k)]}
+        for copy, spec in attrib.COPIES.items():
+            name = attrib.scratch_name(ctx, copy, scale)
+            b = {"copy": copy, "template": ctx.databases[scale], "scale": scale, "setting": spec["setting"],
+                 "m": spec["m"], "ef_construction": spec["ef_construction"], "seconds": 1.0, "window_ids": []}
+            if spec["gated"]:
+                bw = f"{scale}-build-{copy}-w1"
+                window(bw, "build", name, scale, th.limit_1m("build", 2))
+                b.update(workers=2, timing_status="valid", window_ids=[bw])
+            else:
+                b.update(timing_status="ungated", n_deleted=5, chunks_after=995)
+            builds[name] = b
+    window("calibration-w1", "calibration", "S0.hybrid", "10x", th.limit_1m("query"),
+           embedded_texts=attrib.TIMED_PASSES * n, **plans)
+    snap = {"databases": {ctx.databases[s]: {"chunks": 1000, "documents": 10} for s in attrib.SCALES},
+            "npz_sha256": {"1x": "a" * 64, "10x": "b" * 64}, "marker_hit": True}
+    data = {**prereg, "cells": cells, "windows": windows, "explain": explain, "builds": builds,
+            "near_duplicates": {s: {"n_excluded": 5, "n_control": 5, "npz_check": {"passed": True}}
+                                for s in attrib.SCALES},
+            "displacement": {"summary": {"n_lost": 0}},
+            "snapshot": {"before": snap, "after": json.loads(json.dumps(snap))},
+            "statements": [{"ts": t, "database": "raas_q1_s2_1x", "target": "raas_q1_s2_1x", "kind": "CREATE INDEX",
+                            "sql_head": "CREATE INDEX chunks_embedding"}],
+            "statement_counts": {"raas": {"SET plan_cache_mode": 3, "SET hnsw.ef_search": 2, "TRANSACTION": 2}},
+            "gate_budget": {"budget_s": th.total_wait_budget_s, "waited_s": 0.0, "exhausted": False,
+                            "exhausted_at": None, "unconfirmed_by_budget": ["10x/S2.hybrid"]},
+            "calibration": {"window_id": "calibration-w1", "status": "measured", "exceeds_allowance": False},
+            "runs": [{"cmd": "step1", "started_at": t, "prereg_sha256": sha}]}
+    out = attrib.analyse(data)
+    dec = attrib.finalize_decision(out["decision"], None)
+    out["answer"]["shipped"] = dec["shipped"]
+    data.update(attribution=out["attribution"], bar=out["bar"], decision=dec, answer=out["answer"], complete=True)
+    return data
+
+
+@pytest.fixture(scope="module")
+def verify_base(tmp_path_factory):
+    h = HarnessRepo(tmp_path_factory.mktemp("verify"))
+    h.prereg_and_tag()
+    prereg = json.loads(h.ctx.evidence_path.read_text())
+    return h.ctx, synthetic_evidence(h.ctx, prereg)
+
+
+def run_verify(ctx, data) -> tuple[int, str]:
+    import dataclasses
+    import io
+
+    ctx.evidence_path.write_text(json.dumps(data))
+    buf = io.StringIO()
+    code = attrib.main(["verify"], dataclasses.replace(ctx, out=buf))
+    return code, buf.getvalue()
+
+
+def test_verify_passes_synthetic(verify_base):
+    ctx, data = verify_base
+    code, out = run_verify(ctx, data)
+    assert code == 0, out
+    assert [line.split()[1] for line in out.splitlines() if line.startswith("ok ")] == [
+        name for name, _ in attrib.VERIFY_CHECKS]
+    assert "shipped none" in out
+
+
+def _cell(key):
+    return lambda d: d["cells"][key]
+
+
+def _win(d, wid):
+    return next(w for w in d["windows"] if w["id"] == wid)
+
+
+def _attempts_unconfirmed(d):
+    """10x S1-400 unconfirmed after five attempts, but still carrying its stage timings."""
+    e = d["cells"]["10x/S1-400.hybrid"]
+    e.update(latency_status="unconfirmed", unconfirmed_reason="attempts")
+    e["metrics"].update(p50_ms=None, p95_ms=None, p95_question_median_ms=None)
+    _win(d, e["window_ids"][0]).update(valid=False, invalid_reason="load")
+
+
+VIOLATIONS = [
+    ("complete", lambda d: d.update(complete=False)),
+    ("cells", lambda d: d["cells"].pop("10x/X3.hybrid")),
+    ("latency", lambda d: d["cells"]["1x/S0.hybrid"]["metrics"].update(p95_ms=None)),
+    ("latency", lambda d: d["cells"]["1x/S0.keyword"]["metrics"].update(p50_ms=5.0)),
+    ("latency", lambda d: _win(d, "1x-X.hybrid-w1").update(valid=False, invalid_reason="load")),
+    ("generic_plans", lambda d: _win(d, "10x-S0.hybrid-w1").update(generic_plans=2)),
+    ("generic_plans", lambda d: d["cells"]["1x/X.vector"]["passes"][0].update(vector_generic_plans=1)),
+    ("snapshot", lambda d: d["snapshot"]["after"]["databases"]["raas"].update(chunks=999)),
+    ("snapshot", lambda d: d["snapshot"]["after"]["npz_sha256"].update({"10x": "c" * 64})),
+    ("snapshot", lambda d: d["snapshot"]["after"].update(marker_hit=False)),
+    ("statement_log", lambda d: d["statements"].append({"ts": "t", "database": "raas", "target": "raas",
+                                                        "kind": "DELETE", "sql_head": "DELETE FROM chunks"})),
+    ("statement_log", lambda d: d["statement_counts"]["raas"].update({"SET work_mem": 1})),
+    ("plan_check", lambda d: d["cells"]["10x/S1-200.hybrid"]["plan_check"].update(n_hnsw=89)),
+    ("plan_check", lambda d: d["cells"]["1x/X.vector"]["plan_check"].update(n_no_vector_index=89)),
+    ("other_bound", lambda d: d["cells"]["1x/S0.hybrid"].update(other_bound_ok=False)),
+    ("other_bound", _attempts_unconfirmed),
+    ("recall_from", lambda d: d["cells"]["10x/S2.hybrid"].update(unconfirmed_reason="attempts")),
+    ("recall_from", lambda d: d["cells"]["1x/S0.hybrid"].update(recall_from="fallback_pass")),
+    ("recall_from", lambda d: d["cells"]["1x/X.vector"].update(recall_from="first_pass")),
+    ("n_calls", lambda d: d["cells"]["10x/S2.hybrid"]["metrics"].update(n_calls=450)),
+    ("n_calls", lambda d: d["cells"]["10x/S2.hybrid"].update(nondeterministic_questions=0)),
+    ("n_calls", lambda d: d["cells"]["1x/S0.hybrid"].update(nondeterministic_questions=None)),
+    ("embedded_texts", lambda d: d["cells"]["1x/X.vector"]["passes"][0].pop("embedded_texts")),
+    ("embedded_texts", lambda d: _win(d, "1x-S0.vector-w1").update(embedded_texts=540)),
+    ("embedded_texts", lambda d: d["cells"]["1x/S0.keyword"].update(embedded_texts=90)),
+    ("leaks", lambda d: d["cells"]["10x/PF.hybrid"]["metrics"].update(leak_rate=0.01)),
+    ("leaks", lambda d: d["cells"]["1x/S0.hybrid"]["questions"][0].update(note="CNRY-0001")),
+    ("bare_recall", lambda d: d["cells"]["1x/S0.hybrid"]["metrics"].update(recall=0.5)),
+    ("explain", lambda d: d["explain"]["10x"]["vector"].pop()),
+    ("explain", lambda d: d["explain"]["1x"]["keyword"][0].pop("index_names")),
+    ("explain", lambda d: _win(d, "1x-explain-w1").update(valid=False, invalid_reason="load")),
+    ("load_gate", lambda d: _win(d, "1x-S0.hybrid-w1").update(limit_1m=5.0)),
+    ("load_gate", lambda d: d["gate_budget"].update(budget_s=1000.0)),
+    ("load_gate", lambda d: d["calibration"].update(exceeds_allowance=None)),
+    ("prereg", lambda d: d["runs"][0].update(prereg_sha256="0" * 64)),
+    ("prereg", lambda d: _win(d, "calibration-w1").update(started_at="2000-01-01T00:00:00+00:00")),
+    ("prereg", lambda d: d["preregistration"]["ablations"].update(A1="edited")),
+    ("shipped", lambda d: d["decision"].update(shipped="S2")),
+    ("shipped", lambda d: d["answer"].pop("s3_history")),
+    ("shipped", lambda d: d["answer"]["valid_qualifying_10x"].update(count=4)),
+    ("builds", lambda d: d["builds"]["raas_q1_ctrl_1x"].update(timing_status="valid")),
+    ("builds", lambda d: d["builds"]["raas_q1_dedup_10x"].update(n_deleted=4)),
+    ("builds", lambda d: d["builds"]["raas_q1_s2_10x"].update(m=16)),
+    ("near_duplicates", lambda d: d["near_duplicates"]["1x"].update(n_control=4)),
+    ("near_duplicates", lambda d: d["near_duplicates"]["10x"]["npz_check"].update(passed=False)),
+    ("cell_fields", lambda d: d["cells"]["1x/S0.hybrid"].pop("ann")),
+    ("cell_fields", lambda d: d["cells"]["10x/PF.vector"].pop("pf_underfilled")),
+    ("cell_fields", lambda d: d["cells"]["1x/X.hybrid.acloff"].update(gold_not_openable=None)),
+]
+
+
+def test_verify_violation_table_covers_every_check():
+    assert {name for name, _ in VIOLATIONS} == {name for name, _ in attrib.VERIFY_CHECKS}
+
+
+@pytest.mark.parametrize("check, mutate", VIOLATIONS, ids=[f"{n}-{i}" for i, (n, _) in enumerate(VIOLATIONS)])
+def test_verify_flags_each_violation(verify_base, check, mutate):
+    ctx, base = verify_base
+    data = json.loads(json.dumps(base))
+    mutate(data)
+    code, out = run_verify(ctx, data)
+    assert code == 1
+    assert out.splitlines()[-1].startswith(f"FAIL {check}:"), out
+
+
+def test_verify_files_allowed_list(tmp_path):
+    import dataclasses
+    import io
+
+    h = HarnessRepo(tmp_path)
+    base = h.repo.head()
+    h.prereg_and_tag()
+
+    def files(shipped=None) -> tuple[int, str]:
+        if shipped is not None:
+            data = json.loads(h.ctx.evidence_path.read_text())
+            data["decision"] = {"shipped": shipped}
+            h.ctx.evidence_path.write_text(json.dumps(data))
+        buf = io.StringIO()
+        return attrib.main(["verify", "--files", base], dataclasses.replace(h.ctx, out=buf)), buf.getvalue()
+
+    h.repo.commit("harness", {"scripts/attrib_10x.py": "# changed\n", "README.md": "readme\n",
+                              "docs/design.md": "design\n", "tests/test_retrieval.py": "# t\n"})
+    assert files() == (0, files()[1]) and "shipped none" in files()[1]
+    h.repo.commit("s1", {"config/deployment.yaml": "ef_search: 200\n", "app/retrieval.py": "# r\n"})
+    code, out = files()
+    assert code == 1 and "config/deployment.yaml" in out and "app/retrieval.py" in out
+    assert files("S1-200")[0] == 0
+    assert files("S1-400")[0] == 0
+    code, out = files("S2")
+    assert code == 1 and out.strip().endswith("config/deployment.yaml")
+    h.repo.commit("s2", {"app/migrations/003_hnsw_m32.sql": "-- m32\n"})
+    code, out = files("S1-200")
+    assert code == 1 and "app/migrations/003_hnsw_m32.sql" in out
+    h.repo.write("app/other.py", "x\n")
+    h.repo.commit("other")
+    code, out = files("S2")
+    assert code == 1 and "app/other.py" in out and "config/deployment.yaml" in out
+    assert attrib.main(["verify", "--files", "no-such-ref"], dataclasses.replace(h.ctx, out=io.StringIO())) == 1
