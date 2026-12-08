@@ -544,6 +544,134 @@ def test_prereg_hash_and_references():
     assert all(w["prereg_sha256"] == sha for w in data.get("windows", []))
 
 
+@pytest.fixture
+def mini_conn(app_index, hash_query_embedder):
+    from app import db
+
+    with db.connect(app_index.url, autocommit=True) as c:
+        c.execute("SET plan_cache_mode = force_custom_plan")
+        yield c
+
+
+class RecordingConn:
+    """Records every statement; `transaction()` is a no-op context."""
+
+    def __init__(self, rows=None):
+        self.sql: list[str] = []
+        self.params: list = []
+        self._rows = rows or {}
+
+    def execute(self, sql, params=None, **kw):
+        self.sql.append(sql)
+        self.params.append(params)
+        rows = next((v for k, v in self._rows.items() if k in sql), [])
+        return _Rows(rows)
+
+    def transaction(self):
+        from contextlib import nullcontext
+        return nullcontext()
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return list(self.rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+# --- AC-3, AC-4, AC-6, AC-14: research patches -------------------------------------------------------
+def test_research_path_restores_attributes():
+    from app import retrieval
+
+    before = {name: getattr(retrieval, name) for name in attrib.PATCHED}
+    for cid in ("S0.hybrid", "X.vector", "S1-400.hybrid", "S0.keyword"):
+        with attrib.research_path(cid):
+            assert any(getattr(retrieval, n) is not before[n] for n in attrib.PATCHED)
+        assert all(getattr(retrieval, n) is before[n] for n in attrib.PATCHED), cid
+    with pytest.raises(RuntimeError):
+        with attrib.research_path("X.hybrid"):
+            raise RuntimeError("boom")
+    assert all(getattr(retrieval, n) is before[n] for n in attrib.PATCHED)
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "vector", "keyword"])
+def test_research_path_s0_matches_eval(app_index, mini_conn, mode):
+    from eval.retrieval import evaluate
+    from tests.eval_support import mini_questions
+
+    questions = mini_questions()
+    expected = evaluate(questions, mode=mode, k=8, conn=mini_conn, source=app_index.source)["questions"]
+    with attrib.research_path(f"S0.{mode}") as rec:
+        got = [rec.call(mini_conn, q["asker"], q["question"], app_index.source)[1]["top8"] for q in questions]
+    assert got == [row["retrieved_chunk_ids"] for row in expected]
+    assert any(got)
+
+
+def test_stage_timers_sum_to_total(app_index, mini_conn):
+    ticks = {"t": 0.0}
+
+    def clock():
+        ticks["t"] += 0.001  # every reading advances 1 ms
+        return ticks["t"]
+
+    with attrib.research_path("S0.hybrid", clock=clock) as rec:
+        _, record = rec.call(mini_conn, "u001", "Finance note FIN-00004", app_index.source)
+    st = record["stages"]
+    assert set(st) == set(attrib.STAGES)
+    assert abs(sum(st.values()) - record["total"]) < 1e-9
+    # embed is read inside the vector ranker's span: 1 ms embed reading pair, vector_sql = span minus embed
+    assert st["embed"] == pytest.approx(1.0) and st["vector_sql"] > 0 and st["keyword_sql"] == pytest.approx(1.0)
+    assert st["principals"] == pytest.approx(1.0) and st["hydrate"] == pytest.approx(1.0)
+    assert st["recheck"] == pytest.approx(1.0) and st["postfilter"] == 0.0 and st["other"] >= 0
+    assert record["lists"]["vector"] and record["lists"]["recheck_out"] == record["top8"]
+    assert record["lists"]["recheck_in"] == record["lists"]["fused"][:8]
+
+
+def _settings_sql(cell_id, candidates=40):
+    from app import retrieval
+
+    rc = RecordingConn()
+    with attrib.research_path(cell_id):
+        retrieval._vector_settings(rc, candidates)
+    return rc.sql
+
+
+def test_exact_settings_emit_enable_indexscan_off():
+    from app import retrieval
+
+    shipped = RecordingConn()
+    retrieval._vector_settings(shipped, 40)
+    assert _settings_sql("S0.hybrid") == shipped.sql
+    assert _settings_sql("X.hybrid") == shipped.sql + ["SET LOCAL enable_indexscan = off"]
+    assert _settings_sql("D.X.hybrid")[-1] == "SET LOCAL enable_indexscan = off"
+    assert "SET LOCAL enable_indexscan = off" not in _settings_sql("S0R.hybrid")
+
+
+def test_s1_settings_emit_ef_search():
+    assert "SET LOCAL hnsw.ef_search = 200" in _settings_sql("S1-200.hybrid")
+    assert "SET LOCAL hnsw.ef_search = 400" in _settings_sql("S1-400.hybrid")
+    assert "SET LOCAL hnsw.ef_search = 100" in _settings_sql("PF.hybrid", candidates=400)
+    assert "SET LOCAL hnsw.ef_search = 100" in _settings_sql("S0.hybrid")
+    for cid in ("S1-200.hybrid", "S1-400.hybrid"):
+        assert not any("enable_indexscan" in s for s in _settings_sql(cid))
+
+
+def test_embedder_proxy_counts_texts():
+    from app.embed import HashEmbedder
+
+    rec = attrib.Recorder(attrib.parse_cell("S0.hybrid"), clock=lambda: 0.0)
+    proxy = attrib.EmbedderProxy(HashEmbedder(), rec)
+    proxy.embed(["a b", "c d"])
+    proxy.embed(["a b"])
+    assert proxy.count == 3 and proxy.name == "hash" and set(proxy.cache) == {"a b", "c d"}
+    proxy.reset()
+    assert proxy.count == 0 and set(proxy.cache) == {"a b", "c d"}
+
+
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):
     no_connect(monkeypatch)
     h = HarnessRepo(tmp_path)

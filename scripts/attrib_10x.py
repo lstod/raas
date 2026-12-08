@@ -629,6 +629,183 @@ def single_process(ctx: Ctx):
         os.close(fd)
 
 
+# --- research patches (spec §4 Patch context, AC-3, AC-4) ---------------------------------------------
+PATCHED = ("_vector_settings", "_vector_ranker", "_keyword_ranker", "_rank", "_hydrate", "_recheck",
+           "effective_principals", "embed")
+
+
+def vector_settings_for(cell: Cell):
+    """The vector ranker's SET LOCALs for `cell`: the shipped three, with `ef_search` replaced (S1, PF) or
+    `enable_indexscan = off` added (exact search)."""
+    ef_override = cell.spec["ef_search"]
+    exact = cell.exact
+
+    def _vector_settings(conn, candidates: int) -> None:
+        conn.execute("SET LOCAL plan_cache_mode = force_custom_plan")
+        conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+        ef = max(100, int(candidates)) if ef_override is None else int(ef_override)
+        conn.execute(f"SET LOCAL hnsw.ef_search = {ef:d}")
+        if exact:
+            conn.execute("SET LOCAL enable_indexscan = off")
+    return _vector_settings
+
+
+class EmbedderProxy:
+    """Times and counts every text the vector ranker embeds, and keeps question -> vector for plan checks."""
+
+    def __init__(self, inner, rec: "Recorder"):
+        self.inner, self.rec = inner, rec
+        self.name = inner.name
+        self.count = 0
+        self.cache: dict[str, Any] = {}
+
+    def embed(self, texts):
+        t0 = self.rec.clock()
+        out = self.inner.embed(texts)
+        self.rec.add("embed", self.rec.clock() - t0)
+        self.count += len(texts)
+        for text, vec in zip(texts, out):
+            self.cache[text] = vec
+        return out
+
+    def reset(self) -> None:
+        self.count = 0
+
+
+class EmbedShim:
+    """Stands in for the `embed` module inside `app.retrieval`; only `get_embedder` differs."""
+
+    def __init__(self, module, proxy: EmbedderProxy):
+        self._module, self._proxy = module, proxy
+
+    def get_embedder(self, name: str | None = None):
+        return self._proxy
+
+    def __getattr__(self, name: str):
+        return getattr(self._module, name)
+
+
+class Recorder:
+    """Per-call stage timings (ms) and captured lists of one research cell."""
+
+    def __init__(self, cell: Cell, clock):
+        self.cell, self.clock = cell, clock
+        self.proxy: EmbedderProxy | None = None
+        self._cur: dict | None = None
+
+    def add(self, stage: str, seconds: float) -> None:
+        if self._cur is not None:
+            self._cur["stages"][stage] += seconds * 1000.0
+
+    def stage_ms(self, stage: str) -> float:
+        return self._cur["stages"][stage] if self._cur is not None else 0.0
+
+    def capture(self, key: str, value: Any) -> None:
+        if self._cur is not None:
+            self._cur["lists"][key] = value
+
+    def call(self, conn, asker: str, question: str, source_dir, k: int = K) -> tuple[list, dict]:
+        """One `search_permitted` call, timed end to end; returns (hits, record)."""
+        from app import retrieval
+
+        self._cur = {"stages": {s: 0.0 for s in STAGES}, "lists": {}}
+        try:
+            t0 = self.clock()
+            hits = retrieval.search_permitted(asker, question, k, mode=self.cell.mode, conn=conn,
+                                              source_dir=str(source_dir))
+            total = (self.clock() - t0) * 1000.0
+            stages = self._cur["stages"]
+            stages["other"] = total - sum(v for s, v in stages.items() if s != "other")
+            record = {"total": total, "stages": dict(stages), "lists": self._cur["lists"],
+                      "top8": [h.chunk_id for h in hits], "docs": [h.doc_id for h in hits]}
+        finally:
+            self._cur = None
+        return list(hits), record
+
+
+def _timed(rec: Recorder, stage: str, fn):
+    def wrapper(*args, **kwargs):
+        t0 = rec.clock()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            rec.add(stage, rec.clock() - t0)
+    return wrapper
+
+
+def _vector_wrapper(rec: Recorder, inner):
+    def _vector_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter):
+        embed_before = rec.stage_ms("embed")
+        t0 = rec.clock()
+        ids = inner(conn, principals, query, candidates, exclude_superseded, acl_filter)
+        span = (rec.clock() - t0) * 1000.0
+        rec.add("vector_sql", (span - (rec.stage_ms("embed") - embed_before)) / 1000.0)
+        rec.capture("vector", list(ids))
+        rec.capture("vector_call", {"principals": list(principals), "candidates": int(candidates),
+                                    "exclude_superseded": bool(exclude_superseded), "acl_filter": bool(acl_filter)})
+        return ids
+    return _vector_ranker
+
+
+def _keyword_wrapper(rec: Recorder, inner):
+    def _keyword_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter):
+        t0 = rec.clock()
+        ids = inner(conn, principals, query, candidates, exclude_superseded, acl_filter)
+        rec.add("keyword_sql", rec.clock() - t0)
+        rec.capture("keyword", list(ids))
+        return ids
+    return _keyword_ranker
+
+
+def _rank_wrapper(rec: Recorder, inner):
+    def _rank(conn, user_principals, query, mode, candidates, **kwargs):
+        ranked = inner(conn, user_principals, query, mode, candidates, **kwargs)
+        rec.capture("fused", [c for c, _ in ranked])
+        return ranked
+    return _rank
+
+
+def _recheck_wrapper(rec: Recorder, inner):
+    def _recheck(user_id, hits, source_dir=None, **kwargs):
+        t0 = rec.clock()
+        kept, dropped = inner(user_id, hits, source_dir, **kwargs)
+        rec.add("recheck", rec.clock() - t0)
+        rec.capture("recheck_in", [h.chunk_id for h in hits])
+        rec.capture("recheck_out", [h.chunk_id for h in kept])
+        return kept, dropped
+    return _recheck
+
+
+@contextlib.contextmanager
+def research_path(cell: Cell | str, *, clock=None, keyword_ranker=None):
+    """Patch `app.retrieval` for `cell` and restore every attribute (`is`-identical) on exit or exception.
+
+    Yields a `Recorder`; `rec.call(conn, asker, question, source_dir)` runs one timed `search_permitted`.
+    `keyword_ranker` replaces the shipped keyword ranker (S3, S4, X3).
+    """
+    import time
+
+    from app import retrieval
+
+    cell = parse_cell(cell) if isinstance(cell, str) else cell
+    rec = Recorder(cell, clock or time.perf_counter)
+    originals = {name: getattr(retrieval, name) for name in PATCHED}
+    try:
+        rec.proxy = EmbedderProxy(originals["embed"].get_embedder(), rec)
+        retrieval.embed = EmbedShim(originals["embed"], rec.proxy)
+        retrieval._vector_settings = vector_settings_for(cell)
+        retrieval.effective_principals = _timed(rec, "principals", originals["effective_principals"])
+        retrieval._vector_ranker = _vector_wrapper(rec, originals["_vector_ranker"])
+        retrieval._keyword_ranker = _keyword_wrapper(rec, keyword_ranker or originals["_keyword_ranker"])
+        retrieval._rank = _rank_wrapper(rec, originals["_rank"])
+        retrieval._hydrate = _timed(rec, "hydrate", originals["_hydrate"])
+        retrieval._recheck = _recheck_wrapper(rec, originals["_recheck"])
+        yield rec
+    finally:
+        for name, obj in originals.items():
+            setattr(retrieval, name, obj)
+
+
 # --- CLI ----------------------------------------------------------------------------------------------
 def run_measuring(ctx: Ctx, cmd: str, fn) -> int:
     reason = refusal(ctx)
