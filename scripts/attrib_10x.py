@@ -408,6 +408,10 @@ def preregistration(ctx: Ctx) -> dict:
                     "questions file in file order; source/ at 1x, runs/source-10x/ at 10x",
             "connection": "every window and every recall-only pass opens a fresh autocommit connection and sets "
                           "plan_cache_mode = force_custom_plan for the session",
+            "set_local_unprepared": "the research path sends the shipped SET LOCALs with prepare=False (the statements "
+                                    "are unchanged): Postgres counts a generic plan for every execution of a prepared "
+                                    "parameterless statement, so prepared SETs would put generic_plans above 0 in "
+                                    "every window although no query plan depends on the connection's history",
             "timed": "wait for the gate; a warm-up pass of 90 calls discarded (stage timings and embed counts too); "
                      "5 timed passes of 90 calls (450); relfilenode and generic plans recorded after q1-window is "
                      "released; invalid if generic_plans or vector_generic_plans > 0, the relfilenode changed, the "
@@ -645,12 +649,14 @@ def vector_settings_for(cell: Cell):
     exact = cell.exact
 
     def _vector_settings(conn, candidates: int) -> None:
-        conn.execute("SET LOCAL plan_cache_mode = force_custom_plan")
-        conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+        # Never prepared: a parameterless statement always counts a generic plan in pg_prepared_statements,
+        # which would make every window's generic-plan check fail without any plan depending on history.
+        conn.execute("SET LOCAL plan_cache_mode = force_custom_plan", prepare=False)
+        conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order", prepare=False)
         ef = max(100, int(candidates)) if ef_override is None else int(ef_override)
-        conn.execute(f"SET LOCAL hnsw.ef_search = {ef:d}")
+        conn.execute(f"SET LOCAL hnsw.ef_search = {ef:d}", prepare=False)
         if exact:
-            conn.execute("SET LOCAL enable_indexscan = off")
+            conn.execute("SET LOCAL enable_indexscan = off", prepare=False)
     return _vector_settings
 
 
@@ -1480,8 +1486,9 @@ def _rebuild(conn, m: int, efc: int, clock=time.perf_counter) -> dict:
 
 
 def window_entry(ctx: Ctx, ev: "Evidence", *, wid: str, kind: str, subject_key: str, subject: str, scale: str,
-                 attempt: dict) -> dict:
-    """One `windows[]` entry from a `run_gated` attempt (a gate timeout has no samples)."""
+                 attempt: dict, sink: list | None = None) -> dict:
+    """One `windows[]` entry from a `run_gated` attempt (a gate timeout has no samples), appended to `sink`
+    (the caller adds a unit's windows to the evidence only once the unit finished)."""
     w = attempt.get("window") or {}
     entry = {"id": wid, "kind": kind, subject_key: subject, "scale": scale, "attempt": attempt["attempt"],
              "prereg_sha256": ev.data.get("prereg_sha256"), "started_at": w.get("started_at"),
@@ -1493,7 +1500,7 @@ def window_entry(ctx: Ctx, ev: "Evidence", *, wid: str, kind: str, subject_key: 
              "generic_plans": None, "vector_generic_plans": None, "relfilenode_start": None,
              "relfilenode_end": None, "valid": bool(attempt.get("valid")),
              "invalid_reason": attempt.get("invalid_reason")}
-    ev.data.setdefault("windows", []).append(entry)
+    (sink if sink is not None else ev.data.setdefault("windows", [])).append(entry)
     return entry
 
 
@@ -1536,10 +1543,11 @@ def build_index(ctx: Ctx, guard: Guard, ev: "Evidence", budget: loadgate.Budget,
     out = loadgate.run_gated(body, ctx.th, "build", budget, id=f"build-{database}", workers=workers,
                              prepare=prepare, cleanup=cleanup, loadavg=ctx.loadavg, foreign=ctx.foreign,
                              clocks=ctx.clocks, busy=ctx.busy_fn(), d=ctx.lock_dir, kill=ctx.kill)
-    built = None
+    built, windows = None, []
     for a in out["attempts"]:
         wid = f"w-{scale}-build-{setting}-{a['attempt']}"
-        window_entry(ctx, ev, wid=wid, kind="build", subject_key="build", subject=database, scale=scale, attempt=a)
+        window_entry(ctx, ev, wid=wid, kind="build", subject_key="build", subject=database, scale=scale, attempt=a,
+                     sink=windows)
         rec["window_ids"].append(wid)
         if a.get("result"):
             built = a["result"]
@@ -1557,8 +1565,342 @@ def build_index(ctx: Ctx, guard: Guard, ev: "Evidence", budget: loadgate.Budget,
             rec["built_ungated_after"] = out["reason"]
     with guard.connect(database, vector=False) as conn:
         rec["index_mb"] = index_mb(conn)
+    ev.data.setdefault("windows", []).extend(windows)
     ev.save()
     return rec
+
+
+# --- cell runners and recording rules (spec §4 Cell protocol; R1-R3; AC-4, AC-13 to AC-17) -----------
+SECOND_HOP_KEY = "retrieval.second_hop.enabled"
+RELFILENODE_SQL = "SELECT relfilenode FROM pg_class WHERE relname = 'chunks_embedding'"
+GENERIC_PLANS_SQL = "SELECT coalesce(sum(generic_plans), 0) FROM pg_prepared_statements"
+CALL_COLUMNS = ["q", "total", *STAGES]
+LISTS40_CELLS = ("S0.hybrid", "X.hybrid")
+_TRUTH: dict[str, SourceTruth] = {}
+
+
+def cell_key(scale: str, cell_id: str) -> str:
+    return f"{scale}/{cell_id}"
+
+
+def cell_database(ctx: Ctx, cell: Cell, scale: str) -> str:
+    return ctx.databases[scale] if cell.database == "as_built" else scratch_name(ctx, cell.database, scale)
+
+
+def load_questions(ctx: Ctx) -> list[dict]:
+    from eval.common import load_questions as _load
+
+    return _load(ctx.questions_path)
+
+
+def truth_for(ctx: Ctx, scale: str) -> SourceTruth:
+    key = str(Path(ctx.sources[scale]).resolve())
+    if key not in _TRUTH:
+        _TRUTH[key] = SourceTruth(ctx.sources[scale])
+    return _TRUTH[key]
+
+
+def open_cell_conn(guard: Guard, database: str) -> GuardedConnection:
+    """A fresh autocommit connection with the session's `plan_cache_mode = force_custom_plan`."""
+    conn = guard.connect(database, autocommit=True)
+    conn.execute("SET plan_cache_mode = force_custom_plan")
+    return conn
+
+
+def relfilenode(conn) -> int | None:
+    row = conn.execute(RELFILENODE_SQL).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
+def generic_plan_counts(conn) -> tuple[int, int]:
+    """(generic plans over all prepared statements, `eval.retrieval.vector_generic_plans`)."""
+    from eval.retrieval import vector_generic_plans
+
+    total = conn.execute(GENERIC_PLANS_SQL, prepare=False).fetchone()[0]
+    return int(total or 0), int(vector_generic_plans(conn))
+
+
+def plan_check(conn, cell: Cell, vector_calls: dict[str, dict], vectors: dict[str, Any]) -> dict | None:
+    """Per question, `EXPLAIN (FORMAT JSON)` of the cell's actual vector SQL and parameters under its SET LOCALs
+    (custom plan), classified by the index it used. None for keyword cells."""
+    from app import retrieval
+
+    if not cell.uses_vector:
+        return None
+    by_question = {}
+    settings = vector_settings_for(cell)
+    for qid, call in vector_calls.items():
+        where, params = retrieval._where(call["principals"], call["exclude_superseded"], call["acl_filter"])
+        params = {**params, "qvec": retrieval._vector_literal(vectors[qid]), "candidates": int(call["candidates"])}
+        with conn.transaction():
+            settings(conn, int(call["candidates"]))
+            row = conn.execute("EXPLAIN (FORMAT JSON) " + retrieval.VECTOR_SQL.format(where=where), params,
+                               prepare=False).fetchone()
+        by_question[qid] = classify_plan(row[0] if row else None)
+    return plan_check_summary(by_question)
+
+
+def run_pass(rec: Recorder, conn, questions: list[dict], source) -> list[dict]:
+    out = []
+    for i, q in enumerate(questions):
+        _, record = rec.call(conn, q["asker"], q["question"], source)
+        record["q"] = i
+        out.append(record)
+    return out
+
+
+def _compact_calls(records: list[dict]) -> list[dict]:
+    return [{"q": r["q"], "total": r["total"], "stages": dict(r["stages"])} for r in records]
+
+
+def _vector_inputs(questions: list[dict], records: list[dict], vectors: dict[str, Any]) -> tuple[dict, dict]:
+    calls, vecs = {}, {}
+    for q, r in zip(questions, records):
+        call = (r.get("lists") or {}).get("vector_call")
+        if call is not None and q["question"] in vectors:
+            calls[q["id"]], vecs[q["id"]] = call, vectors[q["question"]]
+    return calls, vecs
+
+
+def save_lists(ctx: Ctx, scale: str, cell_id: str, questions: list[dict], records: list[dict]) -> Path:
+    """The recall unit's per-question lists (ids only), for overlap@40 and displacement; gitignored."""
+    path = Path(ctx.lists_dir) / scale / f"{cell_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    keep = ("vector", "keyword", "fused", "recheck_in", "recheck_out")
+    data = {q["id"]: {**{k: (r.get("lists") or {}).get(k) for k in keep}, "top8": r["top8"]}
+            for q, r in zip(questions, records)}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+def load_lists(ctx: Ctx, scale: str, cell_id: str) -> dict | None:
+    path = Path(ctx.lists_dir) / scale / f"{cell_id}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _base_entry(ctx: Ctx, cell: Cell, scale: str, database: str) -> dict:
+    return {"setting": cell.setting, "mode": cell.mode, "search": cell.search, "acl": cell.acl,
+            "database": database, "kind": "timed" if cell.timed else "recall_only", "window_ids": [],
+            "latency_status": None, "unconfirmed_reason": None, "recall_from": None, "recall_from_window_id": None,
+            "metrics": {}, "stages": None, "other_bound_ok": None, "ann": None, "plan_check": None,
+            "embedded_texts": None, "nondeterministic_questions": None, "gold_not_openable": None,
+            "unpermitted_in_top8": None, "pf_underfilled": None, "questions": [], "passes": [],
+            "second_hop_flag": None, "calls": None, "lists40": None}
+
+
+def _score_into(entry: dict, ctx: Ctx, cell: Cell, scale: str, questions: list[dict], records: list[dict]) -> None:
+    scored = score_pass(questions, records, truth_for(ctx, scale), acloff=cell.acloff)
+    entry["metrics"].update(scored["metrics"])
+    entry["questions"] = scored["questions"]
+    if cell.acloff:
+        entry["gold_not_openable"] = scored["gold_not_openable"]
+        entry["unpermitted_in_top8"] = scored["unpermitted_in_top8"]
+    if cell.acl == "post_filter":
+        entry["pf_underfilled"] = sum(
+            1 for r in records
+            if any(((r.get("lists") or {}).get(f"pf_{k}") or {}).get("underfilled") for k in ("vector", "keyword")))
+    if cell.id in LISTS40_CELLS:
+        entry["lists40"] = {q["id"]: (r.get("lists") or {}).get("vector") for q, r in zip(questions, records)}
+    save_lists(ctx, scale, cell.id, questions, records)
+
+
+def run_recall_pass(ctx: Ctx, guard: Guard, budget: loadgate.Budget, cell: Cell, scale: str, *, kind: str,
+                    s3_df=None) -> dict:
+    """One untimed, ungated pass in file order on a fresh connection (recall-only or fallback). A pass with
+    generic plans above 0 is redone, up to 5 times, then stops with `recall_pass_generic_plans`."""
+    questions = load_questions(ctx)
+    source = ctx.sources[scale]
+    database = cell_database(ctx, cell, scale)
+    lane_wait = ungated_wait(ctx, budget, f"{kind} pass {scale}/{cell.id}")
+    redone = []
+    for n in range(1, RECALL_PASS_TRIES + 1):
+        conn = open_cell_conn(guard, database)
+        try:
+            started = now_iso()
+            with research_path(cell, s3_df=s3_df) as rec:
+                records = run_pass(rec, conn, questions, source)
+                embedded, vectors = rec.proxy.count, dict(rec.proxy.cache)
+            finished = now_iso()
+            plans, vplans = generic_plan_counts(conn)
+            unit = {"pass_id": f"p-{scale}-{cell.id}-{n}", "kind": kind, "started_at": started,
+                    "finished_at": finished, "n_calls": len(records), "embedded_texts": embedded,
+                    "generic_plans": plans, "vector_generic_plans": vplans}
+            if plans or vplans:
+                redone.append(unit)
+                continue
+            calls, vecs = _vector_inputs(questions, records, vectors)
+            check = plan_check(conn, cell, calls, vecs)
+            return {"unit": unit, "records": records, "plan_check": check, "redone": redone, "lane_wait": lane_wait,
+                    "questions": questions}
+        finally:
+            conn.close()
+    raise Stop("recall_pass_generic_plans", f"{scale}/{cell.id}: {RECALL_PASS_TRIES} passes with generic plans > 0")
+
+
+def run_recall_only_cell(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, cell: Cell, scale: str, *,
+                         s3_df=None) -> dict:
+    database = cell_database(ctx, cell, scale)
+    out = run_recall_pass(ctx, guard, budget, cell, scale, kind="recall_only", s3_df=s3_df)
+    entry = _base_entry(ctx, cell, scale, database)
+    entry.update(latency_status="not_timed", recall_from="recall_only_pass", plan_check=out["plan_check"],
+                 embedded_texts=out["unit"]["embedded_texts"], passes=[out["unit"]], redone_passes=out["redone"],
+                 lane_wait=out["lane_wait"], second_hop_flag=config.get(SECOND_HOP_KEY))
+    _score_into(entry, ctx, cell, scale, out["questions"], out["records"])
+    entry["metrics"].update(p50_ms=None, p95_ms=None, p95_question_median_ms=None, n_calls=out["unit"]["n_calls"])
+    return entry
+
+
+def run_fallback_pass(ctx: Ctx, guard: Guard, budget: loadgate.Budget, cell: Cell, scale: str, entry: dict, *,
+                      s3_df=None) -> dict:
+    """A timed cell the budget left `unconfirmed` before any attempt completed: one ungated pass, run like a
+    recall-only cell; its latency stays `unconfirmed` (`gate_budget`)."""
+    out = run_recall_pass(ctx, guard, budget, cell, scale, kind="fallback", s3_df=s3_df)
+    entry.update(recall_from="fallback_pass", plan_check=out["plan_check"],
+                 embedded_texts=out["unit"]["embedded_texts"], passes=[out["unit"]], redone_passes=out["redone"],
+                 nondeterministic_questions=None)
+    _score_into(entry, ctx, cell, scale, out["questions"], out["records"])
+    entry["metrics"]["n_calls"] = out["unit"]["n_calls"]
+    return entry
+
+
+def run_timed_cell(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, cell: Cell, scale: str, *,
+                   s3_df=None) -> dict:
+    """A load-gated query window per attempt (L's gated sequence, up to 5): a fresh connection, a discarded
+    warm-up pass, then 5 timed passes in file order. After `q1-window` is released: the end `relfilenode`, the
+    generic-plan counts, the validity checks and (once, for the attempt the recall comes from) the plan check."""
+    questions = load_questions(ctx)
+    source = ctx.sources[scale]
+    database = cell_database(ctx, cell, scale)
+    key = cell_key(scale, cell.id)
+    info: dict[int, dict] = {}
+    state = {"attempt": 0}
+
+    def prepare(n):
+        state["attempt"] = n
+        conn = open_cell_conn(guard, database)
+        info[n] = {"conn": conn, "second_hop_flag": config.get(SECOND_HOP_KEY), "relfilenode_start": relfilenode(conn)}
+        return info[n]
+
+    def body(_slot, prep):
+        with research_path(cell, s3_df=s3_df) as rec:
+            run_pass(rec, prep["conn"], questions, source)  # warm-up, discarded with its timings and embeds
+            rec.proxy.reset()
+            passes = [run_pass(rec, prep["conn"], questions, source) for _ in range(TIMED_PASSES)]
+            embedded, vectors = rec.proxy.count, dict(rec.proxy.cache)
+        return {"calls": [c for p in passes for c in _compact_calls(p)], "pass1": passes[0],
+                "top8s": [{questions[r["q"]]["id"]: r["top8"] for r in p} for p in passes],
+                "embedded_texts": embedded, "vectors": vectors}
+
+    def check(prep, result):
+        conn = prep["conn"]
+        prep["relfilenode_end"] = relfilenode(conn)
+        prep["generic_plans"], prep["vector_generic_plans"] = generic_plan_counts(conn)
+        if result is not None and not any("plan_check" in i for i in info.values()):
+            calls, vecs = _vector_inputs(questions, result["pass1"], result["vectors"])
+            prep["plan_check"] = plan_check(conn, cell, calls, vecs)
+        if prep["generic_plans"] or prep["vector_generic_plans"]:
+            return "generic_plans"
+        if prep["relfilenode_end"] != prep["relfilenode_start"]:
+            return "relfilenode_changed"
+        return None
+
+    def cleanup(prep):
+        if prep is not None and not prep["conn"].closed:
+            prep["conn"].close()
+
+    out = loadgate.run_gated(body, ctx.th, "query", budget, id=key, prepare=prepare, check=check, cleanup=cleanup,
+                             loadavg=ctx.loadavg, foreign=ctx.foreign, clocks=ctx.clocks, busy=ctx.busy_fn(),
+                             d=ctx.lock_dir, kill=ctx.kill)
+    entry = _base_entry(ctx, cell, scale, database)
+    entry["_windows"] = []
+    first = None
+    for a in out["attempts"]:
+        n = a["attempt"]
+        wid = f"w-{scale}-{cell.id}-{n}"
+        w = window_entry(ctx, ev, wid=wid, kind="cell", subject_key="cell", subject=cell.id, scale=scale, attempt=a,
+                         sink=entry["_windows"])
+        prep = info.get(n, {})
+        w.update(generic_plans=prep.get("generic_plans"), vector_generic_plans=prep.get("vector_generic_plans"),
+                 relfilenode_start=prep.get("relfilenode_start"), relfilenode_end=prep.get("relfilenode_end"),
+                 embedded_texts=a["result"]["embedded_texts"] if a.get("result") else None)
+        entry["window_ids"].append(wid)
+        if first is None and a.get("result") is not None:
+            first = (wid, a, prep)
+    entry["second_hop_flag"] = next((i["second_hop_flag"] for i in info.values()), config.get(SECOND_HOP_KEY))
+    valid = next((a for a in out["attempts"] if a["valid"]), None)
+    entry["latency_status"] = "valid" if valid else "unconfirmed"
+    entry["unconfirmed_reason"] = None if valid else out["reason"]
+    entry["metrics"].update(p50_ms=None, p95_ms=None, p95_question_median_ms=None)
+    if valid is not None:
+        calls = valid["result"]["calls"]
+        stats = latency_stats(calls)
+        entry["metrics"].update(p50_ms=stats["p50_ms"], p95_ms=stats["p95_ms"],
+                                p95_question_median_ms=stats["p95_question_median_ms"])
+        entry["stages"] = stats["stages"]
+        entry["other_bound_ok"] = other_bound_ok(calls)
+        entry["calls"] = {"columns": CALL_COLUMNS, "rows": [
+            [c["q"], round(c["total"], 3), *(round(c["stages"][s], 3) for s in STAGES)] for c in calls]}
+    if out["reason"] == "gate_budget":
+        budget.mark_unconfirmed(key)
+    if first is not None:
+        wid, a, prep = first
+        result = a["result"]
+        entry.update(recall_from="first_pass", recall_from_window_id=wid, plan_check=prep.get("plan_check"),
+                     embedded_texts=result["embedded_texts"],
+                     nondeterministic_questions=nondeterministic_questions(result["top8s"]))
+        _score_into(entry, ctx, cell, scale, questions, result["pass1"])
+        entry["metrics"]["n_calls"] = len(result["calls"])
+    elif out["reason"] == "gate_budget":
+        run_fallback_pass(ctx, guard, budget, cell, scale, entry, s3_df=s3_df)
+    else:
+        raise RuntimeError(f"{key}: no completed attempt and no budget exhaustion")
+    return entry
+
+
+def cell_done(ev: Evidence, scale: str, cell_id: str) -> bool:
+    """A cell is written only once finished (valid window, 5 attempts, `gate_budget`, or its pass completed)."""
+    return cell_key(scale, cell_id) in (ev.data.get("cells") or {})
+
+
+def run_cell(ctx: Ctx, guard: Guard, ev: Evidence, budget: loadgate.Budget, cell_id: str, scale: str, *,
+             s3_df=None) -> dict:
+    """Run one cell unless it is finished, then write the evidence atomically. An interrupted cell leaves
+    nothing behind and is redone from its start."""
+    key = cell_key(scale, cell_id)
+    if cell_done(ev, scale, cell_id):
+        ctx.say(f"{key}: finished, skipped")
+        return ev.data["cells"][key]
+    cell = parse_cell(cell_id)
+    if cell.timed:
+        entry = run_timed_cell(ctx, guard, ev, budget, cell, scale, s3_df=s3_df)
+    else:
+        entry = run_recall_only_cell(ctx, guard, ev, budget, cell, scale, s3_df=s3_df)
+    ev.data.setdefault("windows", []).extend(entry.pop("_windows", []))
+    entry["finished_at"] = now_iso()
+    ev.data.setdefault("cells", {})[key] = entry
+    ev.save()
+    m = entry["metrics"]
+    ctx.say(f"{key}: fully_recalled {m.get('fully_recalled')}, p95 {m.get('p95_ms')} ms, "
+            f"latency {entry['latency_status']}, recall from {entry['recall_from']}")
+    return entry
+
+
+def fill_ann(ctx: Ctx, ev: Evidence) -> None:
+    """`ann` for every HNSW vector or hybrid cell whose exact reference has been measured (from the lists)."""
+    for key, entry in (ev.data.get("cells") or {}).items():
+        scale, cell_id = key.split("/", 1)
+        cell = parse_cell(cell_id)
+        if cell.search != "hnsw" or not cell.uses_vector:
+            continue
+        ref_id = f"{EXACT_REFERENCE[cell.setting]}.hybrid" + (".acloff" if cell.acloff else "")
+        mine, ref = load_lists(ctx, scale, cell_id), load_lists(ctx, scale, ref_id)
+        if mine is None or ref is None:
+            continue
+        out = ann_overlap({q: v.get("vector") or [] for q, v in mine.items()},
+                          {q: v.get("vector") or [] for q, v in ref.items()})
+        entry["ann"] = {**out, "exact_reference": ref_id}
 
 
 def cmd_cleanup(ctx: Ctx, args) -> int:

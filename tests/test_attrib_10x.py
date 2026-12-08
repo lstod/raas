@@ -1186,6 +1186,237 @@ def test_cleanup_drops_only_q1_scratch(tmp_path, db_url):
                 c.execute(f'DROP DATABASE IF EXISTS "{name}"')
 
 
+# --- AC-4, AC-13 to AC-17: cell runners and recording rules R1-R3 ------------------------------------
+class CellEnv:
+    def __init__(self, ctx, ev, fake, n):
+        self.ctx, self.ev, self.fake, self.n = ctx, ev, fake, n
+        self.guard = attrib.Guard(ev, raw_connect=ctx.raw_connect)
+
+    def run(self, cell_id, scale="1x", budget=None):
+        return attrib.run_cell(self.ctx, self.guard, self.ev, budget or loadgate.Budget(), cell_id, scale)
+
+    def windows(self, cell_id):
+        return [w for w in self.ev.data.get("windows", []) if w.get("cell") == cell_id]
+
+
+@pytest.fixture
+def cell_env(app_index, hash_query_embedder, tmp_path):
+    import yaml
+
+    from tests.eval_support import mini_questions
+
+    qpath = tmp_path / "questions.yaml"
+    qpath.write_text(yaml.safe_dump(mini_questions(), sort_keys=False))
+    name = attrib.url_database(app_index.url)
+
+    def make(fake=None, **kw):
+        fake = fake or FakeClock()
+        ctx = quiet_ctx(tmp_path, fake, databases={"1x": name, "10x": name},
+                        sources={"1x": app_index.source, "10x": app_index.source}, questions_path=qpath, **kw)
+        ev = attrib.Evidence(tmp_path / "ev.json", {"prereg_sha256": "p"})
+        return CellEnv(ctx, ev, fake, len(mini_questions()))
+    return make
+
+
+def _counting_calls(monkeypatch):
+    calls = []
+    orig = attrib.Recorder.call
+
+    def counting(self, *a, **k):
+        calls.append(self.cell.id)
+        return orig(self, *a, **k)
+    monkeypatch.setattr(attrib.Recorder, "call", counting)
+    return calls
+
+
+def _plan_counts(monkeypatch, values):
+    seq_ = list(values)
+    monkeypatch.setattr(attrib, "generic_plan_counts", lambda conn: seq_.pop(0) if len(seq_) > 1 else seq_[0])
+
+
+def test_protocol_counts(cell_env, monkeypatch):
+    env = cell_env()
+    n = env.n
+    calls = _counting_calls(monkeypatch)
+    timed = env.run("S0.hybrid")
+    assert len(calls) == n + 5 * n, "a warm-up pass of n calls, then 5 timed passes"
+    assert timed["metrics"]["n_calls"] == 5 * n and len(timed["calls"]["rows"]) == 5 * n
+    assert timed["recall_from"] == "first_pass" and timed["latency_status"] == "valid"
+    assert isinstance(timed["nondeterministic_questions"], int) and len(timed["questions"]) == n
+    assert timed["recall_from_window_id"] == timed["window_ids"][0] == "w-1x-S0.hybrid-1"
+    calls.clear()
+    recall_only = env.run("S0.keyword")
+    assert len(calls) == n and recall_only["metrics"]["n_calls"] == n
+    assert (recall_only["recall_from"], recall_only["latency_status"]) == ("recall_only_pass", "not_timed")
+    assert recall_only["nondeterministic_questions"] is None and recall_only["window_ids"] == []
+    calls.clear()
+    fallback = env.run("X.hybrid", budget=loadgate.Budget(budget_s=0))
+    assert len(calls) == n and fallback["metrics"]["n_calls"] == n and fallback["recall_from"] == "fallback_pass"
+
+
+def test_window_invalid_on_generic_plans(cell_env, monkeypatch):
+    env = cell_env()
+    _plan_counts(monkeypatch, [(1, 1), (0, 1), (0, 0)])
+    entry = env.run("S0.hybrid")
+    ws = env.windows("S0.hybrid")
+    assert [(w["valid"], w["invalid_reason"]) for w in ws] == [(False, "generic_plans"), (False, "generic_plans"),
+                                                                 (True, None)]
+    assert [(w["generic_plans"], w["vector_generic_plans"]) for w in ws] == [(1, 1), (0, 1), (0, 0)]
+    assert entry["latency_status"] == "valid" and entry["metrics"]["p95_ms"] is not None
+    assert entry["recall_from_window_id"] == "w-1x-S0.hybrid-1", "recall comes from the first completed pass"
+    assert all(w["relfilenode_start"] == w["relfilenode_end"] is not None for w in ws)
+
+    env = cell_env()
+    nodes = iter([1, 2] + [7] * 20)
+    monkeypatch.setattr(attrib, "generic_plan_counts", lambda conn: (0, 0))
+    monkeypatch.setattr(attrib, "relfilenode", lambda conn: next(nodes))
+    env.run("S0.vector")
+    assert [w["invalid_reason"] for w in env.windows("S0.vector")] == ["relfilenode_changed", None]
+
+
+def test_resume_skips_done_cells(cell_env, monkeypatch):
+    env = cell_env()
+    env.run("S0.keyword")
+    monkeypatch.setattr(attrib, "run_recall_only_cell", lambda *a, **k: pytest.fail("a finished cell was rerun"))
+    assert env.run("S0.keyword")["recall_from"] == "recall_only_pass"
+
+    orig = attrib.run_pass
+    seen = {"n": 0}
+
+    def crash(*a, **k):
+        seen["n"] += 1
+        if seen["n"] == 3:
+            raise KeyboardInterrupt("interrupted mid-window")
+        return orig(*a, **k)
+    monkeypatch.setattr(attrib, "run_pass", crash)
+    with pytest.raises(KeyboardInterrupt):
+        env.run("S0.hybrid")
+    on_disk = json.loads(env.ev.path.read_text())
+    assert "1x/S0.hybrid" not in on_disk.get("cells", {}) and "1x/S0.hybrid" not in env.ev.data["cells"]
+    assert env.windows("S0.hybrid") == [] and not (env.ctx.root / "locks" / loadgate.WINDOW_LOCK).exists()
+    monkeypatch.setattr(attrib, "run_pass", orig)
+    resumed = cell_env()
+    resumed.ev = attrib.Evidence.load(env.ev.path)
+    resumed.guard = attrib.Guard(resumed.ev)
+    entry = resumed.run("S0.hybrid")
+    assert entry["latency_status"] == "valid"
+    assert [w["id"] for w in resumed.windows("S0.hybrid")] == ["w-1x-S0.hybrid-1"]
+    assert "1x/S0.keyword" in resumed.ev.data["cells"]
+
+
+def test_fallback_recall_pass(cell_env):
+    env = cell_env()
+    budget = loadgate.Budget(budget_s=0)
+    entry = env.run("S0.hybrid", budget=budget)
+    assert (entry["latency_status"], entry["unconfirmed_reason"], entry["recall_from"]) == (
+        "unconfirmed", "gate_budget", "fallback_pass")
+    assert entry["window_ids"] == [] and entry["recall_from_window_id"] is None
+    (p,) = entry["passes"]
+    assert p["kind"] == "fallback" and p["n_calls"] == env.n and p["embedded_texts"] == env.n
+    assert (p["generic_plans"], p["vector_generic_plans"]) == (0, 0)
+    pc = entry["plan_check"]
+    assert pc["n_hnsw"] + pc["n_no_vector_index"] + pc["n_other"] == env.n
+    assert entry["metrics"]["n_calls"] == env.n and entry["metrics"]["fully_recalled"] is not None
+    assert entry["metrics"]["p95_ms"] is None and entry["stages"] is None and entry["other_bound_ok"] is None
+    assert entry["nondeterministic_questions"] is None
+    assert budget.unconfirmed_by_budget == ["1x/S0.hybrid"]
+
+
+def test_unconfirmed_cell_records_no_stages(cell_env, monkeypatch):
+    env = cell_env()
+    _plan_counts(monkeypatch, [(1, 0)])
+    entry = env.run("S0.hybrid")
+    assert (entry["latency_status"], entry["unconfirmed_reason"]) == ("unconfirmed", "attempts")
+    assert entry["stages"] is None and entry["other_bound_ok"] is None and entry["calls"] is None
+    m = entry["metrics"]
+    assert (m["p50_ms"], m["p95_ms"], m["p95_question_median_ms"]) == (None, None, None)
+    assert entry["recall_from"] == "first_pass" and entry["recall_from_window_id"] == "w-1x-S0.hybrid-1"
+    assert m["n_calls"] == 5 * env.n and isinstance(entry["nondeterministic_questions"], int)
+    ws = env.windows("S0.hybrid")
+    assert len(ws) == 5 and all(not w["valid"] and w["embedded_texts"] == 5 * env.n for w in ws)
+    assert all("stages" not in w for w in ws)
+    monkeypatch.undo()
+    valid = cell_env().run("S0.vector")
+    assert valid["latency_status"] == "valid" and set(valid["stages"]) == set(attrib.STAGES)
+    assert isinstance(valid["other_bound_ok"], bool)
+
+
+def test_embedded_texts_per_unit(cell_env):
+    env = cell_env()
+    n = env.n
+    timed = env.run("S0.hybrid")
+    assert [w["embedded_texts"] for w in env.windows("S0.hybrid")] == [5 * n], "warm-up not counted: 5n, not 6n"
+    assert timed["embedded_texts"] == 5 * n
+    vector = env.run("X.vector")
+    keyword = env.run("S0.keyword")
+    assert vector["embedded_texts"] == n and [p["embedded_texts"] for p in vector["passes"]] == [n]
+    assert keyword["embedded_texts"] == 0 and [p["embedded_texts"] for p in keyword["passes"]] == [0]
+    assert keyword["plan_check"] is None
+    for p in vector["passes"] + keyword["passes"]:
+        assert set(p) == {"pass_id", "kind", "started_at", "finished_at", "n_calls", "embedded_texts",
+                          "generic_plans", "vector_generic_plans"}
+
+
+def test_embedder_proxy_counts_texts_in_cells(cell_env, monkeypatch):
+    env = cell_env()
+    counts = []
+    orig = attrib.EmbedderProxy.embed
+
+    def spy(self, texts):
+        counts.append(len(texts))
+        return orig(self, texts)
+    monkeypatch.setattr(attrib.EmbedderProxy, "embed", spy)
+    timed = env.run("S1-200.hybrid")
+    assert sum(counts) == 6 * env.n and timed["embedded_texts"] == 5 * env.n
+    counts.clear()
+    assert env.run("X.vector")["embedded_texts"] == env.n == sum(counts)
+
+
+def test_cell_releases_window_lock_before_plan_check(cell_env, monkeypatch, lock_dir):
+    env = cell_env()
+    held = lambda: (lock_dir / loadgate.WINDOW_LOCK).exists()  # noqa: E731
+    events_seen = []
+
+    def wrap(name, expect_held):
+        orig = getattr(attrib, name)
+
+        def inner(*a, **k):
+            events_seen.append((name, held()))
+            assert held() is expect_held, f"{name} ran with q1-window {'free' if expect_held else 'held'}"
+            return orig(*a, **k)
+        monkeypatch.setattr(attrib, name, inner)
+    wrap("plan_check", False)
+    wrap("generic_plan_counts", False)
+    wrap("run_pass", True)
+    entry = env.run("S0.hybrid")
+    assert entry["plan_check"] is not None and not held()
+    assert [e for e in events_seen if e[0] == "run_pass"] == [("run_pass", True)] * 6
+    assert ("plan_check", False) in events_seen and ("generic_plan_counts", False) in events_seen
+
+
+def test_recall_only_waits_on_lane_lock(cell_env, lock_dir):
+    import shutil
+
+    other = make_lock(lock_dir, "q2-heavy", {"pid": os.getpid(), "id": "q2-build", "started_at": "t"})
+
+    class OtherLaneFinishes(FakeClock):
+        def sleep(self, s):
+            super().sleep(s)
+            if len(self.slept) == 3:
+                shutil.rmtree(other)
+
+    def connect(url, autocommit, vector):
+        assert not other.exists(), "connected while q2-heavy was held"
+        return attrib.db.connect(url, autocommit=autocommit, vector=vector)
+
+    env = cell_env(OtherLaneFinishes(), raw_connect=connect)
+    budget = loadgate.Budget()
+    entry = env.run("S0.keyword", budget=budget)
+    assert budget.waited_s == 3 * FAST.poll_s
+    assert entry["lane_wait"]["waited_for"] == ["q2-heavy"] and entry["recall_from"] == "recall_only_pass"
+    assert events(lock_dir) == [] and not (lock_dir / loadgate.WINDOW_LOCK).exists()
+
+
 def test_second_instance_refused(tmp_path, monkeypatch, capsys):
     no_connect(monkeypatch)
     h = HarnessRepo(tmp_path)
