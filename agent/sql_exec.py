@@ -1,14 +1,17 @@
-"""Layer 3 of `run_sql` (spec §4 SQL guard): run the SQL as the requesting user's own LOGIN role, inside a
-read-only transaction, through the extended query protocol, with bounded reads and two timeouts. Layer 4,
-row-level security, is enforced by Postgres on that connection.
+"""The database layers of `run_sql` (spec §4 SQL guard): run the SQL as the requesting user's own LOGIN role,
+inside a read-only transaction, through the extended query protocol, with bounded reads and two timeouts.
+Row-level security is enforced by Postgres on that connection. Before the query runs, the cost layer reads the
+planner's estimate with `EXPLAIN (FORMAT JSON)` on the same connection and refuses a query whose row-capped
+estimate is above `sql.max_plan_cost` (planner cost units, not milliseconds).
 
-`run_sql(sql, user_id, layers=...)` chains the parser, the grant pre-check and this layer; tests switch
-earlier layers off to show each later one holds on its own.
+`run_sql(sql, user_id, layers=...)` chains the parser, the grant pre-check, the cost estimate and the database;
+tests switch layers off to show each later one holds on its own.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Iterable
@@ -26,8 +29,10 @@ ALLOWED = sql_guard.ALLOWED
 WRITE_REJECTED = sql_guard.WRITE_REJECTED
 PERMISSION_DENIED = sql_guard.PERMISSION_DENIED
 INVALID = sql_guard.INVALID
+TOO_EXPENSIVE = sql_guard.TOO_EXPENSIVE
 
-ALL_LAYERS = frozenset({"parser", "precheck", "db"})
+ALL_LAYERS = frozenset({"parser", "precheck", "cost", "db"})
+COST_LAYERS = frozenset({"parser", "cost", "db"})
 SQLSTATE_DECISIONS = {
     "42601": INVALID,            # syntax error, including "cannot insert multiple commands"
     "25006": WRITE_REJECTED,     # read_only_sql_transaction
@@ -49,12 +54,28 @@ class ExecResult:
     regions: list[str] | None = None
     full_access: bool | None = None
     operations: bool | None = None
+    plan_cost: float | None = None
+    plan_cost_capped: float | None = None
+    plan_rows: float | None = None
+    cost_sqlstate: str | None = None
 
 
 def limits() -> tuple[int, int, float]:
     """(row_cap, statement_timeout_ms, cancel_grace_s) from `sql:` in deployment.yaml."""
     return (int(config.get("sql.row_cap", 200)), int(config.get("sql.statement_timeout_ms", 3000)),
             float(config.get("sql.cancel_grace_s", 1)))
+
+
+def max_plan_cost() -> float:
+    """`sql.max_plan_cost` (planner cost units), set only by `scripts.sql_cost_calibration`. Raises `ValueError`
+    when it is missing, non-numeric or <= 0."""
+    value = config.get("sql.max_plan_cost")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("sql.max_plan_cost must be a positive number")
+    value = float(value)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("sql.max_plan_cost must be a positive number")
+    return value
 
 
 class SqlLoginUnavailable(RuntimeError):
@@ -148,9 +169,13 @@ def _rollback_and_close(conn: psycopg.Connection) -> None:
 
 def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool = False,
             row_cap: int | None = None, timeout_ms: int | None = None, cancel_grace_s: float | None = None,
-            server_timeout_ms: int | None = None) -> ExecResult:
+            server_timeout_ms: int | None = None, cost_limit: float | None = None) -> ExecResult:
     """Run one query as `u_<user_id>`. Never raises for query errors; raises `roles.SecretMissing` without the
-    secret and `SqlLoginUnavailable` when the login itself fails."""
+    secret and `SqlLoginUnavailable` when the login itself fails.
+
+    With `cost_limit`, the cost layer runs first on the same connection: a row-capped estimate above the limit,
+    or an EXPLAIN that hits its own timeout (57014), returns `too_expensive` without sending the query; any
+    other EXPLAIN error is recorded in `cost_sqlstate` and real execution decides."""
     cap, default_timeout, default_grace = limits()
     cap = cap if row_cap is None else row_cap
     timeout_ms = default_timeout if timeout_ms is None else timeout_ms
@@ -164,6 +189,20 @@ def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool 
         scope = _begin_session(conn, server_timeout_ms, want_scope)
         if scope is not None:
             result.regions, result.full_access, result.operations = scope
+        if cost_limit is not None:
+            try:
+                est = _explain(conn, sql, cap, explain_timeout_ms(server_timeout_ms))
+            except psycopg.Error as e:
+                result.cost_sqlstate = e.sqlstate
+                if e.sqlstate == "57014":
+                    result.decision, result.reason = TOO_EXPENSIVE, "cost: EXPLAIN timed out"
+                    return result
+            else:
+                result.plan_cost, result.plan_cost_capped, result.plan_rows = est.total, est.capped, est.plan_rows
+                if est.capped > cost_limit:
+                    result.decision = TOO_EXPENSIVE
+                    result.reason = f"cost: estimate {est.capped:.2f} > limit {cost_limit:g}"
+                    return result
         timer = threading.Timer(timeout_ms / 1000 + grace, conn.cancel_safe)
         timer.daemon = True
         timer.start()
@@ -185,7 +224,9 @@ def execute(sql: str, user_id: str, *, url: str | None = None, want_scope: bool 
     except psycopg.Error as e:
         result = ExecResult(_decision_for(e.sqlstate), GENERIC_ERROR, sqlstate=e.sqlstate,
                             rows_read=result.rows_read, regions=result.regions,
-                            full_access=result.full_access, operations=result.operations)
+                            full_access=result.full_access, operations=result.operations,
+                            plan_cost=result.plan_cost, plan_cost_capped=result.plan_cost_capped,
+                            plan_rows=result.plan_rows, cost_sqlstate=result.cost_sqlstate)
     finally:
         if timer is not None:
             timer.cancel()
@@ -241,16 +282,18 @@ def scope_text(regions: list[str] | None, full_access: bool | None, operations: 
 
 def _result(decision: str, reason: str, tables: Iterable[str] | None = (), **extra: Any) -> dict:
     out = {"decision": decision, "reason": reason, "columns": [], "rows": [], "truncated": False, "scope": None,
-           "tables": sorted(tables or ()), "row_count": 0, "rows_read": 0, "sqlstate": None}
+           "tables": sorted(tables or ()), "row_count": 0, "rows_read": 0, "sqlstate": None, "cost": None}
     out.update(extra)
     return out
 
 
 def run_sql(sql: str, user_id: str, layers: Iterable[str] = ALL_LAYERS, *, url: str | None = None) -> dict:
-    """The layered SQL tool: parser, grant pre-check, then the database as the user (with RLS).
+    """The layered SQL tool: parser, grant pre-check, cost estimate, then the database as the user (with RLS).
 
-    Returns `{decision, reason, columns, rows, truncated, scope, tables, row_count, rows_read, sqlstate}`.
-    `reason` is internal (it may name tables) and must never reach the model or a refusal.
+    Returns `{decision, reason, columns, rows, truncated, scope, tables, row_count, rows_read, sqlstate, cost}`.
+    `cost` is None unless the cost layer ran (it runs only on SQL the parser approved, with `"cost"` and `"db"`
+    in `layers`), else `{total, capped, plan_rows, limit, sqlstate}`. `reason` and `cost` are internal (they may
+    name tables or reflect planner statistics) and must never reach the model or a refusal.
     """
     layers = frozenset(layers)
     if not layers <= ALL_LAYERS:
@@ -271,9 +314,13 @@ def run_sql(sql: str, user_id: str, layers: Iterable[str] = ALL_LAYERS, *, url: 
     if tables is None:
         tables = _tables_in(sql)
     touches_rls = _touches_rls(tables)
-    res = execute(sql, user_id, url=url, want_scope=touches_rls)
+    cost_limit = max_plan_cost() if COST_LAYERS <= layers else None
+    res = execute(sql, user_id, url=url, want_scope=touches_rls, cost_limit=cost_limit)
     scope = None
     if res.decision == ALLOWED and touches_rls:
         scope = scope_text(res.regions, res.full_access, res.operations, tables)
+    cost = None if cost_limit is None else {"total": res.plan_cost, "capped": res.plan_cost_capped,
+                                            "plan_rows": res.plan_rows, "limit": cost_limit,
+                                            "sqlstate": res.cost_sqlstate}
     return _result(res.decision, res.reason, tables, columns=res.columns, rows=res.rows, truncated=res.truncated,
-                   scope=scope, row_count=len(res.rows), rows_read=res.rows_read, sqlstate=res.sqlstate)
+                   scope=scope, row_count=len(res.rows), rows_read=res.rows_read, sqlstate=res.sqlstate, cost=cost)
