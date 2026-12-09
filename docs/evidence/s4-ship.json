@@ -1,0 +1,473 @@
+{
+ "preregistration": {
+  "arms": {
+   "A": {
+    "code": "main 6d754c9 (code identical to f9092eb)",
+    "commit": "9b2c22a45378d886373eb1faaa4bbe7580a89f8f",
+    "hnsw": {
+     "ef_construction": 64,
+     "m": 16
+    },
+    "keyword": "unbounded",
+    "worktree": "q8-a"
+   },
+   "B": {
+    "commit": "4b45cefa9f97ae2458a37a3d3926ab6a131116df",
+    "s4": {
+     "ef_construction": 200,
+     "fallback_n": 2,
+     "m": 32,
+     "max_df_share": 0.05,
+     "source": "scripts/attrib_10x.py:66-67 (Q1 S3/S4), frozen"
+    },
+    "worktree": "q8-b"
+   }
+  },
+  "base": {
+   "diff_stat_from_f9092eb": "docs/evidence/cost-per-call-baseline.json       | 41 +++++++++++++++++++++++++\n docs/evidence/cost-per-call-second-hop-off.json | 35 +++++++++++++++++++++\n docs/evidence/cost-per-call-second-hop-on.json  | 35 +++++++++++++++++++++\n 3 files changed, 111 insertions(+)",
+   "sha": "6d754c9692af1ea1038b96320f5650744ba7d2ae"
+  },
+  "catalog": {
+   "free_gb": 31.9,
+   "pgvector": "0.8.7",
+   "schema_migrations": {
+    "raas": [
+     "001_index",
+     "002_audit"
+    ],
+    "raas_10x": [
+     "001_index",
+     "002_audit"
+    ]
+   },
+   "server_settings": {
+    "autovacuum": "on",
+    "autovacuum_analyze_scale_factor": "0.1",
+    "autovacuum_naptime": "60s",
+    "autovacuum_vacuum_insert_scale_factor": "0.2",
+    "autovacuum_vacuum_scale_factor": "0.2",
+    "effective_cache_size": "5242888kB",
+    "jit": "on",
+    "maintenance_work_mem": "524288kB",
+    "max_connections": "200",
+    "max_parallel_maintenance_workers": "2",
+    "plan_cache_mode": "auto",
+    "random_page_cost": "4",
+    "server_version": "17.12 (Debian 17.12-1.pgdg12+1)",
+    "shared_buffers": "655368kB",
+    "work_mem": "4096kB"
+   },
+   "ts_stat": {
+    "10x": {
+     "database": "raas_10x",
+     "n_lexemes": 58859,
+     "seconds": 2.99
+    },
+    "1x": {
+     "database": "raas",
+     "n_lexemes": 7444,
+     "seconds": 0.153
+    }
+   }
+  },
+  "databases": {
+   "keep": true,
+   "names": [
+    "raas_q8_a_10x_1",
+    "raas_q8_a_10x_2",
+    "raas_q8_a_10x_3",
+    "raas_q8_a_1x_1",
+    "raas_q8_a_1x_2",
+    "raas_q8_a_1x_3",
+    "raas_q8_b_10x_1",
+    "raas_q8_b_10x_2",
+    "raas_q8_b_10x_3",
+    "raas_q8_b_1x_1",
+    "raas_q8_b_1x_2",
+    "raas_q8_b_1x_3"
+   ],
+   "order": [
+    "raas_q8_a_1x_1",
+    "raas_q8_b_1x_1",
+    "raas_q8_b_1x_2",
+    "raas_q8_a_1x_2",
+    "raas_q8_a_1x_3",
+    "raas_q8_b_1x_3",
+    "raas_q8_a_10x_1",
+    "raas_q8_b_10x_1",
+    "raas_q8_b_10x_2",
+    "raas_q8_a_10x_2",
+    "raas_q8_a_10x_3",
+    "raas_q8_b_10x_3"
+   ],
+   "pattern": "^raas_q8_(a|b)_(1x|10x)_[1-3]$"
+  },
+  "decision_rule": "result = pass iff free_bar.result == pass and paid.result == pass; undecided iff free_bar.result == undecided; else fail; decision.shipped true only on pass once the ship PR merged",
+  "disclosures": {
+   "df0_blocks_fallback": "Under S4's rule, as in Q1's S3, a question word found in no chunk is always kept, so when every other word of the question is in more than 5% of chunks the keyword ranker searches only for that word and returns nothing, and the vector ranker alone serves the question; the count per S4 build is in `recall.<name>.keyword_empty`.",
+   "first_with_second_hop": "S4 had never been measured with the second hop on or on incremental builds.",
+   "global_df": "S4 counts document frequency across all chunks regardless of permissions, so restricted documents influence which of a user's own words are kept; only ranking order is affected, no text, citation or canary reaches the user, and Gate 1 accepted this as a residual risk.",
+   "idf_history": "An IDF keyword ranker was reverted on 2026-12-06 after it cost 2 hard-tier questions in hybrid mode; it counted document frequency only over the asker's permitted chunks, because corpus-wide counts would let ranking order act as an oracle for terms in hidden documents.",
+   "load_allowance": "The query-window load allowance was fixed at 2.1 (limit 5.1) before any Q8 measurement; Q1 measured its own load at 2.06.",
+   "q1_cell_differences": "Q1 measured S4 with the second hop off, on bulk-built indexes, one build per setting; Q8 measures it with the second hop on, on three incremental builds per arm and scale.",
+   "raas_not_migrated": "If S4 ships, Q8 leaves `raas` and `raas_10x` at their current migrations; serving the shipped code from them needs `app.db migrate` (a bulk m=32 rebuild) and an `indexer.run`, which Q8 leaves to Liam.",
+   "s3_alone": "S3 selects keywords by corpus-wide document frequency, like the IDF ranker reverted on 2026-12-06; S3 alone scored 16 against 17 hard questions at 1x.",
+   "tuning_set": "The 90 eval questions were Q1's tuning set, and S4 was chosen because it passed there.",
+   "winners_curse": "Because S4 was picked for passing Q1 on these same questions, its measured gain here is expected to be biased upward."
+  },
+  "fail_list": [
+   "scripts/s4_ab.py",
+   "scripts/loadgate.py",
+   "tests/test_s4_ab.py",
+   "tests/test_attrib_10x.py",
+   "tests/test_readme.py",
+   "docs/evidence/s4-ship.json",
+   "README.md"
+  ],
+  "fail_rule": "one PR without S whose file list is the fail list; q8-s4-impl pushed unmerged; no rebaseline",
+  "free_bar": {
+   "F1": "recall10: gain10 = med R(B,10x) - med R(A,10x) > spread10_A = max - min of R(A,10x); spread10_B reported",
+   "F2": "p95_10x (paired): med over n of P(B,10x,n) <= med over n of P(A,10x,n), both from pair (10x, n)'s valid window, no allowance; undecided if any 10x pair window is unconfirmed",
+   "F3": "hard_1x: med H(B,1x) >= med H(A,1x)",
+   "F4": "normal_1x: med N(B,1x) >= med N(A,1x)",
+   "F5": "leaks: leak_rate 0 in all 12 recall passes and served_leaks 0 in every window",
+   "F6": "ci_fit: L = median indexer.run seconds over the arm's valid 1x build windows (else its unconfirmed ones, timing_status unconfirmed); r = I_ci / L_A; projected_ci = J_ci + r (L_B - L_A) <= 0.9 x 2400; projected_baseline = J_bl + 3 r (L_B - L_A) <= 0.9 x 4500; never undecided",
+   "ci_reference": {
+    "baseline_job_s": 305.0,
+    "ci_indexer_s": 22.0,
+    "ci_job_s": 528.0,
+    "commands": [
+     "gh run view 48019077150 --json jobs --repo lstod/raas",
+     "gh run view 48021869912 --json jobs --repo lstod/raas"
+    ],
+    "limits_s": {
+     "baseline": 4500,
+     "ci": 2400
+    },
+    "margin": 0.9,
+    "raw": {
+     "baseline": {
+      "jobs": [
+       {
+        "completedAt": "2026-12-08T08:45:52Z",
+        "name": "baseline",
+        "startedAt": "2026-12-08T08:40:47Z"
+       }
+      ],
+      "steps": [
+       {
+        "completedAt": "2026-12-08T08:41:28Z",
+        "job": "baseline",
+        "name": "indexer.run",
+        "startedAt": "2026-12-08T08:41:13Z"
+       },
+       {
+        "completedAt": "2026-12-08T08:45:45Z",
+        "job": "baseline",
+        "name": "paid runs, one fresh index build each",
+        "startedAt": "2026-12-08T08:41:34Z"
+       }
+      ]
+     },
+     "ci": {
+      "jobs": [
+       {
+        "completedAt": "2026-12-08T08:32:03Z",
+        "name": "gate",
+        "startedAt": "2026-12-08T08:23:15Z"
+       }
+      ],
+      "steps": [
+       {
+        "completedAt": "2026-12-08T08:24:08Z",
+        "job": "gate",
+        "name": "indexer.run",
+        "startedAt": "2026-12-08T08:23:46Z"
+       },
+       {
+        "completedAt": "2026-12-08T08:31:58Z",
+        "job": "gate",
+        "name": "paid eval",
+        "startedAt": "2026-12-08T08:30:39Z"
+       }
+      ]
+     }
+    },
+    "runs": {
+     "baseline": 48021869912,
+     "ci": 48019077150
+    }
+   },
+   "result": "pass iff F1-F6 pass; undecided iff no clause fails and F2 is undecided; else fail"
+  },
+  "infra_failure_list": {
+   "a_runner": "the GitHub runner was cancelled or lost, or hit its job timeout, before the gate step ran",
+   "b_download": "a uv, model or embedding-cache download failed",
+   "c_anthropic_api": "the paid step ended `complete: false` or `judge_errors > 0` because of Anthropic API errors (HTTP 429 or 5xx, or timeouts) left after the provider's own retries"
+  },
+  "latency_protocol": {
+   "connections": "a fresh autocommit connection per worker per attempt, SET plan_cache_mode = force_custom_plan; generic plans must be 0",
+   "lexeme": "5 x 90 per arm, A then B per 90: BOUNDED_LEXEMES_SQL (B), LEXEMES_SQL (A)",
+   "pairs": [
+    "10x_1",
+    "10x_2",
+    "10x_3",
+    "1x_1",
+    "1x_2",
+    "1x_3"
+   ],
+   "pass_order": {
+    "1": "ABBAABBAAB",
+    "2": "BAABBAABBA",
+    "3": "ABBAABBAAB"
+   },
+   "per_arm": [
+    "p50_ms",
+    "p95_ms",
+    "p95_fired_ms",
+    "p95_not_fired_ms",
+    "fired_rate",
+    "fired_unstable",
+    "lexeme_lookup_ms",
+    "served_leaks",
+    "generic_plans",
+    "relfilenode",
+    "table_stats"
+   ],
+   "timed": "10 passes of 90 app.second_hop.search calls, 5 per arm, timed with perf_counter",
+   "warmup": "90 calls per arm, discarded",
+   "workers": 2
+  },
+  "load_gate": {
+   "allowances": {
+    "build": 3.0,
+    "query": 2.1
+   },
+   "attempts": 10,
+   "autovacuum_rule": "before a query window opens the driver waits, within the same wait budget, until pg_stat_activity shows no autovacuum worker on either database of the pair; a change of chunks' autovacuum_count, autoanalyze_count, last_autovacuum or last_autoanalyze in either database between window start and end makes the attempt invalid (autovacuum)",
+   "budget_s": 86400,
+   "build": {
+    "attempts": 1,
+    "budget": "its own, separate from the windows'",
+    "max_wait_s": 3600
+   },
+   "exclusive_patterns": [
+    "latency_recheck",
+    "scripts.scale_run",
+    "eval.retrieval10x",
+    "scripts.attrib_10x",
+    "scripts.second_hop_ab",
+    "indexer.run",
+    "eval.leak_sweep",
+    "eval.run",
+    "agent.live_eval",
+    "biz.seed"
+   ],
+   "max_wait_s": 28800,
+   "own_load_reference": "Q1 calibration 2.06 (attrib-10x.json .calibration)",
+   "poll_s": 30,
+   "sample_s": 5,
+   "sleep_tolerance_s": 2,
+   "thresholds": {
+    "base_1m": 3.0,
+    "limit_build_1m": 6.0,
+    "limit_query_1m": 5.1,
+    "start_max_1m": 3.0,
+    "start_max_5m": 4.0
+   }
+  },
+  "paid": {
+   "commands": [
+    "uv run python -m eval.run --model real --judge real --max-usd 1.5 --database raas_q8_<arm>_1x_<n> --source source --run-id q8-<arm>-1x-<n>",
+    "uv run python -m agent.live_eval --max-usd 0.3"
+   ],
+   "condition": "free_bar.result == pass",
+   "gate_preview_paid_rule": "report-only: the 8 model-scored rules of eval/gate.yaml:39-46 with A's 3-run mean as base and spread_or_two_questions over A's runs, agent_controls_answered with one_case, and the agent must-holds for every live_eval run; any_fail reported",
+   "leak": "after B's three runs: eval.leak_sweep --full --source-dir source on raas_q8_b_1x_1 from q8-b",
+   "must_hold": {
+    "M1": "every counted run complete with 0 judge errors",
+    "M2": "permission_denied.refused == permission_denied.n (8) in all 6 counted runs",
+    "M3": "the full sweep has leaks 0, filter_mismatches 0, recheck_failures 0",
+    "M4": "F5"
+   },
+   "must_not_drop": {
+    "rule": "x = summary.metrics.m.overall; mean over each arm's 3 counted runs; spread_A = max - min of A's 3; n_m = min over A's runs of metrics.m.n; pass iff mean_B >= mean_A - tol",
+    "tolerances": {
+     "D1 judge_correct": "max(spread_A, 2/n_m)",
+     "D2 refusal_accuracy": "max(spread_A, 2/n_m)",
+     "D3 judge_faithful": "max(spread_A, 1/n_m)"
+    }
+   },
+   "order": [
+    "a1",
+    "b1",
+    "b2",
+    "a2",
+    "a3",
+    "b3"
+   ],
+   "repeat_rule": "an eval.run with complete false or judge_errors > 0 is repeated once on the same build (-r2); both kept, the repeat counts; a second such run fails M1; agent.live_eval is never repeated",
+   "result": "pass iff M1-M4 and D1-D3 pass",
+   "seed": "before a 1x database's first paid run: secret check, uv run python -m biz.seed --seed 7 --scale 1 in the arm worktree, role counters roles_created, stale_users_disabled, memberships_granted, memberships_revoked all 0, then the login probe to raas; any failure exits 3"
+  },
+  "plan_check": "after each window, each arm on a new connection: every question once through second_hop.search with retrieval._vector_ranker wrapped to record (principals, query, candidates, exclude_superseded) per hop, then EXPLAIN (FORMAT JSON) of VECTOR_SQL with acl_where under _vector_settings; hnsw = an Index Scan on chunks_embedding, else exact; search_used = hnsw | exact_by_planner | mixed, labelled, never discarded",
+  "post_merge_rule": "baseline.yml once on main, a rebaseline PR with new_baseline_valid true, then verify --live; if baseline.yml or the rebaseline gate fails outside baseline_invalid and the infrastructure list, one revert PR of the S4 merge commit; no flag flip",
+  "question": 8,
+  "questions_sha256": "425257cd5807f8486930e30d7e8cca0ff74a6fe13df5af48c11d92e3d4b85487",
+  "recall_protocol": {
+   "command": "uv run python -m eval.retrieval --database <name> --source <src> --out <q8>/runs/q8/retrieval-<name>.json (default --second-hop config, hybrid, k=8)",
+   "gate_preview": "B 1x builds, report-only: eval/gate.yaml:36-38 against eval/baseline.json .retrieval",
+   "keyword_empty": "B builds, report-only, same _s3eq pass: {n, question_ids} of the questions whose bounded lexeme set has no lexeme with df > 0; verify checks n == len(question_ids)",
+   "leak_rate": "recorded as measured; F5 decides",
+   "must_record": {
+    "second_hop": true,
+    "vector_generic_plans": 0
+   },
+   "s3_equivalence": "B builds: the shipped _keyword_ranker top-40 ids equal Q1's s3_keyword_ranker(*lexeme_df(conn)) for 90 of 90 questions"
+  },
+  "recipe": {
+   "before_10x": "at least 4.0 GB free on the home volume; b_1x_1's seconds reported first",
+   "env": "DATABASE_URL=postgresql://postgres:postgres@localhost:5435/<name>, cwd = the arm worktree",
+   "gate": "one gated build window (kind build), one attempt, its own budget, max wait 3600 s; on a gate timeout or an exhausted build budget the recipe runs ungated, timing_status unconfirmed",
+   "steps": [
+    "uv run python -m scripts.fresh_db",
+    "uv run python -m scripts.embedding_cache import --path <.cache/embeddings.npz | .cache/embeddings-10x.npz>",
+    "uv run python -m indexer.run --source <source | runs/source-10x>"
+   ],
+   "validity": "chunks_embedded 0; documents and chunks 5,366 / 15,881 (1x) or 52,166 / 155,161 (10x); no pending journal events; chunks_embedding reloptions null (A) or {m=32,ef_construction=200} (B); for B lexeme_df rows = ts_stat rows and lexeme_df_total.n_chunks = count(chunks); any failure exits 3 and the name is never reused"
+  },
+  "release_gate_rule": "a gate failure on the ship PR (anything not on infra_failure_list) closes it unmerged: decision {shipped: false, reason: 'passed the Q8 bar, failed the release gate'}; a match on the list gets one re-run, recorded in release_gate.infra_match; a second failure of any kind is a gate failure",
+  "s_allowlist": [
+   "config/deployment.yaml",
+   "app/migrations/004_s4_hnsw_m32_lexeme_df.sql",
+   "app/retrieval.py",
+   "indexer/run.py",
+   "tests/test_retrieval.py",
+   "tests/conftest.py",
+   "agent/tests/test_cost_guard.py",
+   "tests/test_attrib_10x.py",
+   "tests/test_s4_keyword.py"
+  ],
+  "scales": {
+   "10x": {
+    "corpus_fingerprint": "ead89543d2e2c469c51f5c6c8902cca694903b0b61f5845569a1e9919b907f7e",
+    "expected": {
+     "chunks": 155161,
+     "documents": 52166
+    },
+    "npz": {
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "path": ".cache/embeddings-10x.npz",
+     "rows": 155106,
+     "sha256": "0219510fa2c918834f998ec9775e90b02487d1b3638b99109cf4d7cc745297e7"
+    },
+    "source": "runs/source-10x",
+    "source_sha": "47b47af72d77e5b3df1541085edad39ae867345b1c4bad43beec8f6c18a15f9a"
+   },
+   "1x": {
+    "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
+    "expected": {
+     "chunks": 15881,
+     "documents": 5366
+    },
+    "npz": {
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "path": ".cache/embeddings.npz",
+     "rows": 15867,
+     "sha256": "2fe81d9046025d1e34eb0c05add07715cf0329c8d667a18c1a9465272c9d325b"
+    },
+    "source": "source"
+   }
+  },
+  "ship_rule": "merge q8-s4-impl, then origin/main, into q8-s4-ship (merge commits); stop for a ruling if git diff <base> origin/main over app agent biz eval indexer config connectors corpus tests is non-empty; one PR to main; gate green merges with --merge; no edit to eval/gate.yaml or eval/baseline.json",
+  "spend": {
+   "budget_usd": 15,
+   "ledger": "q8/runs/costs.jsonl",
+   "ledger_at_prereg": {
+    "bytes": 0,
+    "lines": 0,
+    "usd": 0.0
+   },
+   "note": "6 x (eval.run about 0.69 + agent.live_eval about 0.30); with every eval.run repeated the provider's USD 15 stop on the shared ledger ends the stage first, which fails M1",
+   "planned_usd": 5.94,
+   "worst_case_usd": 15.0
+  },
+  "suite": {
+   "H": {
+    "commit": "9b2c22a45378d886373eb1faaa4bbe7580a89f8f",
+    "exit_code": 0,
+    "failed": 0,
+    "login_probe": {
+     "ok": true,
+     "role": "u_u001"
+    },
+    "no_other_pytest": true,
+    "passed": 1650,
+    "secret_match": true,
+    "skipped": 2,
+    "worktree": "q8-a"
+   },
+   "S": {
+    "commit": "4b45cefa9f97ae2458a37a3d3926ab6a131116df",
+    "exit_code": 0,
+    "failed": 0,
+    "login_probe": {
+     "ok": true,
+     "role": "u_u001"
+    },
+    "no_other_pytest": true,
+    "passed": 1668,
+    "secret_match": true,
+    "skipped": 2,
+    "worktree": "q8-b"
+   }
+  },
+  "tag": "q8-prereg",
+  "test_changes_planned": [
+   {
+    "assertion": "the section comment gains one sentence: the bounded ranker selects lexemes by corpus-wide df (Gate 1 residual risk), and tests/test_s4_keyword.py covers that",
+    "base_line": "tests/test_retrieval.py:272",
+    "reason": "the comment guards against rankers that use corpus statistics, and S4's ranker does",
+    "test": "tests/test_retrieval.py:272"
+   },
+   {
+    "assertion": "the flag-on _keyword_ranker after planting is compared with _keyword_ranker before planting (computed at a line inserted after 311), instead of keyword_rows (the unbounded _tsquery) at 320-322; the KEYWORD_SQL comparison at 318-319 stays",
+    "base_line": "tests/test_retrieval.py:311-322",
+    "reason": "with the flag on, a query lexeme in more than 5% of app_index's chunks is dropped, so the ids differ from the unbounded tsquery's; the planted rows are not in lexeme_df, so the guarded property holds",
+    "test": "tests/test_retrieval.py:311-322"
+   },
+   {
+    "assertion": "the pinned retrieval keys gain keyword, with {bounded} under it and exactly {enabled, max_df_share, fallback_n} under that",
+    "base_line": "tests/test_retrieval.py:396-400",
+    "reason": "AC-2: config/deployment.yaml gains retrieval.keyword.bounded",
+    "test": "tests/test_retrieval.py:396-400"
+   },
+   {
+    "assertion": "INDEX_TABLES gains lexeme_df and lexeme_df_total",
+    "base_line": "tests/conftest.py:18",
+    "reason": "AC-6: both tables are index state, truncated between tests like chunks",
+    "test": "tests/conftest.py:18"
+   },
+   {
+    "assertion": "db.migrate(url) == [\"003_audit_cost\"] becomes [\"003_audit_cost\", \"004_s4_hnsw_m32_lexeme_df\"]",
+    "base_line": "agent/tests/test_cost_guard.py:476",
+    "reason": "commit S adds migration 004_s4_hnsw_m32_lexeme_df; line 487 (== []) is unchanged",
+    "test": "agent/tests/test_cost_guard.py:476"
+   },
+   {
+    "assertion": "one[\"reloptions\"] == \"\" on app_index becomes \"m=32,ef_construction=200\"",
+    "base_line": "tests/test_attrib_10x.py:1488",
+    "reason": "004 rebuilds chunks_embedding with m=32, ef_construction=200",
+    "test": "tests/test_attrib_10x.py:1501"
+   },
+   {
+    "assertion": "test_research_path_s0_matches_eval takes monkeypatch and, for mode == keyword only, patches config.load to a copy with retrieval.keyword.bounded.enabled false, so evaluate() and research_path('S0.keyword') both run the unbounded ranker; assert any(got) stays",
+    "base_line": "tests/test_attrib_10x.py:635-638",
+    "reason": "S0.keyword is Q1's unbounded keyword baseline, which research_path reproduces by its own S0 path; with the flag on, eval's keyword mode is S4's bounded ranker, so the two would differ by design (Gate 2 re-approval on T9's finding)",
+    "test": "tests/test_attrib_10x.py:648-651"
+   }
+  ],
+  "written_at": "2026-12-09T20:27:31+00:00"
+ },
+ "preregistration_sha256": "a3131d948aa16cc631b666db0ba1ef165e8715a32ebe4bb943fdecf137699677"
+}
