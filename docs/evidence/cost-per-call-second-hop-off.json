@@ -1,0 +1,35 @@
+{
+  "ledger": "../raas-wt/q2-ab-off/runs/costs.jsonl",
+  "calls": 542,
+  "by_model": {
+    "claude-haiku-5-5": {
+      "calls": 270,
+      "input_tokens": 720298,
+      "output_tokens": 29652,
+      "usd": 0.08685580000000002
+    },
+    "claude-sonnet-5-5": {
+      "calls": 272,
+      "input_tokens": 903568,
+      "output_tokens": 19562,
+      "usd": 2.0027559999999993
+    }
+  },
+  "by_purpose": {
+    "answer": {
+      "calls": 270,
+      "input_tokens": 720298,
+      "output_tokens": 29652,
+      "usd": 0.08685580000000002
+    },
+    "judge": {
+      "calls": 272,
+      "input_tokens": 903568,
+      "output_tokens": 19562,
+      "usd": 2.0027559999999993
+    }
+  },
+  "total_usd": 2.0896117999999992,
+  "budget_usd": 15.0,
+  "remaining_usd": 12.9103882
+}

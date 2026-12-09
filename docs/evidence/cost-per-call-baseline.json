@@ -1,0 +1,41 @@
+{
+  "ledger": "runs/followup/baseline-results/costs/costs.jsonl",
+  "calls": 582,
+  "by_model": {
+    "claude-haiku-5-5": {
+      "calls": 312,
+      "input_tokens": 788215,
+      "output_tokens": 36895,
+      "usd": 0.09726900000000006
+    },
+    "claude-sonnet-5-5": {
+      "calls": 270,
+      "input_tokens": 896528,
+      "output_tokens": 18982,
+      "usd": 1.9828760000000003
+    }
+  },
+  "by_purpose": {
+    "answer": {
+      "calls": 270,
+      "input_tokens": 720547,
+      "output_tokens": 30898,
+      "usd": 0.08750370000000007
+    },
+    "judge": {
+      "calls": 270,
+      "input_tokens": 896528,
+      "output_tokens": 18982,
+      "usd": 1.9828760000000003
+    },
+    "agent": {
+      "calls": 42,
+      "input_tokens": 67668,
+      "output_tokens": 5997,
+      "usd": 0.009765300000000001
+    }
+  },
+  "total_usd": 2.0801450000000004,
+  "budget_usd": 15.0,
+  "remaining_usd": 12.919855
+}
