@@ -289,6 +289,19 @@ def test_loadgate_foreign_cpu_excludes_own_tree_and_docker():
     assert loadgate.foreign_cpu(lambda: ps, own_pid=500) == 90.0 + 80.0 + 10.0 + 10.0 + 10.0
 
 
+def test_foreign_cpu_excludes_orbstack():
+    ps = "\n".join([
+        "  PID  PPID  %CPU COMM",
+        "  100     1  90.0 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "  210     1 350.0 /Applications/OrbStack.app/Contents/MacOS/OrbStack",
+        "  211     1 280.0 OrbStack Helper",
+        "  300     1  80.0 mds_stores",
+        "  400     1  10.0 a", "  401     1  10.0 b", "  402     1  10.0 c", "  403     1   5.0 d",
+    ])
+    assert "OrbStack" in loadgate.DOCKER_VM_MARKERS
+    assert loadgate.foreign_cpu(lambda: ps, own_pid=999) == 90.0 + 80.0 + 10.0 + 10.0 + 10.0
+
+
 def test_loadgate_exclusive_pattern_delays_start():
     ps_out = iter(["  1 /usr/bin/python runs/followup/latency_recheck.py\n  2 zsh"] * 2 + ["  2 zsh"])
 

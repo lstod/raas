@@ -35,7 +35,7 @@ WINDOW_LOCK = "q1-window"
 OTHER_LANE_LOCKS = ("q2-heavy", "q7-heavy")
 EVENTS_FILE = "events.jsonl"
 EXCLUSIVE_PATTERNS = ("latency_recheck", "scripts.scale_run", "eval.retrieval10x")
-DOCKER_VM_MARKERS = ("com.docker.", "com.apple.Virtualization", "qemu")
+DOCKER_VM_MARKERS = ("com.docker.", "com.apple.Virtualization", "qemu", "OrbStack")
 FOREIGN_TOP_N = 5
 
 
