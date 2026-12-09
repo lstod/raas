@@ -1,5 +1,5 @@
 {
-  "ledger": "runs/followup/baseline-results/costs/costs.jsonl",
+  "ledger": "costs artifact of baseline.yml run 47742135412",
   "calls": 582,
   "by_model": {
     "claude-haiku-5-5": {

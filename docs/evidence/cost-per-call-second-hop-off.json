@@ -1,5 +1,5 @@
 {
-  "ledger": "../raas-wt/q2-ab-off/runs/costs.jsonl",
+  "ledger": "second-hop A/B ledger, flag off, 3 builds (not committed; per-run totals in docs/evidence/second-hop-ab.json)",
   "calls": 542,
   "by_model": {
     "claude-haiku-5-5": {
