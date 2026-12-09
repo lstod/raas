@@ -43,6 +43,9 @@ def _where(principals: Sequence[str], exclude_superseded: bool, acl_filter: bool
     return "(NOT %(excl)s OR NOT chunks.superseded)", {"excl": bool(exclude_superseded)}
 
 
+# The options app/migrations/004_s4_hnsw_m32_lexeme_df.sql builds chunks_embedding with.
+HNSW_OPTIONS = {"m": 32, "ef_construction": 200}
+
 # The inner ORDER BY must be the bare distance expression for HNSW to serve it (a chunk_id tie-break would turn
 # it into a sort); the outer query tie-breaks on chunk_id.
 VECTOR_SQL = """
@@ -69,6 +72,12 @@ ORDER BY rank DESC, chunk_id
 
 LEXEMES_SQL = "SELECT array(SELECT lexeme FROM unnest(to_tsvector('english', %s)) ORDER BY lexeme)"
 
+BOUNDED_LEXEMES_SQL = """
+SELECT q.lexeme, coalesce(d.ndoc, 0), (SELECT n_chunks FROM lexeme_df_total)
+FROM unnest(to_tsvector('english', %s)) AS q(lexeme, positions, weights)
+LEFT JOIN lexeme_df d ON d.lexeme = q.lexeme ORDER BY q.lexeme
+"""
+
 HYDRATE_SQL = """
 SELECT chunks.chunk_id, chunks.doc_id, chunks.title, chunks.text, documents.effective_date
 FROM chunks JOIN documents ON documents.doc_id = chunks.doc_id
@@ -83,6 +92,33 @@ def _vector_literal(vec) -> str:
 def _tsquery(conn, query: str) -> str | None:
     """An OR of the question's english lexemes, each quoted, so no tsquery syntax comes from user text."""
     lexemes = conn.execute(LEXEMES_SQL, (query,)).fetchone()[0]
+    if not lexemes:
+        return None
+    return " | ".join("'" + lx.replace("\\", "\\\\").replace("'", "''") + "'" for lx in lexemes)
+
+
+def _bounded_lexemes(rows: Sequence[tuple[str, int, int | None]], max_df_share: float, fallback_n: int) -> list[str]:
+    """From (lexeme, ndoc, n_chunks) rows in lexeme order: the lexemes in at most `max_df_share` of all chunks,
+    else the `fallback_n` smallest by (ndoc, lexeme); every lexeme while the chunk total is unknown or 0.
+
+    ndoc counts chunks corpus-wide, not only the asker's (accepted at q8 Gate 1 as a weak ranking side channel).
+    """
+    if not rows:
+        return []
+    n_chunks = rows[0][2]
+    if not n_chunks:
+        return [lx for lx, _, _ in rows]
+    keep = [lx for lx, ndoc, _ in rows if ndoc <= max_df_share * n_chunks]
+    if not keep:
+        keep = [lx for _, lx in sorted((ndoc, lx) for lx, ndoc, _ in rows)[:fallback_n]]
+    return keep
+
+
+def _bounded_tsquery(conn, query: str) -> str | None:
+    """`_tsquery` over the lexemes `_bounded_lexemes` keeps, quoted the same way."""
+    bounded = config.get("retrieval.keyword.bounded")
+    rows = conn.execute(BOUNDED_LEXEMES_SQL, (query,)).fetchall()
+    lexemes = _bounded_lexemes(rows, float(bounded["max_df_share"]), int(bounded["fallback_n"]))
     if not lexemes:
         return None
     return " | ".join("'" + lx.replace("\\", "\\\\").replace("'", "''") + "'" for lx in lexemes)
@@ -113,7 +149,8 @@ def _vector_ranker(conn, principals, query, candidates, exclude_superseded, acl_
 
 
 def _keyword_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter) -> list[str]:
-    tsq = _tsquery(conn, query)
+    bounded = config.get("retrieval.keyword.bounded.enabled", False)
+    tsq = _bounded_tsquery(conn, query) if bounded else _tsquery(conn, query)
     if tsq is None:
         return []
     where, params = _where(principals, exclude_superseded, acl_filter)
