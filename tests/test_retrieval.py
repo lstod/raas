@@ -270,6 +270,8 @@ def test_search_permitted_returns_k_permitted_hits_despite_decoys(app_index, con
 
 
 # --- AC-3: keyword ranking guards (against any future ranker that uses corpus statistics) ---------------
+# The bounded ranker (q8 S4) selects lexemes by corpus-wide df (a q8 Gate 1 residual risk); tests/test_s4_keyword.py
+# covers that.
 RARE_QUERY = "zirconyx plover marsh"
 
 
@@ -309,6 +311,7 @@ def test_keyword_ranking_ignores_chunks_the_user_cannot_open(conn):
     mine = effective_principals(conn, "u001")
     queries = QUERIES + [RARE_QUERY]
     before = {q: keyword_rows(conn, mine, q, 40) for q in queries}
+    ranked_before = {q: retrieval._keyword_ranker(conn, mine, q, 40, True, True) for q in queries}
     assert all(before.values())
     with conn.transaction(force_rollback=True):
         forbidden = " ".join(["zirconyx"] * 30 + QUERIES)
@@ -317,9 +320,7 @@ def test_keyword_ranking_ignores_chunks_the_user_cannot_open(conn):
         assert any(c.startswith("SEC-90002#") for c in retrieval._keyword_ranker(conn, mine, RARE_QUERY, 40, True, False))
         after = {q: keyword_rows(conn, mine, q, 40) for q in queries}
         assert after == before
-        assert {q: retrieval._keyword_ranker(conn, mine, q, 40, True, True) for q in queries} == {
-            q: [c for c, _ in rows] for q, rows in before.items()
-        }
+        assert {q: retrieval._keyword_ranker(conn, mine, q, 40, True, True) for q in queries} == ranked_before
     assert keyword_rows(conn, mine, RARE_QUERY, 40) == before[RARE_QUERY]
 
 
@@ -396,8 +397,10 @@ def test_search_permitted_always_rechecks(app_index, conn, tmp_path):
 def test_retrieval_config_has_exactly_the_spec_keys():
     data = yaml.safe_load((config.ROOT / "config" / "deployment.yaml").read_text())
     assert set(data["retrieval"]) == {"embedding_model", "search", "top_k", "candidates", "rrf_k", "exclude_superseded",
-                                      "second_hop"}
+                                      "second_hop", "keyword"}
     assert set(data["retrieval"]["second_hop"]) == {"enabled", "max_terms", "max_df", "slots"}
+    assert set(data["retrieval"]["keyword"]) == {"bounded"}
+    assert set(data["retrieval"]["keyword"]["bounded"]) == {"enabled", "max_df_share", "fallback_n"}
 
 
 PERMISSION_PATH = ["app/retrieval.py", "app/recheck.py", "app/principals.py", "app/answer.py", "app/config.py",

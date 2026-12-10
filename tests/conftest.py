@@ -15,7 +15,8 @@ from app import db
 
 TEST_DB = os.environ.get("RAAS_TEST_DB", "raas_test")
 APP_TEST_DB = os.environ.get("RAAS_TEST_APP_DB", "raas_test_app")
-INDEX_TABLES = ["chunks", "documents", "group_members", "index_cursors", "index_runs", "embedding_cache"]
+INDEX_TABLES = ["chunks", "documents", "group_members", "index_cursors", "index_runs", "embedding_cache", "lexeme_df",
+                "lexeme_df_total"]
 TOKEN_SECRET = "5f" * 32
 # The function in app.provider that builds the anthropic.Anthropic client; tests must never reach it.
 ANTHROPIC_FACTORY = "_anthropic_client"

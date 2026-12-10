@@ -645,10 +645,16 @@ def test_research_path_restores_attributes():
 
 
 @pytest.mark.parametrize("mode", ["hybrid", "vector", "keyword"])
-def test_research_path_s0_matches_eval(app_index, mini_conn, mode):
+def test_research_path_s0_matches_eval(app_index, mini_conn, mode, monkeypatch):
+    from app import config
     from eval.retrieval import evaluate
     from tests.eval_support import mini_questions
 
+    if mode == "keyword":
+        # S0.keyword is Q1's unbounded keyword baseline.
+        cfg = json.loads(json.dumps(config.load()))
+        cfg["retrieval"]["keyword"]["bounded"]["enabled"] = False
+        monkeypatch.setattr(config, "load", lambda: cfg)
     questions = mini_questions()
     expected = evaluate(questions, mode=mode, k=8, conn=mini_conn, source=app_index.source)["questions"]
     with attrib.research_path(f"S0.{mode}") as rec:
@@ -1498,7 +1504,7 @@ def test_snapshot_fields(app_index, tmp_path):
     one = snap["databases"][name]
     assert set(one) == {"chunks_embedding_oid", "relfilenode", "indexdef", "reloptions", "mb", "documents", "chunks",
                         "embedding_cache"}
-    assert "hnsw" in one["indexdef"] and "vector_cosine_ops" in one["indexdef"] and one["reloptions"] == ""
+    assert "hnsw" in one["indexdef"] and "vector_cosine_ops" in one["indexdef"] and one["reloptions"] == "m=32,ef_construction=200"
     assert one["chunks"] == chunks and one["documents"] == docs and one["mb"] is not None
     assert snap["npz_sha256"]["1x"] == attrib.sha256_file(npz) and snap["marker_hit"] is True
     assert attrib.snapshot_equal(snap, attrib.snapshot(ctx, guard))

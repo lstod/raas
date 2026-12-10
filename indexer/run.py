@@ -16,6 +16,8 @@ the stored name (a concurrent run with another embedder) aborts without committi
 when that record (or, on an index built before the record existed, the last completed run) names a different
 embedder, even if the run that wrote it was killed; `--rebuild-embeddings` empties the index and the cache
 and replaces the record with this run's embedder, for a full rebuild instead.
+Every run ends by rebuilding `lexeme_df` in the transaction that inserts its `index_runs` row, so a killed run
+leaves the previous document frequencies.
 Env `RAAS_KILL_AT=after_classify|mid_embed|after_upsert_before_cursor` exits with 137 at that point of the
 `RAAS_KILL_BATCH`-th (default first) batch where it applies.
 """
@@ -104,6 +106,14 @@ LAST_RUN_EMBEDDER = """
 SELECT stats->>'embedder' FROM index_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, run_id DESC LIMIT 1
 """
 
+FILL_LEXEME_DF = "INSERT INTO lexeme_df (lexeme, ndoc) SELECT word, ndoc FROM ts_stat('SELECT tsv FROM chunks')"
+
+SET_LEXEME_DF_TOTAL = """
+INSERT INTO lexeme_df_total (n_chunks, refreshed_at) SELECT count(*), now() FROM chunks
+ON CONFLICT (singleton) DO UPDATE SET n_chunks = EXCLUDED.n_chunks, refreshed_at = EXCLUDED.refreshed_at
+RETURNING n_chunks
+"""
+
 
 def connector_cursors(conn: psycopg.Connection) -> dict[str, str]:
     return dict(conn.execute(CONNECTOR_CURSORS).fetchall())
@@ -128,6 +138,16 @@ def record_embedder(conn: psycopg.Connection, name: str) -> None:
             f"indexer: the index now records embedder {stored[0] if stored else None!r}, not {name!r} (another run "
             "wrote it concurrently); this batch was not committed"
         )
+
+
+def refresh_lexeme_df(conn: psycopg.Connection) -> dict:
+    """Rebuild `lexeme_df` and the chunk total from every chunk's tsv (the bounded keyword ranker's df), without
+    committing. DELETE rather than TRUNCATE, so readers keep the old df until the caller commits."""
+    t0 = time.perf_counter()
+    conn.execute("DELETE FROM lexeme_df")
+    n_lexemes = conn.execute(FILL_LEXEME_DF).rowcount
+    n_chunks = conn.execute(SET_LEXEME_DF_TOTAL).fetchone()[0]
+    return {"n_lexemes": n_lexemes, "n_chunks": int(n_chunks), "seconds": round(time.perf_counter() - t0, 3)}
 
 
 def check_embedder(conn: psycopg.Connection, current: str, rebuild: bool) -> None:
@@ -421,6 +441,7 @@ def run(
             ix.run_reconcile()
         else:
             ix.run_delta()
+        lexeme_df = refresh_lexeme_df(conn)
         summary = {
             "mode": mode,
             **ix.stats,
@@ -430,6 +451,7 @@ def run(
             "git_dirty": config.git_dirty(),
             "config_hash": config.config_hash(),
             "embedder": emb.name,
+            "lexeme_df": lexeme_df,
         }
         conn.execute(
             "INSERT INTO index_runs (started_at, finished_at, mode, stats) VALUES (%s, now(), %s, %s)",
