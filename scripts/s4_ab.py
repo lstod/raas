@@ -10,10 +10,15 @@
     uv run python -m scripts.s4_ab report
     uv run python -m scripts.s4_ab release-gate --pr N --run ID
     uv run python -m scripts.s4_ab verify [--live]
+    uv run python -m scripts.s4_ab supersede --pair 10x_1 --ruling ID
+    uv run python -m scripts.s4_ab smoke --arm a|b
 
 The driver runs in `raas-wt/q8`. Everything measured runs as a child process in its arm's worktree
 (`raas-wt/q8-a` at H, `raas-wt/q8-b` at S): the build recipe, `eval.retrieval`, `biz.seed`, `eval.run`,
-`agent.live_eval`, `eval.leak_sweep`, and this module's own child ops `_s3eq`, `_worker` and `_plancheck`.
+`agent.live_eval`, `eval.leak_sweep`, and this module's own child ops `_s3eq`, `_worker` and `_plancheck`
+(`_worker` through `WORKER_SHIM`, which runs the arm's own module with this driver's `GENERIC_PLANS_SQL`).
+`build`, `latency`, `bar`, `paid`, `leak`, `report`, `release-gate`, `supersede` and `smoke` take the `q8-driver`
+lock before loading the evidence and refuse (2, `driver_running`) while a live process holds it.
 Every measuring subcommand exits 2 before any database connection unless `q8-prereg` is on origin, holds only
 the pre-registration block and its sha256, the working block is identical, HEAD descends from the tag, the two
 harness scripts are clean, the arm worktrees sit at the block's commits and both ledger links resolve.
@@ -669,7 +674,11 @@ class LoggedCursor:
 TABLE_STATS_SQL = ("SELECT last_autovacuum, last_autoanalyze, autovacuum_count, autoanalyze_count, "
                    "n_mod_since_analyze, n_live_tup FROM pg_stat_user_tables WHERE relname = 'chunks'")
 RELFILENODE_SQL = "SELECT relfilenode FROM pg_class WHERE relname = 'chunks_embedding'"
-GENERIC_PLANS_SQL = "SELECT coalesce(sum(generic_plans), 0) FROM pg_prepared_statements"
+# Postgres counts a generic plan for every execution of a prepared statement without parameters (psycopg prepares
+# retrieval's parameterless SET LOCALs after 5 runs), so only parameterised statements can show a generic plan.
+GENERIC_PLANS_SQL = ("SELECT coalesce(sum(generic_plans), 0) FROM pg_prepared_statements "
+                     "WHERE cardinality(parameter_types) > 0")
+GENERIC_PLANS_RULE = "parameterised_only"
 AUTOVACUUM_SQL = ("SELECT DISTINCT datname FROM pg_stat_activity WHERE backend_type = 'autovacuum worker' "
                   "AND datname = ANY(%s) ORDER BY datname")
 
@@ -1619,9 +1628,42 @@ class ProcWorker:
             self.proc.wait(timeout=30)
 
 
+# Runs the arm's own `_worker` (H's module, imported from the arm worktree) with this driver's GENERIC_PLANS_SQL.
+WORKER_SHIM = "\n".join([
+    "import sys",
+    "from pathlib import Path",
+    "import scripts.s4_ab as m",
+    "if Path(m.__file__).resolve() != (Path.cwd() / 'scripts/s4_ab.py').resolve():",
+    "    sys.exit(3)",
+    f"m.GENERIC_PLANS_SQL = {GENERIC_PLANS_SQL!r}",
+    "sys.exit(m.main(['_worker', *sys.argv[1:]]))",
+]) + "\n"
+WORKER_SHIM_SHA256 = hashlib.sha256(WORKER_SHIM.encode("utf-8")).hexdigest()
+
+
 def proc_worker(ctx: Ctx, arm: str, database: str, scale: str) -> ProcWorker:
-    return ProcWorker(self_cmd("_worker", "--arm", arm, "--database", database, "--scale", scale),
+    return ProcWorker(["uv", "run", "python", "-c", WORKER_SHIM, "--arm", arm, "--database", database,
+                       "--scale", scale],
                       ctx.worktrees[arm], child_env(ctx, {"DATABASE_URL": url_for(database)}))
+
+
+def arm_script_blobs(ctx: Ctx, state: PreregState, arms: tuple[str, ...] = ARMS) -> dict:
+    """{A, B}: `git hash-object` of each arm's `scripts/s4_ab.py` (the module the shim imports); Refused unless H's."""
+    rel = SCRIPT_RELS[0]
+    want = git_out(ctx.root, "rev-parse", f"{state.block['arms']['A']['commit']}:{rel}")
+    out = {}
+    for arm in arms:
+        got = git_out(ctx.worktrees[arm], "hash-object", rel)
+        if not want or got != want:
+            raise Refused(f"arm_script_blob: {ctx.rel(ctx.worktrees[arm])}/{rel} is {got[:12] or 'missing'}, not "
+                          f"H's {want[:12] or 'missing'}")
+        out[ARM_KEY[arm]] = got
+    return out
+
+
+def worker_provenance(blobs: dict) -> dict:
+    return {"generic_plans_rule": GENERIC_PLANS_RULE, "worker_shim_sha256": WORKER_SHIM_SHA256,
+            "arm_script_blob": dict(blobs)}
 
 
 def run_window(workers: dict, n: int) -> dict:
@@ -1775,6 +1817,7 @@ def cmd_latency(ctx: Ctx, scale: str, n: int) -> int:
         raise Refused(f"bad_name: pair {scale} {n}")
     key = pair_key(scale, n)
     state, ev = require_prereg(ctx, "latency", ARMS, pair=(scale, n))
+    worker = worker_provenance(arm_script_blobs(ctx, state))
     record_run(ctx, ev, state, "latency", {"scale": scale, "n": n})
     if key in (ev.data.get("latency") or {}):
         ctx.say(f"latency: {key} already recorded; skipped")
@@ -1805,7 +1848,7 @@ def cmd_latency(ctx: Ctx, scale: str, n: int) -> int:
     rec: dict = {"window_ids": window_ids, "latency_status": "valid" if valid else "unconfirmed",
                  "reason": out["reason"], "attempts": len(out["attempts"]), "valid_attempt": out["valid_attempt"],
                  "pass_order": PASS_ORDER[n], "autovacuum_wait_s": out["autovacuum_wait_s"],
-                 "calls_path": f"{RUNS_REL}/latency-{key}.json"}
+                 "calls_path": f"{RUNS_REL}/latency-{key}.json", **worker}
     for arm in ARMS:
         a: dict = {"database": names[arm], "served_leaks": leaks[arm]}
         if final is not None:
@@ -1833,7 +1876,7 @@ def cmd_latency(ctx: Ctx, scale: str, n: int) -> int:
     ev.data.setdefault("windows", []).append(stamp(state, {
         **final_window, "id": key, "kind": "query", "name": f"{names['a']}+{names['b']}",
         "attempt": out["valid_attempt"], "thresholds": ctx.th.as_dict(), "limit_1m": ctx.th.limit_1m("query"),
-        "valid": valid, "status": rec["latency_status"], "reason": out["reason"], "attempts": windows}))
+        "valid": valid, "status": rec["latency_status"], "reason": out["reason"], "attempts": windows, **worker}))
     if not valid:
         budget = query_budget(ctx, ev)
         if out["reason"] == "gate_budget":
@@ -2622,10 +2665,109 @@ def cmd_release_gate(ctx: Ctx, pr: int, run_id: int) -> int:
     return 0
 
 
+# --- deviations (post-tag gate-keeper rulings) ---------------------------------------------------------------
+SUPERSEDE_PAIR = "10x_1"
+SUPERSEDE_FINDING = (
+    "The shipped app/retrieval.py sends parameterless SET LOCAL statements (hnsw.ef_search, plan_cache_mode, "
+    "hnsw.iterative_scan) on every search; psycopg prepares them after 5 runs, and Postgres counts a generic plan "
+    "for every execution of a prepared statement without parameters, so GENERIC_PLANS_SQL, summed over all of "
+    "pg_prepared_statements, was always above 0 and 7 of pair 10x_1's 10 attempts failed generic_plans.")
+SUPERSEDE_CHANGE = (
+    "GENERIC_PLANS_SQL counts only prepared statements with parameters (generic_plans_rule parameterised_only); "
+    "latency workers run each arm's unchanged scripts/s4_ab.py (H's blob, checked) through WORKER_SHIM with that "
+    "query substituted; a q8-driver lock refuses a second driver; pair 10x_1 is run again.")
+SUPERSEDE_DUPLICATE_RUN = {"started": "2026-12-09T22:59:53Z", "stopped": "2026-12-10T00:00Z", "runs_entry_lost": True}
+SUPERSEDE_VOID_UNRECORDED = ["10x_2 attempts 23:08-00:00Z"]
+
+
+def superseded_calls_path(calls_path: str) -> str:
+    return calls_path.removesuffix(".json") + ".superseded.json"
+
+
+def cmd_supersede(ctx: Ctx, pair: str, ruling: str) -> int:
+    """One shot: move an unconfirmed-by-attempts pair to `latency_superseded`, rename its calls dump unread."""
+    if pair != SUPERSEDE_PAIR:
+        raise Refused(f"supersede_pair: only {SUPERSEDE_PAIR} may be superseded, not {pair!r}")
+    if not (ruling or "").strip():
+        raise Refused("supersede_ruling: --ruling is empty")
+    state, ev = require_prereg(ctx, "supersede")
+    data = ev.data
+    latency = data.get("latency") or {}
+    rec = latency.get(pair)
+    if rec is None:
+        raise Refused(f"supersede: latency.{pair} is not recorded")
+    if sorted(latency) != [pair]:
+        raise Refused(f"supersede: latency holds {sorted(latency)}; {pair} must be the only key")
+    got = (rec.get("latency_status"), rec.get("reason"), rec.get("valid_attempt"))
+    if got != ("unconfirmed", "attempts", None):
+        raise Refused(f"supersede: latency.{pair} is (status, reason, valid_attempt) {got}, not "
+                      "('unconfirmed', 'attempts', None)")
+    if pair in (data.get("latency_superseded") or {}):
+        raise Refused(f"supersede: latency_superseded.{pair} exists")
+    found = [i for i, w in enumerate(data.get("windows") or []) if w.get("id") == pair and w.get("kind") == "query"]
+    if len(found) != 1:
+        raise Refused(f"supersede: {len(found)} query window records have id {pair}, not 1")
+    src_rel = rec.get("calls_path") or f"{RUNS_REL}/latency-{pair}.json"
+    dst_rel = superseded_calls_path(src_rel)
+    src, dst = ctx.root / src_rel, ctx.root / dst_rel
+    if not src.is_file():
+        raise Refused(f"supersede: {src_rel} is missing")
+    if dst.exists():
+        raise Refused(f"supersede: {dst_rel} exists")
+    record_run(ctx, ev, state, "supersede", {"pair": pair, "ruling": ruling})
+    digest = sha256_file(src)
+    os.rename(src, dst)
+    try:
+        data.setdefault("latency_superseded", {})[pair] = {**rec, "calls_path": dst_rel, "calls_sha256": digest,
+                                                           "superseded_by_ruling": ruling}
+        del latency[pair]
+        data["windows"][found[0]]["superseded_by_ruling"] = ruling
+        deviations = data.setdefault("deviations", [])
+        dev = {"id": f"D{len(deviations) + 1}", "date": now(), "ruling": ruling, "finding": SUPERSEDE_FINDING,
+               "change": SUPERSEDE_CHANGE, "driver_sha": head(ctx.root), "latency_seen_before": False,
+               "superseded": [pair], "duplicate_run": dict(SUPERSEDE_DUPLICATE_RUN),
+               "void_unrecorded": list(SUPERSEDE_VOID_UNRECORDED), "smoke": {"a": None, "b": None}}
+        deviations.append(dev)
+        ev.save()
+    except BaseException:
+        os.rename(dst, src)
+        raise
+    leaks = {ARM_KEY[a]: (rec.get(ARM_KEY[a]) or {}).get("served_leaks") for a in ARMS}
+    ctx.say(f"supersede: latency.{pair} moved to latency_superseded (ruling {ruling}); windows[{found[0]}] marked; "
+            f"{src_rel} renamed to {dst_rel} (sha256 {digest[:12]}); served_leaks {leaks}; deviations {dev['id']}")
+    return 0
+
+
+def cmd_smoke(ctx: Ctx, arm: str) -> int:
+    """Ungated, untimed: the wrapped worker on `raas_q8_<arm>_1x_1` (open, warmup, stats, close) -> generic_plans."""
+    if arm not in ARMS:
+        raise Refused(f"bad_name: smoke --arm {arm}")
+    state, ev = require_prereg(ctx, "smoke", (arm,))
+    deviations = ev.data.get("deviations") or []
+    if not deviations:
+        raise Refused("no_deviation: smoke writes into deviations[0].smoke; there is no deviations entry")
+    database = build_name(arm, "1x", 1)
+    if database not in (ev.data.get("builds") or {}):
+        raise Refused(f"order: {database} is not built")
+    arm_script_blobs(ctx, state, (arm,))
+    record_run(ctx, ev, state, "smoke", {"arm": arm}, arm)
+    worker = (ctx.worker_factory or proc_worker)(ctx, arm, database, "1x")
+    try:
+        worker.request({"cmd": "open"})
+        n = worker.request({"cmd": "warmup"})["n"]
+        plans = worker.request({"cmd": "stats"})["generic_plans"]
+    finally:
+        worker.close()
+    deviations[0].setdefault("smoke", {"a": None, "b": None})[arm] = plans
+    ev.save()
+    print(json.dumps({"n": n, "generic_plans": plans}))
+    return 0
+
+
 # --- verify (AC-22) ----------------------------------------------------------------------------------------
 def stamped_records(data: dict) -> list[tuple[str, dict]]:
     out = [(f"runs[{i}]", r) for i, r in enumerate(data.get("runs") or [])]
-    for key in ("builds", "recall", "latency"):
+    for key in ("builds", "recall", "latency", "latency_superseded"):
         out += [(f"{key}.{k}", v) for k, v in (data.get(key) or {}).items()]
     out += [(f"windows[{i}]", w) for i, w in enumerate(data.get("windows") or [])]
     paid = data.get("paid") or {}
@@ -2760,7 +2902,7 @@ def verify_checks(ctx: Ctx, data: dict, raw_text: str) -> list[tuple[str, Callab
         return f"answer lacks {missing}" if missing else None
 
     def p95s() -> str | None:
-        windows = {w["id"]: w for w in data.get("windows") or []}
+        windows = {w["id"]: w for w in data.get("windows") or [] if not w.get("superseded_by_ruling")}
         for key, rec in (data.get("latency") or {}).items():
             if rec["latency_status"] == "valid":
                 if not (windows.get(key) or {}).get("valid"):
@@ -2776,6 +2918,16 @@ def verify_checks(ctx: Ctx, data: dict, raw_text: str) -> list[tuple[str, Callab
                     return f"latency.{key} unconfirmed but carries a p95"
             else:
                 return f"latency.{key} status {rec['latency_status']!r}"
+        return None
+
+    def superseded() -> str | None:
+        deviations = data.get("deviations") or []
+        for key, rec in (data.get("latency_superseded") or {}).items():
+            if any((rec.get(a) or {}).get("p95_ms") is not None for a in ("A", "B")):
+                return f"latency_superseded.{key} carries a p95"
+            if not any(key in (d.get("superseded") or []) and d.get("ruling") == rec.get("superseded_by_ruling")
+                       for d in deviations):
+                return f"latency_superseded.{key} has no deviations entry for ruling {rec.get('superseded_by_ruling')}"
         return None
 
     def plans_and_leaks() -> str | None:
@@ -2839,7 +2991,8 @@ def verify_checks(ctx: Ctx, data: dict, raw_text: str) -> list[tuple[str, Callab
         return f"the file is {n} bytes, not under {EVIDENCE_MAX_BYTES}" if n >= EVIDENCE_MAX_BYTES else None
 
     return [("tag", tag), ("hashes", hashes), ("complete", completeness), ("disclosures", disclosures),
-            ("p95_windows", p95s), ("plans_and_leaks", plans_and_leaks), ("recompute", recompute),
+            ("p95_windows", p95s), ("superseded", superseded), ("plans_and_leaks", plans_and_leaks),
+            ("recompute", recompute),
             ("ledger", ledger), ("snapshot", snapshots), ("hygiene", hygiene), ("size", size)]
 
 
@@ -2870,6 +3023,10 @@ def cmd_verify(ctx: Ctx, live: bool = False) -> int:
 
 
 # --- CLI ---------------------------------------------------------------------------------------------------
+DRIVER_LOCK = "q8-driver"
+DRIVER_CMDS = ("build", "latency", "bar", "paid", "leak", "report", "release-gate", "supersede", "smoke")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="python -m scripts.s4_ab", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2898,6 +3055,11 @@ def build_parser() -> argparse.ArgumentParser:
     rg.add_argument("--run", type=int, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--live", action="store_true")
+    su = sub.add_parser("supersede")
+    su.add_argument("--pair", required=True)
+    su.add_argument("--ruling", required=True)
+    sm = sub.add_parser("smoke")
+    sm.add_argument("--arm", required=True)
     for op in ("_s3eq", "_worker", "_plancheck"):
         c = sub.add_parser(op)
         c.add_argument("--arm", default="b")
@@ -2930,8 +3092,20 @@ def dispatch(ctx: Ctx, args: argparse.Namespace) -> int:
         "report": lambda: cmd_report(ctx),
         "release-gate": lambda: cmd_release_gate(ctx, args.pr, args.run),
         "verify": lambda: cmd_verify(ctx, args.live),
+        "supersede": lambda: cmd_supersede(ctx, args.pair, args.ruling),
+        "smoke": lambda: cmd_smoke(ctx, args.arm),
     }
-    return table[args.cmd]()
+    if args.cmd not in DRIVER_CMDS:
+        return table[args.cmd]()
+    lock = loadgate.Lock(DRIVER_LOCK, ctx.lock_dir, ctx.kill)
+    if not lock.acquire(f"s4_ab {args.cmd}"):
+        owner = loadgate.read_owner(lock.path) or {}
+        raise Refused(f"driver_running: {DRIVER_LOCK} is held by pid {owner.get('pid')} ({owner.get('id')}, since "
+                      f"{owner.get('started_at')})")
+    try:
+        return table[args.cmd]()
+    finally:
+        lock.release()
 
 
 def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:

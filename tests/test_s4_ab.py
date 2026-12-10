@@ -1,8 +1,9 @@
 """Q8 harness (`scripts/s4_ab.py`): the suite guard and role secret (AC-7, AC-15, AC-23), constants and the
 statement guard (AC-8, AC-10, AC-17), preregister and refusal (AC-8, AC-9), builds and recall passes (AC-10,
 AC-11), latency windows and the plan check (AC-12, AC-13), the free bar (AC-14), the paid stage (AC-15, AC-16),
-report, release gate and verify (AC-16, AC-17, AC-22, AC-24), and an end-to-end run with fake children (AC-9,
-AC-22, AC-23).
+report, release gate and verify (AC-16, AC-17, AC-22, AC-24), an end-to-end run with fake children (AC-9,
+AC-22, AC-23), and the post-tag ruling's generic-plans rule, worker shim, driver lock, `supersede` and `smoke`
+(the one real-Postgres test uses the `raas_test_*` database).
 
 Offline: temp git repos with a bare origin and two arm worktrees, injected `ps`, load, clocks, catalog, `gh`,
 child runner, login probe and latency workers. An autouse guard fails any test that opens a database other than
@@ -22,6 +23,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1385,6 +1387,25 @@ def test_worker_server_protocol(lab):
     assert "error" in replies[4] and replies[5] == {"closed": True}
 
 
+OLD_GENERIC_PLANS_SQL = "SELECT coalesce(sum(generic_plans), 0) FROM pg_prepared_statements"
+
+
+def test_generic_plans_rule_on_real_postgres(db_url):
+    """On the test database; it sits before the module-scoped `pipeline` fixture, which refuses every connect."""
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        for _ in range(8):
+            with conn.transaction():
+                conn.execute("SET LOCAL plan_cache_mode = force_custom_plan", prepare=True)
+        assert conn.execute(OLD_GENERIC_PLANS_SQL, prepare=False).fetchone()[0] > 0
+        assert conn.execute(s4.GENERIC_PLANS_SQL, prepare=False).fetchone()[0] == 0
+    for mode, generic in (("force_custom_plan", False), ("force_generic_plan", True)):
+        with psycopg.connect(db_url, autocommit=True) as conn:
+            conn.execute(f"SET plan_cache_mode = {mode}")
+            for i in range(8):
+                conn.execute("SELECT count(*) FROM pg_class WHERE relname = %s", (f"q8_{i}",), prepare=True).fetchone()
+            assert (conn.execute(s4.GENERIC_PLANS_SQL, prepare=False).fetchone()[0] > 0) is generic
+
+
 @pytest.mark.parametrize("n", [1, 2, 3])
 def test_pass_order_per_n(lab, n):
     s4.run_window(pair_workers(lab, "1x", n), n)
@@ -2291,3 +2312,256 @@ def test_pipeline_with_fake_children(tmp_path, monkeypatch, capsys, connect_guar
     assert not any(name for name in connect_guard)
     assert sum(1 for c in lab.children.calls if c[0][4:6] == ["scripts.s4_ab", "_plancheck"]) == 13
     assert not s4.has_home_path(lab.ctx.evidence_path.read_text())
+
+
+# --- post-tag ruling (F): worker shim, driver lock, supersede, smoke (the generic-plans rule is under T14) -----
+SHIM_STUB = ('GENERIC_PLANS_SQL = "old"\n\n\ndef main(argv):\n    import json\n'
+             '    print(json.dumps({"argv": argv, "sql": GENERIC_PLANS_SQL}))\n    return 0\n')
+SHIM_ARGS = ["--arm", "b", "--database", "raas_q8_b_1x_1", "--scale", "1x"]
+
+
+def run_shim(cwd: Path, pythonpath: Path | None = None) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    if pythonpath is not None:
+        env["PYTHONPATH"] = str(pythonpath)
+    return subprocess.run([sys.executable, "-c", s4.WORKER_SHIM, *SHIM_ARGS], cwd=cwd, env=env, capture_output=True,
+                          text=True)
+
+
+def test_worker_shim_overrides_sql_and_refuses_module_outside_cwd(tmp_path):
+    inside = tmp_path / "arm"
+    (inside / "scripts").mkdir(parents=True)
+    (inside / "scripts" / "__init__.py").write_text("")
+    (inside / "scripts" / "s4_ab.py").write_text(SHIM_STUB)
+    res = run_shim(inside)
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout) == {"argv": ["_worker", *SHIM_ARGS], "sql": s4.GENERIC_PLANS_SQL}
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    res = run_shim(elsewhere, pythonpath=inside)
+    assert res.returncode == 3 and res.stdout == ""
+
+
+def test_proc_worker_runs_shim_in_arm_worktree(lab, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(s4, "ProcWorker", lambda cmd, cwd, env: seen.update(cmd=cmd, cwd=cwd, env=env) or "worker")
+    assert s4.proc_worker(lab.ctx, "b", "raas_q8_b_10x_1", "10x") == "worker"
+    assert seen["cmd"] == ["uv", "run", "python", "-c", s4.WORKER_SHIM, "--arm", "b", "--database", "raas_q8_b_10x_1",
+                           "--scale", "10x"]
+    assert seen["cwd"] == lab.wt["b"] and seen["env"]["DATABASE_URL"].endswith("/raas_q8_b_10x_1")
+    assert f"m.GENERIC_PLANS_SQL = {s4.GENERIC_PLANS_SQL!r}" in s4.WORKER_SHIM
+    assert s4.WORKER_SHIM_SHA256 == hashlib.sha256(s4.WORKER_SHIM.encode()).hexdigest()
+
+
+def unconfirmed_10x_1(lab: Lab) -> dict:
+    """Synthetic builds, then pair 10x_1 run with every attempt failing generic_plans (unconfirmed, attempts)."""
+    lab.measured()
+    data = lab.evidence
+    del data["latency"]
+    lab.save(data)
+    lab.dbs["raas_q8_b_10x_1"] = fdb = FakeDB()
+    fdb.on_stats = [lambda d: setattr(d, "generic", d.generic + 1) for _ in range(10)]
+    assert lab.run("latency", "--scale", "10x", "--n", "1") == 0
+    return lab.evidence
+
+
+def test_latency_records_worker_provenance(tagged):
+    data = unconfirmed_10x_1(tagged)
+    blob = tagged.repo.git("rev-parse", f"{tagged.h}:scripts/s4_ab.py")
+    want = {"generic_plans_rule": "parameterised_only", "worker_shim_sha256": s4.WORKER_SHIM_SHA256,
+            "arm_script_blob": {"A": blob, "B": blob}}
+    rec, window = data["latency"]["10x_1"], data["windows"][-1]
+    assert window["id"] == "10x_1"
+    assert {k: rec[k] for k in want} == want == {k: window[k] for k in want}
+
+
+def test_latency_refuses_arm_script_blob_mismatch(tagged, capsys):
+    tagged.measured()
+    data = tagged.evidence
+    del data["latency"]
+    tagged.save(data)
+    wt = tagged.wt["b"]
+    subprocess.run(["git", "update-index", "--assume-unchanged", "scripts/s4_ab.py"], cwd=wt, check=True)
+    with open(wt / "scripts" / "s4_ab.py", "a", encoding="utf-8") as fh:
+        fh.write("# edited\n")
+    runs = len(tagged.evidence.get("runs") or [])
+    assert tagged.run("latency", "--scale", "10x", "--n", "1") == 2
+    assert "arm_script_blob: q8-b/scripts/s4_ab.py" in capsys.readouterr().err
+    assert not tagged.workers and len(tagged.evidence.get("runs") or []) == runs
+
+
+DRIVER_ARGV = [["build", "--arm", "a", "--scale", "1x", "--n", "1"], ["latency", "--scale", "10x", "--n", "1"], ["bar"],
+               ["paid", "--arm", "a", "--n", "1"], ["leak"], ["report"], ["release-gate", "--pr", "41", "--run", "900"],
+               ["supersede", "--pair", "10x_1", "--ruling", "R1"], ["smoke", "--arm", "a"]]
+
+
+def test_driver_cmds_cover_the_ruling():
+    assert [a[0] for a in DRIVER_ARGV] == list(s4.DRIVER_CMDS)
+    assert {"build", "latency", "bar", "paid", "leak", "report", "release-gate", "supersede"} <= set(s4.DRIVER_CMDS)
+
+
+@pytest.mark.parametrize("argv", DRIVER_ARGV, ids=[a[0] for a in DRIVER_ARGV])
+def test_driver_lock_refuses_second_driver(lab, capsys, monkeypatch, argv):
+    no_connect(monkeypatch)
+    other = loadgate.Lock(s4.DRIVER_LOCK, lab.ctx.lock_dir)
+    assert other.acquire("s4_ab latency")
+    try:
+        assert lab.run(*argv) == 2
+        assert "refused: driver_running: q8-driver is held by pid" in capsys.readouterr().err
+        assert loadgate.read_owner(other.path)["id"] == "s4_ab latency"
+    finally:
+        other.release()
+    assert not lab.ctx.evidence_path.exists()
+
+
+def test_driver_lock_held_while_running_and_stale_lock_taken(barred, monkeypatch):
+    lock = barred.ctx.lock_dir / s4.DRIVER_LOCK
+    lock.mkdir(parents=True)
+    dead = 4_000_001
+    (lock / "owner.json").write_text(json.dumps({"pid": dead, "id": "s4_ab latency", "started_at": "t0"}))
+
+    def kill(pid, sig):
+        if pid == dead:
+            raise ProcessLookupError(pid)
+        return os.kill(pid, sig)
+    barred.ctx.kill = kill
+    seen = []
+    real = s4.cmd_bar
+    monkeypatch.setattr(s4, "cmd_bar", lambda ctx: seen.append(loadgate.read_owner(lock)) or real(ctx))
+    assert barred.run("bar") == 0
+    assert seen[0]["pid"] == os.getpid() and seen[0]["id"] == "s4_ab bar"
+    assert not lock.exists() and "bar: already computed; skipped" in barred.out.getvalue()
+    events = [json.loads(ln) for ln in (barred.ctx.lock_dir / loadgate.EVENTS_FILE).read_text().splitlines()]
+    assert [(e["event"], e["lock"], e["owner"]["pid"]) for e in events] == [("stale_lock_removed", "q8-driver", dead)]
+
+
+DEVIATION_FIXED = {"latency_seen_before": False, "superseded": ["10x_1"],
+                   "duplicate_run": {"started": "2026-12-09T22:59:53Z", "stopped": "2026-12-10T00:00Z",
+                                     "runs_entry_lost": True},
+                   "void_unrecorded": ["10x_2 attempts 23:08-00:00Z"], "smoke": {"a": None, "b": None}}
+
+
+def test_supersede_moves_pair_and_renames_dump_unread(tagged, capsys):
+    unconfirmed_10x_1(tagged)
+    dump = tagged.repo.path / "runs" / "q8" / "latency-10x_1.json"
+    dump.write_bytes(b"not json {")
+    before = tagged.evidence
+    tagged.out.seek(0)
+    tagged.out.truncate()
+    capsys.readouterr()
+    assert tagged.run("supersede", "--pair", "10x_1", "--ruling", "7738a7b9") == 0
+    data = tagged.evidence
+    renamed = tagged.repo.path / "runs" / "q8" / "latency-10x_1.superseded.json"
+    assert not dump.exists() and renamed.read_bytes() == b"not json {"
+    assert data["latency"] == {}
+    assert data["latency_superseded"] == {"10x_1": {
+        **before["latency"]["10x_1"], "calls_path": "runs/q8/latency-10x_1.superseded.json",
+        "calls_sha256": hashlib.sha256(b"not json {").hexdigest(), "superseded_by_ruling": "7738a7b9"}}
+    i = next(i for i, w in enumerate(data["windows"]) if w["id"] == "10x_1")
+    assert data["windows"][i] == {**before["windows"][i], "superseded_by_ruling": "7738a7b9"}
+    assert data["windows"][:i] == before["windows"][:i]
+    (dev,) = data["deviations"]
+    assert datetime.fromisoformat(dev.pop("date"))
+    assert dev == {"id": "D1", "ruling": "7738a7b9", "finding": s4.SUPERSEDE_FINDING, "change": s4.SUPERSEDE_CHANGE,
+                   "driver_sha": tagged.repo.head(), **DEVIATION_FIXED}
+    assert data["runs"][-1]["cmd"] == "supersede" and data["runs"][-1]["args"] == {"pair": "10x_1",
+                                                                                   "ruling": "7738a7b9"}
+    printed = tagged.out.getvalue() + capsys.readouterr().out
+    assert "supersede: latency.10x_1 moved" in printed
+    assert not any(w in printed for w in ("p50", "p95", "_ms", "lexeme", '"calls"'))
+    assert tagged.run("supersede", "--pair", "10x_1", "--ruling", "7738a7b9") == 2
+    assert "latency.10x_1 is not recorded" in capsys.readouterr().err
+    assert len(tagged.evidence["deviations"]) == 1
+
+
+def _set(**kw):
+    return lambda lab, d: d["latency"]["10x_1"].update(kw)
+
+
+SUPERSEDE_REFUSALS = {
+    "pair": (["--pair", "10x_2"], None, "supersede_pair: only 10x_1"),
+    "other_key": ([], lambda lab, d: d["latency"].__setitem__("10x_2", dict(d["latency"]["10x_1"])),
+                  "must be the only key"),
+    "valid": ([], _set(latency_status="valid", reason=None, valid_attempt=3), "not ('unconfirmed', 'attempts', None)"),
+    "gate_budget": ([], _set(reason="gate_budget"), "not ('unconfirmed', 'attempts', None)"),
+    "valid_attempt": ([], _set(valid_attempt=2), "not ('unconfirmed', 'attempts', None)"),
+    "no_dump": ([], lambda lab, d: (lab.repo.path / "runs/q8/latency-10x_1.json").unlink(), "is missing"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(SUPERSEDE_REFUSALS))
+def test_supersede_refusals(tagged, capsys, case):
+    argv, change, words = SUPERSEDE_REFUSALS[case]
+    unconfirmed_10x_1(tagged)
+    data = tagged.evidence
+    if change is not None:
+        change(tagged, data)
+        tagged.save(data)
+    saved = tagged.ctx.evidence_path.read_bytes()
+    assert tagged.run("supersede", *(argv or ["--pair", "10x_1"]), "--ruling", "R1") == 2
+    assert words in capsys.readouterr().err
+    assert tagged.ctx.evidence_path.read_bytes() == saved
+    assert not (tagged.repo.path / "runs/q8/latency-10x_1.superseded.json").exists()
+
+
+def with_deviation(lab: Lab) -> None:
+    data = lab.evidence
+    data["deviations"] = [{"id": "D1", "ruling": "R1", "superseded": ["10x_1"], "smoke": {"a": None, "b": None}}]
+    lab.save(data)
+
+
+def test_smoke_records_generic_plans_and_prints_only_n(tagged, capsys):
+    tagged.measured()
+    with_deviation(tagged)
+    tagged.dbs["raas_q8_b_1x_1"] = FakeDB()
+    tagged.dbs["raas_q8_b_1x_1"].generic = 2
+    capsys.readouterr()
+    assert tagged.run("smoke", "--arm", "a") == 0
+    assert tagged.run("smoke", "--arm", "b") == 0
+    assert [json.loads(ln) for ln in capsys.readouterr().out.splitlines()] == [{"n": 90, "generic_plans": 0},
+                                                                               {"n": 90, "generic_plans": 2}]
+    assert tagged.evidence["deviations"][0]["smoke"] == {"a": 0, "b": 2}
+    assert tagged.wlog == [(a, c) for a in ("a", "b") for c in ("open", "warmup", "stats")]
+    assert [(w.arm, w.searched, w.closed) for w in tagged.workers] == [("a", 90, True), ("b", 90, True)]
+    assert set(tagged.dbs) == {"raas_q8_a_1x_1", "raas_q8_b_1x_1"}
+    assert [r["cmd"] for r in tagged.evidence["runs"][-2:]] == ["smoke", "smoke"]
+
+
+def test_smoke_refuses_without_deviation(tagged, capsys):
+    tagged.measured()
+    assert tagged.run("smoke", "--arm", "a") == 2
+    assert "no_deviation" in capsys.readouterr().err and not tagged.workers
+
+
+def superseded_evidence(data: dict, ruling: str = "R1") -> dict:
+    """A superseded 10x_1 (null p95s) plus its window, appended after the valid one, and a deviations entry."""
+    sup = json.loads(json.dumps(data["latency"]["10x_1"]))
+    sup.update(latency_status="unconfirmed", reason="attempts", valid_attempt=None, superseded_by_ruling=ruling)
+    for a in ("A", "B"):
+        sup[a]["p95_ms"] = None
+    window = json.loads(json.dumps(next(w for w in data["windows"] if w["id"] == "10x_1")))
+    window.update(valid=False, status="unconfirmed", superseded_by_ruling=ruling)
+    data["windows"].append(window)
+    data["latency_superseded"] = {"10x_1": sup}
+    data["deviations"] = [{"id": "D1", "ruling": ruling, "superseded": ["10x_1"], "smoke": {"a": 0, "b": 0}}]
+    return data
+
+
+@pytest.mark.parametrize("change, check", [
+    (None, None),
+    (mutate("latency_superseded.10x_1.B.p95_ms", 101.0), "superseded"),
+    (mutate("deviations", []), "superseded"),
+    (mutate("deviations.0.ruling", "R2"), "superseded"),
+    (lambda d: d["windows"][-1].pop("superseded_by_ruling"), "p95_windows"),
+], ids=["ok", "p95", "no_deviation", "other_ruling", "window_unmarked"])
+def test_verify_with_superseded_entry(fresh, capsys, change, check):
+    data = superseded_evidence(fresh.evidence)
+    if change is not None:
+        change(data)
+    fresh.save(data)
+    code = fresh.run("verify")
+    out = capsys.readouterr().out
+    if check is None:
+        assert code == 0 and "verify: ok superseded" in out, out
+    else:
+        assert code == 1 and f"verify: FAIL {check}:" in out, out
