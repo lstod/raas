@@ -1,5 +1,6 @@
-"""The README's answer-quality figures are the committed baseline's means; the Q2 rows match their evidence, and
-the 10x attribution row is formatted from `docs/evidence/attrib-10x.json`."""
+"""The README's answer-quality figures are the committed baseline's means; the Q2 rows match their evidence, the
+10x attribution row is formatted from `docs/evidence/attrib-10x.json`, and the S4 ship row (with, while S4 ships,
+the `docs/design.md` paragraph) from `docs/evidence/s4-ship.json`."""
 
 from __future__ import annotations
 
@@ -130,3 +131,106 @@ def test_ab_row_states_the_result_and_links_both_evidence_files():
     assert f"extracted {ev['extracted_rate']:.3f}, kept {ev['kept_rate']:.3f}" in row
     assert held["note"] in row and data["tuning_note"] in row
     assert "CI's retrieval eval scores the merged list" in row
+
+
+S4_DEVIATION = ("After the pre-registration tag, and before any latency figure was computed, a gate-keeper ruling "
+                "corrected the latency windows' generic-plan check to count only statements with parameters; the "
+                "first 10x window's {n} attempts were superseded, every window reported here ran under the corrected "
+                "rule, and a duplicate launch of the windows, stopped without adding a record, is recorded in the "
+                "evidence.")
+S4_RELEASE_FAILED = "passed the Q8 bar, failed the release gate"
+S4_ROW_DISCLOSURES = ("tuning_set", "winners_curse", "s3_alone", "global_df", "first_with_second_hop")
+
+
+def _and(values) -> str:
+    values = [str(v) for v in values]
+    return f"{', '.join(values[:-1])} and {values[-1]}"
+
+
+def test_s4_row_matches_evidence():
+    ev = json.loads((ROOT / "docs" / "evidence" / "s4-ship.json").read_text())
+    lines = (ROOT / "README.md").read_text().splitlines()
+    row = readme_row("S4 ship decision (pre-registered)")
+    assert lines.index(row) == lines.index(readme_row("Second-hop retrieval A/B (pre-registered)")) + 1
+    assert row.endswith("| [s4-ship.json](docs/evidence/s4-ship.json) |")
+    fig, fb, recall = ev["answer"]["figures"], ev["free_bar"], ev["recall"]
+
+    assert ev["result"] == fig["result"] and f"Result `{ev['result']}` on the bar tagged `{ev['prereg_tag']}`" in row
+    if fb["failing"]:
+        assert all(name in row for name in fb["failing"])
+    else:
+        assert fb["result"] == "pass" and "passed all six free-bar clauses" in row
+        assert ("and the paid bar." in row) == (ev["paid"].get("result") == "pass")
+
+    r = fig["recall10"]
+    assert (f"A {r['med_A']}, B {r['med_B']}, a gain of {r['gain10']} against a main-build spread of "
+            f"{r['spread10_A']} (B's spread {r['spread10_B']})") in row
+    p = fig["p95_10x"]
+    assert f"10x p95 latency (median of 3 paired load-gated windows): A {p['med_A']} ms, B {p['med_B']} ms" in row
+    n_q = len(recall["raas_q8_a_10x_1"]["per_question"])
+    fired = {arm: _and(round(x * n_q) for x in rates) for arm, rates in fig["fired_rate_10x"].items()}
+    assert f"the second hop fired on {fired['A']} of {n_q} questions for A and {fired['B']} for B" in row
+    h, nm = fig["hard_1x"], fig["normal_1x"]
+    assert (f"hard questions fully recalled: A {h['med_A']}, B {h['med_B']} (medians); normal: A {nm['med_A']}, "
+            f"B {nm['med_B']}") in row
+
+    leaks = fig["leaks"]
+    assert not leaks["leak_rate_nonzero"] and not any(v for s in leaks["served_leaks"].values() for v in s.values())
+    assert f"Leaks: 0 in all {len(recall)} recall passes and every latency window" in row
+    lk = ev["paid"]["leak_full"]
+    assert (f"the full leak sweep on an S4 1x build found {lk['leaks']} leaks, {lk['filter_mismatches']} filter "
+            f"mismatches and {lk['recheck_failures']} recheck failures") in row
+
+    md = fig["paid"]["must_not_drop"]
+
+    def paid(key: str) -> str:
+        return f"{md[key]['mean_A']:.3f} and {md[key]['mean_B']:.3f} ({md[key]['tolerance']:.3f})"
+    assert (f"judge-correct {paid('D1')}, refusal accuracy {paid('D2')}, faithfulness {paid('D3')}") in row
+    counted = [x for x in ev["paid"]["runs"] if x["counted"]]
+    assert len(counted) == 6 and all(x["permission_denied"] == {"n": 8, "refused": 8} for x in counted)
+    assert "permission-denied questions refused 8 of 8 in every run" in row
+    flags = "flags a rule" if fig["paid"]["gate_preview_paid_any_fail"] else "flags no rule"
+    assert f"the report-only gate preview {flags}" in row
+    spend = ev["spend"]
+    assert f"Spend USD {spend['total_usd']:.2f} (planned {spend['planned_usd']:.2f})." in row
+    if spend["foreign"]["usd"]:
+        assert f"USD {spend['foreign']['usd']:.2f}" in row and "foreign" in row
+
+    b = fig["builds"]
+
+    def build(key: str) -> str:
+        return f"{b[key]['indexer_s_median']:.1f} s and {b[key]['index_mb_median']:.1f} MB"
+    assert (f"1x A {build('A_1x')}, B {build('B_1x')}; 10x A {build('A_10x')}, B {build('B_10x')}.") in row
+    c = fig["ci_fit"]
+    assert (f"Projected CI gate job {c['projected_ci_s']:.1f} s (limit {c['limit_ci_s']:,.0f} s) and baseline job "
+            f"{c['projected_baseline_s']:.1f} s (limit {c['limit_baseline_s']:,.0f} s).") in row
+    if fig["non_hnsw_cells"]:
+        assert all(cell in row for cell in fig["non_hnsw_cells"])
+    else:
+        assert all(rec[a]["search_used"] == "hnsw" for rec in ev["latency"].values() for a in ("A", "B"))
+        assert "Every latency window's vector search used the HNSW index." in row
+
+    def counts(scale: str) -> str:
+        return ", ".join(str(recall[f"raas_q8_b_{scale}_{n}"]["keyword_empty"]["n"]) for n in (1, 2, 3))
+    keyword_empty = (f"The keyword ranker returned nothing and the vector ranker alone served {counts('10x')} of 90 "
+                     f"questions on the three S4 10x builds and {counts('1x')} on the three S4 1x builds "
+                     "(df0_blocks_fallback).")
+    assert keyword_empty == ev["answer"]["keyword_empty"] and keyword_empty in ev["answer"]["text"]
+    assert keyword_empty in row
+
+    dev = ev["deviations"][0]
+    superseded = ev["latency_superseded"][dev["superseded"][0]]
+    assert superseded["superseded_by_ruling"] == dev["ruling"] and dev["duplicate_run"]["runs_entry_lost"] is True
+    assert all(rec["generic_plans_rule"] == "parameterised_only" for rec in ev["latency"].values())
+    assert S4_DEVIATION.format(n=superseded["attempts"]) in row
+
+    for key in S4_ROW_DISCLOSURES:
+        assert ev["disclosures"][key] in row, key
+    outcome = (ev.get("release_gate") or {}).get("outcome")
+    ships = ev["result"] == "pass" and outcome != "failed"
+    assert (ev["disclosures"]["raas_not_migrated"] in row) == ships
+    assert (S4_RELEASE_FAILED in row) == (outcome == "failed")
+    if outcome == "failed":
+        assert "ships only if the ship PR passes the release gate" not in row
+    design = " ".join((ROOT / "docs" / "design.md").read_text().split())
+    assert (keyword_empty in design and "[s4-ship.json](evidence/s4-ship.json)" in design) == ships
