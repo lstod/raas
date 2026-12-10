@@ -13,6 +13,18 @@ commit in one transaction. The trade-off: hybrid fully recalls 17 of 40 hard que
 vector-only, but vector-only has better hard-tier MRR (0.525 against 0.492) at about a quarter of the
 latency (`docs/evidence/retrieval-comparison.json`).
 
+**Bounded keyword ranker.** The keyword ranker searches only for the question's words that appear in at most
+5% of chunks (if none do, the 2 rarest), and the vector ranker uses an HNSW index built with m=32. Document
+frequency is counted across all chunks regardless of permissions, in a table `indexer.run` refreshes. That is a
+side channel: restricted documents influence which of a user's own words are kept. It affects ranking order
+only; no text, citation or canary reaches the user, and the leak must-holds stayed at 0 (the full sweep found
+0 leaks). It reverses the scope chosen for the IDF keyword ranker reverted on 2026-12-06, which counted
+document frequency only over the asker's permitted chunks so that ranking order could not act as an oracle for
+terms in hidden documents. A question word found in no chunk is always kept, and when it is the only word kept
+the keyword search finds nothing. The keyword ranker returned nothing and the vector ranker alone served 4, 4, 4
+of 90 questions on the three S4 10x builds and 4, 4, 4 on the three S4 1x builds (df0_blocks_fallback). The
+pre-registered decision is in [s4-ship.json](evidence/s4-ship.json).
+
 **Permissions checked twice before the model sees text.** Both rankers share one SQL predicate (the chunk's
 ACL overlaps the user's principals, resolved through nested groups at query time), applied before `LIMIT`.
 Every surviving hit is then rechecked against the source's current ACL, failing closed on any error.
@@ -70,7 +82,10 @@ fell from 0.622 to 0.514 and p50 latency rose from 33 ms to 227 ms, with 0 leaks
 (`docs/evidence/retrieval-10x.json`). A load-gated attribution finds no single cause of the recall drop
 (`recall_primary`: no single candidate above the 10x spread of 3 questions), while the p95 rise from 59.4 ms
 to 283.1 ms comes mainly from the keyword ranker's SQL with its ACL predicate (`p95_primary`: `keyword_sql`);
-no tuned setting shipped ([attrib-10x.json](evidence/attrib-10x.json)).
+no tuned setting shipped ([attrib-10x.json](evidence/attrib-10x.json)). In a later pre-registered decision the
+bounded keyword ranker on an m=32 index (S4) passed at 10x: a median 48 questions fully recalled against
+main's 43 (main-build spread 0) and a load-gated p95 of 86.1 ms against 292.0 ms, at the cost of slower 10x
+index builds (677.4 s against 232.1 s) ([s4-ship.json](evidence/s4-ship.json)).
 
 ### Failing halfway and recovering
 

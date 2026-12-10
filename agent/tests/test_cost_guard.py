@@ -473,7 +473,7 @@ def test_migration_003_adds_cost_columns_and_keeps_rows(agent_db_url, tmp_path, 
         with pytest.raises(audit.AuditUnavailable):
             audit.finish_call(cid, status="completed", decision="allowed", row_count=1, url=url)
         monkeypatch.setattr(db, "MIGRATIONS", real)
-        assert db.migrate(url) == ["003_audit_cost"]
+        assert db.migrate(url) == ["003_audit_cost", "004_s4_hnsw_m32_lexeme_df"]
         with psycopg.connect(url) as conn:
             cols = dict(conn.execute(
                 "SELECT column_name, data_type FROM information_schema.columns"

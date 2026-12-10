@@ -289,6 +289,19 @@ def test_loadgate_foreign_cpu_excludes_own_tree_and_docker():
     assert loadgate.foreign_cpu(lambda: ps, own_pid=500) == 90.0 + 80.0 + 10.0 + 10.0 + 10.0
 
 
+def test_foreign_cpu_excludes_orbstack():
+    ps = "\n".join([
+        "  PID  PPID  %CPU COMM",
+        "  100     1  90.0 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "  210     1 350.0 /Applications/OrbStack.app/Contents/MacOS/OrbStack",
+        "  211     1 280.0 OrbStack Helper",
+        "  300     1  80.0 mds_stores",
+        "  400     1  10.0 a", "  401     1  10.0 b", "  402     1  10.0 c", "  403     1   5.0 d",
+    ])
+    assert "OrbStack" in loadgate.DOCKER_VM_MARKERS
+    assert loadgate.foreign_cpu(lambda: ps, own_pid=999) == 90.0 + 80.0 + 10.0 + 10.0 + 10.0
+
+
 def test_loadgate_exclusive_pattern_delays_start():
     ps_out = iter(["  1 /usr/bin/python runs/followup/latency_recheck.py\n  2 zsh"] * 2 + ["  2 zsh"])
 
@@ -632,10 +645,16 @@ def test_research_path_restores_attributes():
 
 
 @pytest.mark.parametrize("mode", ["hybrid", "vector", "keyword"])
-def test_research_path_s0_matches_eval(app_index, mini_conn, mode):
+def test_research_path_s0_matches_eval(app_index, mini_conn, mode, monkeypatch):
+    from app import config
     from eval.retrieval import evaluate
     from tests.eval_support import mini_questions
 
+    if mode == "keyword":
+        # S0.keyword is Q1's unbounded keyword baseline.
+        cfg = json.loads(json.dumps(config.load()))
+        cfg["retrieval"]["keyword"]["bounded"]["enabled"] = False
+        monkeypatch.setattr(config, "load", lambda: cfg)
     questions = mini_questions()
     expected = evaluate(questions, mode=mode, k=8, conn=mini_conn, source=app_index.source)["questions"]
     with attrib.research_path(f"S0.{mode}") as rec:
@@ -1485,7 +1504,7 @@ def test_snapshot_fields(app_index, tmp_path):
     one = snap["databases"][name]
     assert set(one) == {"chunks_embedding_oid", "relfilenode", "indexdef", "reloptions", "mb", "documents", "chunks",
                         "embedding_cache"}
-    assert "hnsw" in one["indexdef"] and "vector_cosine_ops" in one["indexdef"] and one["reloptions"] == ""
+    assert "hnsw" in one["indexdef"] and "vector_cosine_ops" in one["indexdef"] and one["reloptions"] == "m=32,ef_construction=200"
     assert one["chunks"] == chunks and one["documents"] == docs and one["mb"] is not None
     assert snap["npz_sha256"]["1x"] == attrib.sha256_file(npz) and snap["marker_hit"] is True
     assert attrib.snapshot_equal(snap, attrib.snapshot(ctx, guard))

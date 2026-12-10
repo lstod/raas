@@ -16,6 +16,11 @@ retrieval:
     max_terms: 6
     max_df: 40              # a term matching more of the asker's chunks than one ranker's candidate pool is dropped
     slots: 3
+  keyword:
+    bounded:
+      enabled: true
+      max_df_share: 0.05     # scripts/attrib_10x.py:66 (Q1 S3/S4), frozen
+      fallback_n: 2          # scripts/attrib_10x.py:67, frozen
 
 chunking:
   target_tokens: 150        # estimated as ceil(words * 1.35)
