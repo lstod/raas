@@ -1,6 +1,7 @@
 """The README's answer-quality figures are the committed baseline's means; the Q2 rows match their evidence, the
 10x attribution row is formatted from `docs/evidence/attrib-10x.json`, and the S4 ship row (with, while S4 ships,
-the `docs/design.md` paragraph) from `docs/evidence/s4-ship.json`."""
+the `docs/design.md` paragraph) from `docs/evidence/s4-ship.json`; the embedder A/B row matches
+`docs/evidence/embedder-ab.json`."""
 
 from __future__ import annotations
 
@@ -234,3 +235,64 @@ def test_s4_row_matches_evidence():
         assert "ships only if the ship PR passes the release gate" not in row
     design = " ".join((ROOT / "docs" / "design.md").read_text().split())
     assert (keyword_empty in design and "[s4-ship.json](evidence/s4-ship.json)" in design) == ships
+
+
+EMBEDDER_DISCLOSURES = ("tuning_set", "named_before", "query_prefix", "pre_tag_embed", "hashes_not_chunks",
+                        "quantized_bge")
+
+
+def test_embedder_row_matches_evidence():
+    ev = json.loads((ROOT / "docs" / "evidence" / "embedder-ab.json").read_text())
+    lines = (ROOT / "README.md").read_text().splitlines()
+    row = readme_row("Embedder A/B (pre-registered)")
+    assert lines.index(row) == lines.index(readme_row("S4 ship decision (pre-registered)")) + 1
+    assert row.endswith("| [embedder-ab.json](docs/evidence/embedder-ab.json) |")
+    fig, fb = ev["answer"]["figures"], ev["free_bar"]
+
+    assert ev["result"] == fig["result"] == fb["result"]
+    assert (f"Result `{ev['result']}` on the bar tagged `{fig['tag']}` (block sha256 "
+            f"{fig['preregistration_sha256'][:12]})") in row
+    assert ev["answer"]["why_embedder"] in row
+    clauses = ", ".join(f"{k} {c['name']} {'pass' if c['pass'] else 'fail'}" for k, c in fb["clauses"].items())
+    assert f"Free bar: {clauses}." in row
+    if fb["failing"]:
+        assert f"the free bar failed on {_and(fb['failing'])}, so no paid run happened" in row
+        assert ev["decision"]["shipped"] is False and "It doesn't ship as is" in row
+
+    r = fig["recall_at_8"]
+    assert (f"Recall@8 (median of 3 builds): 1x A {r['A_1x']:.3f}, B {r['B_1x']:.3f}; 10x A {r['A_10x']:.3f}, "
+            f"B {r['B_10x']:.3f}.") in row
+    q = fb["clauses"]["F1"]["value"]
+    assert (f"Paraphrase questions fully recalled (of {q['of']}, median of 3 builds): 1x A {q['med_A_1x']}, "
+            f"B {q['med_B_1x']}; 10x A {q['med_A_10x']}, B {q['med_B_10x']}.") in row
+    p, f4 = fig["p95_ms"], fb["clauses"]["F4"]["value"]
+    assert (f"p95 latency (median of 3 load-gated windows): 1x A {p['A_1x']:.3f} ms, B {p['B_1x']:.3f} ms; 10x A "
+            f"{p['A_10x']:.3f} ms, B {p['B_10x']:.3f} ms (limit for B {f4['limit_ms']:.3f} ms).") in row
+    assert all(ev["latency"][f"1x_{n}"]["B"]["search_used"] == "exact_by_planner" for n in (1, 2, 3))
+    assert "In every 1x latency window Postgres chose an exact scan over B's HNSW index" in row
+    ex = fb["reported"]["exact"]
+    assert (f"fully recall {ex['a_1x']['Q']} paraphrase questions for both A and B at 1x, and {ex['a_10x']['Q']} for "
+            f"A and {ex['b_10x']['Q']} for B at 10x") in row and ex["a_1x"]["Q"] == ex["b_1x"]["Q"]
+    f6 = fb["clauses"]["F6"]["value"]
+    proj, lim = f6["projected_s"], f6["limit_s"]
+    assert (f"Projected cold CI gate job {proj['pr']:,.1f} s (limit {lim['pr']:,.0f} s), push job "
+            f"{proj['push']:,.1f} s (limit {lim['push']:,.0f} s) and baseline job {proj['baseline']:,.1f} s "
+            f"(limit {lim['baseline']:,.0f} s).") in row
+
+    c = fig["cost_per_1000"]
+    assert (f"A USD {c['A']['query_embedding_aws']:.6f} and B USD {c['B']['query_embedding_aws']:.6f} on AWS "
+            f"c7g.large, A USD {c['A']['query_embedding_azure']:.6f} and B USD "
+            f"{c['B']['query_embedding_azure']:.6f} on Azure D2pls v6") in row
+    assert (f"the answer model is USD {c['A']['answer']:.3f} per 1,000 on today's main and the judge USD "
+            f"{c['A']['judge']:.3f}, shown separately") in row
+
+    para = fig["paraphrase"]
+    assert f"Paraphrase failures: {para['then']} then (3 baseline runs before the second hop)" in row
+    assert f"{para['today']} today ({para['today_from']})" in row
+    assert (para["b"] is None) == ("B's judged figure was not measured because the paid stage did not run" in row)
+    assert f"Spend USD {ev['spend']['total_usd']:.2f}." in row
+
+    for key in EMBEDDER_DISCLOSURES:
+        assert ev["disclosures"][key] in row, key
+    assert set(EMBEDDER_DISCLOSURES) == set(ev["disclosures"])
+    assert ("No numbered deviations." in row) == (not ev["deviations"])
