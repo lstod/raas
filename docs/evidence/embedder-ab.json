@@ -32720,6 +32720,74 @@
    "violations": []
   }
  },
+ "release_gate": {
+  "ac22": {
+   "O": [],
+   "R": [
+    "README.md",
+    "docs/evidence/embedder-ab.json",
+    "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+    "scripts/r3_ab.py",
+    "scripts/r3_embed_corpus.py",
+    "tests/test_r3_ab.py",
+    "tests/test_readme.py"
+   ],
+   "allowed": [
+    "README.md",
+    "docs/evidence/embedder-ab.json",
+    "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+    "scripts/loadgate.py",
+    "scripts/r3_ab.py",
+    "scripts/r3_embed_corpus.py",
+    "tests/test_r3_ab.py",
+    "tests/test_readme.py"
+   ],
+   "base": "47721a5",
+   "checked_at": "2026-12-12T10:13:29+00:00",
+   "diff": [
+    "README.md",
+    "docs/evidence/embedder-ab.json",
+    "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+    "scripts/r3_ab.py",
+    "scripts/r3_embed_corpus.py",
+    "tests/test_r3_ab.py",
+    "tests/test_readme.py"
+   ],
+   "diff_minus_O": [
+    "README.md",
+    "docs/evidence/embedder-ab.json",
+    "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+    "scripts/r3_ab.py",
+    "scripts/r3_embed_corpus.py",
+    "tests/test_r3_ab.py",
+    "tests/test_readme.py"
+   ],
+   "exit": 0,
+   "origin_main": "4df676ea039d70773af2643f514c884f389ab477",
+   "other_commits": [],
+   "outcome": "ok",
+   "outside": [],
+   "overlap": [],
+   "r3_gates_passed": true,
+   "r3_prs": [
+    {
+     "branch": "r3-embedder-evidence",
+     "files": [
+      "README.md",
+      "docs/evidence/embedder-ab.json",
+      "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+      "scripts/r3_ab.py",
+      "scripts/r3_embed_corpus.py",
+      "tests/test_r3_ab.py",
+      "tests/test_readme.py"
+     ],
+     "gate": "SUCCESS",
+     "merge_commit": "4df676ea039d70773af2643f514c884f389ab477",
+     "number": 20
+    }
+   ]
+  }
+ },
  "result": "fail",
  "runs": [
   {
@@ -33189,6 +33257,21 @@
    "prereg_sha": "7d725856b14e78a3b55a3523c29eb321abc2c45d",
    "script_sha256": "8d7d62019b346cff76ddf515b8f559769f1c0f1b3a47ce5a8b3c3dfffb99615e",
    "started_at": "2026-12-12T09:42:38+00:00"
+  },
+  {
+   "args": {
+    "step": "ac22"
+   },
+   "arm_shas": {
+    "A": "80e4097c536f793f60f418a67a267257b3dad455",
+    "B": "0e2e3ca280367e93e0210185d2063ecde4eb4202"
+   },
+   "cmd": "release-gate",
+   "driver_sha": "0589efdd54fc6ac074b8aa9aba26151e89d984e4",
+   "prereg_block_sha256": "5ef7748daacb1a52df7aaae1c4ae6ad7b81cd8bf4118244b038dc6684e30389b",
+   "prereg_sha": "7d725856b14e78a3b55a3523c29eb321abc2c45d",
+   "script_sha256": "8d7d62019b346cff76ddf515b8f559769f1c0f1b3a47ce5a8b3c3dfffb99615e",
+   "started_at": "2026-12-12T10:13:27+00:00"
   }
  ],
  "spend": {
