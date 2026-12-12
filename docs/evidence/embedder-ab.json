@@ -1,0 +1,1901 @@
+{
+ "preregistration": {
+  "arms": {
+   "A": {
+    "commit": "80e4097c536f793f60f418a67a267257b3dad455",
+    "dim": 384,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "worktree": "r3-a"
+   },
+   "B": {
+    "commit": "0e2e3ca280367e93e0210185d2063ecde4eb4202",
+    "dim": 768,
+    "embedder": "fastembed:BAAI/bge-base-en-v1.5",
+    "worktree": "r3-b"
+   }
+  },
+  "caches": {
+   "A": {
+    "10x": {
+     "bytes": 228220379,
+     "distinct": 155106,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "hash_set_sha256": "3b0b061b3694558695024945a2a26d2e0286e4b2a132e2766d3da4d87d6a29b3",
+     "path": "raas/.cache/embeddings-10x.npz",
+     "rows": 155106,
+     "sha256": "0219510fa2c918834f998ec9775e90b02487d1b3638b99109cf4d7cc745297e7",
+     "width": 384
+    },
+    "1x": {
+     "bytes": 23351522,
+     "distinct": 15867,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "hash_set_sha256": "3b552a835fc6cff9f84002fa37be9aeb3eb2f5b717ca4077a2acd95adc2977bb",
+     "path": "raas-wt/q8/runs/q8-embeddings-1x.npz",
+     "rows": 15867,
+     "sha256": "2fe81d9046025d1e34eb0c05add07715cf0329c8d667a18c1a9465272c9d325b",
+     "width": 384
+    }
+   },
+   "B": {
+    "10x": {
+     "batch_order": "length",
+     "bytes": 425681639,
+     "distinct": 155106,
+     "embedder": "fastembed:BAAI/bge-base-en-v1.5",
+     "hash_set_sha256": "3b0b061b3694558695024945a2a26d2e0286e4b2a132e2766d3da4d87d6a29b3",
+     "log": "raas-wt/r3/runs/r3/embed-10x.log",
+     "log_events": [
+      {
+       "event": "start",
+       "load_s": 26.3,
+       "n": 155106,
+       "order": "length",
+       "resume_at": 0
+      },
+      {
+       "dim": 768,
+       "elapsed_s": 17850.3,
+       "embed_s_this_process": 17806.4,
+       "event": "done",
+       "n": 155106,
+       "out": "runs/r3/cache/bge-base-en-v1.5-10x.npz"
+      }
+     ],
+     "path": "raas-wt/r3/runs/r3/cache/bge-base-en-v1.5-10x.npz",
+     "rows": 155106,
+     "script": "scripts/r3_embed_corpus.py",
+     "script_sha256": "2fc2337ac4cc6653f921a9d2d5e7f813a276e5667b6489519458e6f106e431ac",
+     "sha256": "8c5eddbc0b67928b9260e30f479f1188a33338a6e4964247536557e08008ca79",
+     "width": 768
+    },
+    "1x": {
+     "batch_order": "hash",
+     "bytes": 43554949,
+     "distinct": 15867,
+     "embedder": "fastembed:BAAI/bge-base-en-v1.5",
+     "hash_set_sha256": "3b552a835fc6cff9f84002fa37be9aeb3eb2f5b717ca4077a2acd95adc2977bb",
+     "log": "raas-wt/r3/runs/r3/embed-1x.log",
+     "log_events": [
+      {
+       "event": "start",
+       "load_s": 12.7,
+       "n": 15867,
+       "resume_at": 0
+      },
+      {
+       "dim": 768,
+       "elapsed_s": 2341.1,
+       "embed_s_this_process": 2326.6,
+       "event": "done",
+       "n": 15867,
+       "out": "runs/r3/cache/bge-base-en-v1.5-1x.npz"
+      }
+     ],
+     "path": "raas-wt/r3/runs/r3/cache/bge-base-en-v1.5-1x.npz",
+     "rows": 15867,
+     "script": "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+     "script_sha256": "dc45015ce849dc083be41ab3f7fc85d8950c5eb99a8596b869f4589181cb1a09",
+     "sha256": "c279921aa2abc1cc6cf7703d5e835de3c0fe0f571598c769aa9ab641419a9688",
+     "width": 768
+    }
+   }
+  },
+  "ci_reference": {
+   "commands": [
+    "gh run view 47706557525 --json jobs --repo lstod/raas",
+    "gh run view 48451968898 --json jobs --repo lstod/raas",
+    "gh run view 48453145839 --json jobs --repo lstod/raas",
+    "gh run view 48450161709 --json jobs --repo lstod/raas"
+   ],
+   "derived": {
+    "baseline": {
+     "I_s": 41.0,
+     "J_s": 371.0,
+     "indexer_step": 11,
+     "job": "baseline"
+    },
+    "cold": {
+     "I_s": 796.0,
+     "J_s": 1279.0,
+     "indexer_step": 11,
+     "job": "gate"
+    },
+    "pr": {
+     "I_s": 64.0,
+     "J_s": 504.0,
+     "indexer_step": 12,
+     "job": "gate"
+    },
+    "push": {
+     "I_s": 67.0,
+     "J_s": 439.0,
+     "indexer_step": 12,
+     "job": "gate"
+    }
+   },
+   "limits_s": {
+    "baseline": 4500,
+    "pr": 2400,
+    "push": 2400
+   },
+   "margin": 0.9,
+   "raw": {
+    "baseline": {
+     "jobs": [
+      {
+       "completedAt": "2026-12-10T01:45:32Z",
+       "conclusion": "success",
+       "databaseId": 148824040007,
+       "name": "baseline",
+       "startedAt": "2026-12-10T01:39:21Z",
+       "status": "completed",
+       "steps": [
+        {
+         "completedAt": "2026-12-10T01:39:23Z",
+         "conclusion": "success",
+         "name": "Set up job",
+         "number": 1,
+         "startedAt": "2026-12-10T01:39:21Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:33Z",
+         "conclusion": "success",
+         "name": "Initialize containers",
+         "number": 2,
+         "startedAt": "2026-12-10T01:39:23Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:34Z",
+         "conclusion": "success",
+         "name": "Run actions/checkout@v4",
+         "number": 3,
+         "startedAt": "2026-12-10T01:39:33Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:36Z",
+         "conclusion": "success",
+         "name": "Run astral-sh/setup-uv@v6",
+         "number": 4,
+         "startedAt": "2026-12-10T01:39:34Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:37Z",
+         "conclusion": "success",
+         "name": "uv sync",
+         "number": 5,
+         "startedAt": "2026-12-10T01:39:36Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:38Z",
+         "conclusion": "success",
+         "name": "restore embedding caches",
+         "number": 6,
+         "startedAt": "2026-12-10T01:39:37Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:39Z",
+         "conclusion": "success",
+         "name": "corpus.generate --check",
+         "number": 7,
+         "startedAt": "2026-12-10T01:39:38Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:46Z",
+         "conclusion": "success",
+         "name": "corpus.generate",
+         "number": 8,
+         "startedAt": "2026-12-10T01:39:39Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:47Z",
+         "conclusion": "success",
+         "name": "app.db migrate",
+         "number": 9,
+         "startedAt": "2026-12-10T01:39:46Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:39:48Z",
+         "conclusion": "success",
+         "name": "embedding_cache import",
+         "number": 10,
+         "startedAt": "2026-12-10T01:39:47Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:29Z",
+         "conclusion": "success",
+         "name": "indexer.run",
+         "number": 11,
+         "startedAt": "2026-12-10T01:39:48Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:31Z",
+         "conclusion": "success",
+         "name": "embedding_cache export",
+         "number": 12,
+         "startedAt": "2026-12-10T01:40:29Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:34Z",
+         "conclusion": "success",
+         "name": "save embedding caches",
+         "number": 13,
+         "startedAt": "2026-12-10T01:40:31Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:34Z",
+         "conclusion": "success",
+         "name": "per-run app secrets",
+         "number": 14,
+         "startedAt": "2026-12-10T01:40:34Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:34Z",
+         "conclusion": "success",
+         "name": "cost ledger",
+         "number": 15,
+         "startedAt": "2026-12-10T01:40:34Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:35Z",
+         "conclusion": "success",
+         "name": "biz.seed",
+         "number": 16,
+         "startedAt": "2026-12-10T01:40:34Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:40:40Z",
+         "conclusion": "success",
+         "name": "eval.retrieval",
+         "number": 17,
+         "startedAt": "2026-12-10T01:40:35Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:25Z",
+         "conclusion": "success",
+         "name": "paid runs, one fresh index build each",
+         "number": 18,
+         "startedAt": "2026-12-10T01:40:40Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:26Z",
+         "conclusion": "success",
+         "name": "eval.baseline",
+         "number": 19,
+         "startedAt": "2026-12-10T01:45:25Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:27Z",
+         "conclusion": "success",
+         "name": "upload baseline",
+         "number": 20,
+         "startedAt": "2026-12-10T01:45:26Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:28Z",
+         "conclusion": "success",
+         "name": "upload baseline-results",
+         "number": 21,
+         "startedAt": "2026-12-10T01:45:27Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:29Z",
+         "conclusion": "success",
+         "name": "upload costs",
+         "number": 22,
+         "startedAt": "2026-12-10T01:45:28Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:29Z",
+         "conclusion": "success",
+         "name": "Post Run astral-sh/setup-uv@v6",
+         "number": 42,
+         "startedAt": "2026-12-10T01:45:29Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:29Z",
+         "conclusion": "success",
+         "name": "Post Run actions/checkout@v4",
+         "number": 43,
+         "startedAt": "2026-12-10T01:45:29Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:29Z",
+         "conclusion": "success",
+         "name": "Stop containers",
+         "number": 44,
+         "startedAt": "2026-12-10T01:45:29Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:45:29Z",
+         "conclusion": "success",
+         "name": "Complete job",
+         "number": 45,
+         "startedAt": "2026-12-10T01:45:29Z",
+         "status": "completed"
+        }
+       ],
+       "url": "https://github.com/lstod/raas/actions/runs/48450161709/job/148824040007"
+      }
+     ]
+    },
+    "cold": {
+     "jobs": [
+      {
+       "completedAt": "2026-12-06T22:13:45Z",
+       "conclusion": "success",
+       "databaseId": 146262314289,
+       "name": "gate",
+       "startedAt": "2026-12-06T21:52:26Z",
+       "status": "completed",
+       "steps": [
+        {
+         "completedAt": "2026-12-06T21:52:29Z",
+         "conclusion": "success",
+         "name": "Set up job",
+         "number": 1,
+         "startedAt": "2026-12-06T21:52:27Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:52:43Z",
+         "conclusion": "success",
+         "name": "Initialize containers",
+         "number": 2,
+         "startedAt": "2026-12-06T21:52:29Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:52:44Z",
+         "conclusion": "success",
+         "name": "Run actions/checkout@v4",
+         "number": 3,
+         "startedAt": "2026-12-06T21:52:43Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:52:46Z",
+         "conclusion": "success",
+         "name": "Run astral-sh/setup-uv@v6",
+         "number": 4,
+         "startedAt": "2026-12-06T21:52:44Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:52:48Z",
+         "conclusion": "success",
+         "name": "uv sync",
+         "number": 5,
+         "startedAt": "2026-12-06T21:52:46Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:52:48Z",
+         "conclusion": "success",
+         "name": "restore embedding caches",
+         "number": 6,
+         "startedAt": "2026-12-06T21:52:48Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:52:49Z",
+         "conclusion": "success",
+         "name": "corpus.generate --check",
+         "number": 7,
+         "startedAt": "2026-12-06T21:52:48Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:53:01Z",
+         "conclusion": "success",
+         "name": "corpus.generate",
+         "number": 8,
+         "startedAt": "2026-12-06T21:52:49Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:53:01Z",
+         "conclusion": "success",
+         "name": "app.db migrate",
+         "number": 9,
+         "startedAt": "2026-12-06T21:53:01Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T21:53:01Z",
+         "conclusion": "success",
+         "name": "embedding_cache import",
+         "number": 10,
+         "startedAt": "2026-12-06T21:53:01Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:06:17Z",
+         "conclusion": "success",
+         "name": "indexer.run",
+         "number": 11,
+         "startedAt": "2026-12-06T21:53:01Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:06:19Z",
+         "conclusion": "success",
+         "name": "embedding_cache export",
+         "number": 12,
+         "startedAt": "2026-12-06T22:06:17Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:06:23Z",
+         "conclusion": "success",
+         "name": "save embedding caches",
+         "number": 13,
+         "startedAt": "2026-12-06T22:06:19Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:06:23Z",
+         "conclusion": "success",
+         "name": "per-run app secrets",
+         "number": 14,
+         "startedAt": "2026-12-06T22:06:23Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:06:23Z",
+         "conclusion": "success",
+         "name": "cost ledger",
+         "number": 15,
+         "startedAt": "2026-12-06T22:06:23Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:06:24Z",
+         "conclusion": "success",
+         "name": "biz.seed",
+         "number": 16,
+         "startedAt": "2026-12-06T22:06:23Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:08:03Z",
+         "conclusion": "success",
+         "name": "pytest",
+         "number": 17,
+         "startedAt": "2026-12-06T22:06:24Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:12:00Z",
+         "conclusion": "success",
+         "name": "leak sweep",
+         "number": 18,
+         "startedAt": "2026-12-06T22:08:03Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:12:06Z",
+         "conclusion": "success",
+         "name": "eval.retrieval",
+         "number": 19,
+         "startedAt": "2026-12-06T22:12:00Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:12:12Z",
+         "conclusion": "success",
+         "name": "eval.fingerprint",
+         "number": 20,
+         "startedAt": "2026-12-06T22:12:06Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:39Z",
+         "conclusion": "success",
+         "name": "paid eval",
+         "number": 21,
+         "startedAt": "2026-12-06T22:12:12Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:40Z",
+         "conclusion": "success",
+         "name": "upload costs",
+         "number": 22,
+         "startedAt": "2026-12-06T22:13:39Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:40Z",
+         "conclusion": "success",
+         "name": "eval.gate",
+         "number": 23,
+         "startedAt": "2026-12-06T22:13:40Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:42Z",
+         "conclusion": "success",
+         "name": "upload gate-results",
+         "number": 24,
+         "startedAt": "2026-12-06T22:13:40Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:42Z",
+         "conclusion": "success",
+         "name": "Post Run astral-sh/setup-uv@v6",
+         "number": 46,
+         "startedAt": "2026-12-06T22:13:42Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:42Z",
+         "conclusion": "success",
+         "name": "Post Run actions/checkout@v4",
+         "number": 47,
+         "startedAt": "2026-12-06T22:13:42Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:43Z",
+         "conclusion": "success",
+         "name": "Stop containers",
+         "number": 48,
+         "startedAt": "2026-12-06T22:13:42Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-06T22:13:43Z",
+         "conclusion": "success",
+         "name": "Complete job",
+         "number": 49,
+         "startedAt": "2026-12-06T22:13:43Z",
+         "status": "completed"
+        }
+       ],
+       "url": "https://github.com/lstod/raas/actions/runs/47706557525/job/146262314289"
+      }
+     ]
+    },
+    "pr": {
+     "jobs": [
+      {
+       "completedAt": "2026-12-10T02:01:08Z",
+       "conclusion": "success",
+       "databaseId": 148830200979,
+       "name": "gate",
+       "startedAt": "2026-12-10T01:52:44Z",
+       "status": "completed",
+       "steps": [
+        {
+         "completedAt": "2026-12-10T01:52:46Z",
+         "conclusion": "success",
+         "name": "Set up job",
+         "number": 1,
+         "startedAt": "2026-12-10T01:52:44Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:53Z",
+         "conclusion": "success",
+         "name": "Initialize containers",
+         "number": 2,
+         "startedAt": "2026-12-10T01:52:46Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:55Z",
+         "conclusion": "success",
+         "name": "Run actions/checkout@v4",
+         "number": 3,
+         "startedAt": "2026-12-10T01:52:53Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:55Z",
+         "conclusion": "success",
+         "name": "scope",
+         "number": 4,
+         "startedAt": "2026-12-10T01:52:55Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:56Z",
+         "conclusion": "success",
+         "name": "Run astral-sh/setup-uv@v6",
+         "number": 5,
+         "startedAt": "2026-12-10T01:52:55Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:58Z",
+         "conclusion": "success",
+         "name": "uv sync",
+         "number": 6,
+         "startedAt": "2026-12-10T01:52:56Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:59Z",
+         "conclusion": "success",
+         "name": "restore embedding caches",
+         "number": 7,
+         "startedAt": "2026-12-10T01:52:58Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:52:59Z",
+         "conclusion": "success",
+         "name": "corpus.generate --check",
+         "number": 8,
+         "startedAt": "2026-12-10T01:52:59Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:53:13Z",
+         "conclusion": "success",
+         "name": "corpus.generate",
+         "number": 9,
+         "startedAt": "2026-12-10T01:52:59Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:53:14Z",
+         "conclusion": "success",
+         "name": "app.db migrate",
+         "number": 10,
+         "startedAt": "2026-12-10T01:53:13Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:53:15Z",
+         "conclusion": "success",
+         "name": "embedding_cache import",
+         "number": 11,
+         "startedAt": "2026-12-10T01:53:14Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:54:19Z",
+         "conclusion": "success",
+         "name": "indexer.run",
+         "number": 12,
+         "startedAt": "2026-12-10T01:53:15Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:54:22Z",
+         "conclusion": "success",
+         "name": "embedding_cache export",
+         "number": 13,
+         "startedAt": "2026-12-10T01:54:19Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:54:22Z",
+         "conclusion": "skipped",
+         "name": "save embedding caches",
+         "number": 14,
+         "startedAt": "2026-12-10T01:54:22Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:54:22Z",
+         "conclusion": "success",
+         "name": "per-run app secrets",
+         "number": 15,
+         "startedAt": "2026-12-10T01:54:22Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:54:22Z",
+         "conclusion": "success",
+         "name": "cost ledger",
+         "number": 16,
+         "startedAt": "2026-12-10T01:54:22Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:54:24Z",
+         "conclusion": "success",
+         "name": "biz.seed",
+         "number": 17,
+         "startedAt": "2026-12-10T01:54:22Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:57:58Z",
+         "conclusion": "success",
+         "name": "pytest",
+         "number": 18,
+         "startedAt": "2026-12-10T01:54:24Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:59:50Z",
+         "conclusion": "success",
+         "name": "leak sweep",
+         "number": 19,
+         "startedAt": "2026-12-10T01:57:58Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:59:54Z",
+         "conclusion": "success",
+         "name": "eval.retrieval",
+         "number": 20,
+         "startedAt": "2026-12-10T01:59:50Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T01:59:57Z",
+         "conclusion": "success",
+         "name": "eval.fingerprint",
+         "number": 21,
+         "startedAt": "2026-12-10T01:59:54Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:04Z",
+         "conclusion": "success",
+         "name": "paid eval",
+         "number": 22,
+         "startedAt": "2026-12-10T01:59:57Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:05Z",
+         "conclusion": "success",
+         "name": "upload costs",
+         "number": 23,
+         "startedAt": "2026-12-10T02:01:04Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:05Z",
+         "conclusion": "success",
+         "name": "eval.gate",
+         "number": 24,
+         "startedAt": "2026-12-10T02:01:05Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:06Z",
+         "conclusion": "success",
+         "name": "upload gate-results",
+         "number": 25,
+         "startedAt": "2026-12-10T02:01:05Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:06Z",
+         "conclusion": "success",
+         "name": "Post Run astral-sh/setup-uv@v6",
+         "number": 48,
+         "startedAt": "2026-12-10T02:01:06Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:06Z",
+         "conclusion": "success",
+         "name": "Post Run actions/checkout@v4",
+         "number": 49,
+         "startedAt": "2026-12-10T02:01:06Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:06Z",
+         "conclusion": "success",
+         "name": "Stop containers",
+         "number": 50,
+         "startedAt": "2026-12-10T02:01:06Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:06Z",
+         "conclusion": "success",
+         "name": "Complete job",
+         "number": 51,
+         "startedAt": "2026-12-10T02:01:06Z",
+         "status": "completed"
+        }
+       ],
+       "url": "https://github.com/lstod/raas/actions/runs/48451968898/job/148830200979"
+      }
+     ]
+    },
+    "push": {
+     "jobs": [
+      {
+       "completedAt": "2026-12-10T02:08:51Z",
+       "conclusion": "success",
+       "databaseId": 148834185434,
+       "name": "gate",
+       "startedAt": "2026-12-10T02:01:32Z",
+       "status": "completed",
+       "steps": [
+        {
+         "completedAt": "2026-12-10T02:01:34Z",
+         "conclusion": "success",
+         "name": "Set up job",
+         "number": 1,
+         "startedAt": "2026-12-10T02:01:33Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:42Z",
+         "conclusion": "success",
+         "name": "Initialize containers",
+         "number": 2,
+         "startedAt": "2026-12-10T02:01:34Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:43Z",
+         "conclusion": "success",
+         "name": "Run actions/checkout@v4",
+         "number": 3,
+         "startedAt": "2026-12-10T02:01:42Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:43Z",
+         "conclusion": "success",
+         "name": "scope",
+         "number": 4,
+         "startedAt": "2026-12-10T02:01:43Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:45Z",
+         "conclusion": "success",
+         "name": "Run astral-sh/setup-uv@v6",
+         "number": 5,
+         "startedAt": "2026-12-10T02:01:43Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:46Z",
+         "conclusion": "success",
+         "name": "uv sync",
+         "number": 6,
+         "startedAt": "2026-12-10T02:01:45Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:47Z",
+         "conclusion": "success",
+         "name": "restore embedding caches",
+         "number": 7,
+         "startedAt": "2026-12-10T02:01:46Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:01:48Z",
+         "conclusion": "success",
+         "name": "corpus.generate --check",
+         "number": 8,
+         "startedAt": "2026-12-10T02:01:47Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:02:02Z",
+         "conclusion": "success",
+         "name": "corpus.generate",
+         "number": 9,
+         "startedAt": "2026-12-10T02:01:48Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:02:02Z",
+         "conclusion": "success",
+         "name": "app.db migrate",
+         "number": 10,
+         "startedAt": "2026-12-10T02:02:02Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:02:03Z",
+         "conclusion": "success",
+         "name": "embedding_cache import",
+         "number": 11,
+         "startedAt": "2026-12-10T02:02:02Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:03:10Z",
+         "conclusion": "success",
+         "name": "indexer.run",
+         "number": 12,
+         "startedAt": "2026-12-10T02:02:03Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:03:13Z",
+         "conclusion": "success",
+         "name": "embedding_cache export",
+         "number": 13,
+         "startedAt": "2026-12-10T02:03:10Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:03:13Z",
+         "conclusion": "skipped",
+         "name": "save embedding caches",
+         "number": 14,
+         "startedAt": "2026-12-10T02:03:13Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:03:13Z",
+         "conclusion": "success",
+         "name": "per-run app secrets",
+         "number": 15,
+         "startedAt": "2026-12-10T02:03:13Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:03:13Z",
+         "conclusion": "success",
+         "name": "cost ledger",
+         "number": 16,
+         "startedAt": "2026-12-10T02:03:13Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:03:14Z",
+         "conclusion": "success",
+         "name": "biz.seed",
+         "number": 17,
+         "startedAt": "2026-12-10T02:03:13Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:06:47Z",
+         "conclusion": "success",
+         "name": "pytest",
+         "number": 18,
+         "startedAt": "2026-12-10T02:03:14Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:40Z",
+         "conclusion": "success",
+         "name": "leak sweep",
+         "number": 19,
+         "startedAt": "2026-12-10T02:06:47Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:44Z",
+         "conclusion": "success",
+         "name": "eval.retrieval",
+         "number": 20,
+         "startedAt": "2026-12-10T02:08:40Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:47Z",
+         "conclusion": "success",
+         "name": "eval.fingerprint",
+         "number": 21,
+         "startedAt": "2026-12-10T02:08:44Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:47Z",
+         "conclusion": "skipped",
+         "name": "paid eval",
+         "number": 22,
+         "startedAt": "2026-12-10T02:08:47Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:47Z",
+         "conclusion": "success",
+         "name": "upload costs",
+         "number": 23,
+         "startedAt": "2026-12-10T02:08:47Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:48Z",
+         "conclusion": "success",
+         "name": "eval.gate",
+         "number": 24,
+         "startedAt": "2026-12-10T02:08:47Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:48Z",
+         "conclusion": "success",
+         "name": "upload gate-results",
+         "number": 25,
+         "startedAt": "2026-12-10T02:08:48Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:49Z",
+         "conclusion": "success",
+         "name": "Post Run astral-sh/setup-uv@v6",
+         "number": 48,
+         "startedAt": "2026-12-10T02:08:48Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:49Z",
+         "conclusion": "success",
+         "name": "Post Run actions/checkout@v4",
+         "number": 49,
+         "startedAt": "2026-12-10T02:08:49Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:49Z",
+         "conclusion": "success",
+         "name": "Stop containers",
+         "number": 50,
+         "startedAt": "2026-12-10T02:08:49Z",
+         "status": "completed"
+        },
+        {
+         "completedAt": "2026-12-10T02:08:49Z",
+         "conclusion": "success",
+         "name": "Complete job",
+         "number": 51,
+         "startedAt": "2026-12-10T02:08:49Z",
+         "status": "completed"
+        }
+       ],
+       "url": "https://github.com/lstod/raas/actions/runs/48453145839/job/148834185434"
+      }
+     ]
+    }
+   },
+   "runs": {
+    "baseline": 48450161709,
+    "cold": 47706557525,
+    "pr": 48451968898,
+    "push": 48453145839
+   }
+  },
+  "cold_reference": {
+   "acl_only": 0,
+   "cache_hits": 0,
+   "changed": 0,
+   "chunks": 15881,
+   "chunks_embedded": 15867,
+   "db_seconds": 18.579,
+   "deleted": 0,
+   "documents": 5366,
+   "embedding_seconds": 286.508,
+   "files_hashed": 5366,
+   "host_slept_seconds": 0.0,
+   "indexer_seconds": 307.257,
+   "mode": "reconcile",
+   "model_load_seconds": 0.58,
+   "new": 5366,
+   "other_seconds": 1.59,
+   "peak_rss_mb": 602.8,
+   "seconds": 307.593,
+   "sha256": "be947e8149e60b3b133e055cd41a328f3cf6f928394b16d7ed726cfb770692a3",
+   "source": "docs/evidence/indexer-timings.json .cold",
+   "unchanged": 0
+  },
+  "commits": {
+   "H": "80e4097c536f793f60f418a67a267257b3dad455",
+   "S": "0e2e3ca280367e93e0210185d2063ecde4eb4202",
+   "base": "47721a5493397571331f1f9793fe710b3d8c34be"
+  },
+  "config_line": 8,
+  "databases": {
+   "dims": {
+    "a": 384,
+    "b": 768
+   },
+   "expected": {
+    "10x": {
+     "chunks": 155161,
+     "documents": 52166
+    },
+    "1x": {
+     "chunks": 15881,
+     "documents": 5366
+    }
+   },
+   "free_gb_10x": {
+    "a": 4.0,
+    "b": 10.0
+   },
+   "keep": true,
+   "order": [
+    "raas_r3_a_1x_1",
+    "raas_r3_b_1x_1",
+    "raas_r3_b_1x_2",
+    "raas_r3_a_1x_2",
+    "raas_r3_a_1x_3",
+    "raas_r3_b_1x_3",
+    "raas_r3_a_10x_1",
+    "raas_r3_b_10x_1",
+    "raas_r3_b_10x_2",
+    "raas_r3_a_10x_2",
+    "raas_r3_a_10x_3",
+    "raas_r3_b_10x_3"
+   ],
+   "pattern": "^raas_r3_(a|b)_(1x|10x)_[1-3]$",
+   "reloptions": [
+    "m=32",
+    "ef_construction=200"
+   ],
+   "server_settings": [
+    "server_version",
+    "max_parallel_maintenance_workers",
+    "maintenance_work_mem",
+    "shared_buffers",
+    "work_mem",
+    "effective_cache_size",
+    "random_page_cost",
+    "max_connections",
+    "jit",
+    "plan_cache_mode",
+    "autovacuum",
+    "autovacuum_naptime",
+    "autovacuum_vacuum_scale_factor",
+    "autovacuum_analyze_scale_factor",
+    "autovacuum_vacuum_insert_scale_factor"
+   ]
+  },
+  "decision_rule": "result = pass iff free and paid bars pass; undecided iff the free bar is undecided; else fail",
+  "diffs": {
+   "H_S": [
+    ".github/workflows/baseline.yml",
+    ".github/workflows/ci.yml",
+    "agent/tests/conftest.py",
+    "agent/tests/test_cost_guard.py",
+    "app/db.py",
+    "app/embed.py",
+    "app/migrations/005_embedding_dim.sql",
+    "app/retrieval.py",
+    "config/deployment.yaml",
+    "indexer/run.py",
+    "scripts/embedding_cache.py",
+    "tests/conftest.py",
+    "tests/test_bootstrap.py",
+    "tests/test_embedding_cache.py",
+    "tests/test_embedding_dim.py",
+    "tests/test_fingerprint.py",
+    "tests/test_s4_keyword.py",
+    "tests/test_workflows.py"
+   ],
+   "base_H": [
+    "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+    "scripts/r3_ab.py",
+    "scripts/r3_embed_corpus.py",
+    "tests/test_r3_ab.py"
+   ],
+   "config_hunks": [
+    "@@ -8 +8 @@"
+   ]
+  },
+  "disclosures": {
+   "hashes_not_chunks": "Cache files hold distinct chunk hashes (15,867 at 1x, 155,106 at 10x); builds hold chunks (15,881 and 155,161).",
+   "named_before": "Arm B's embedder, `BAAI/bge-base-en-v1.5`, was named in Liam's work order before any measurement; no other model was tried.",
+   "pre_tag_embed": "The BGE corpus embeddings were computed before the intent existed, starting at 16:20 on 2026-12-11: the 1x file in hash order by the first version of the script (`docs/evidence/r3_embed_corpus-v1-hash-order.py`, sha256 `dc45015ce849dc083be41ab3f7fc85d8950c5eb99a8596b869f4589181cb1a09`), the 10x file in length order by `scripts/r3_embed_corpus.py`. Their sha256 and row counts are frozen here, a 512-vector sample of each was re-embedded after the tag, and their timings are not build or query times.",
+   "quantized_bge": "fastembed serves BGE as a quantized ONNX export (`Qdrant/bge-base-en-v1.5-onnx-Q`, `model_optimized.onnx`) and MiniLM as a float one (`model.onnx`); the CI-build projection's runner factor was measured on MiniLM on a different CPU, so it may not carry over to BGE.",
+   "query_prefix": "Arm B's questions and second-hop term strings were embedded with the prefix \"Represent this sentence for searching relevant passages: \" and passages without it, as the BGE v1.5 model card suggests for searching passages relevant to a query; fastembed adds no prefix by default. The card also advises picking what works best on one's task, which would have needed a trial on the 90 questions; none was run.",
+   "tuning_set": "The 90 eval questions were Q1's tuning set; S4's gain was measured on them, so improvements on them may be biased upward."
+  },
+  "embed_probe": {
+   "calls": {
+    "A": "embed.get_embedder().embed([t])[0]",
+    "B": "embed.embed_query(t)"
+   },
+   "cpu": "resource.getrusage(RUSAGE_SELF) user+sys delta per call",
+   "inputs": "the query strings of each arm's 1x pair-1 plan check (first and second hop, per question)",
+   "kind": "query",
+   "label": "Apple M2, CPU seconds unscaled",
+   "order": [
+    "A",
+    "B",
+    "B",
+    "A",
+    "A",
+    "B"
+   ],
+   "warmup": 10
+  },
+  "embed_rate": {
+   "attempts": 3,
+   "base_1m": 3.0,
+   "cold_embedding_seconds": 286.508,
+   "cpu_count": 8,
+   "fallback": "the first valid attempt is used (status valid); if none of 3 is valid, the third attempt's rates (status unconfirmed)",
+   "foreign_cpu_max": 100.0,
+   "limit_1m": 12.0,
+   "n": 1024,
+   "order": [
+    "A",
+    "B",
+    "B",
+    "A"
+   ],
+   "own_allowance": 9.0,
+   "own_allowance_rule": "1 + os.cpu_count()",
+   "pieces": "indexer.run's: a first piece of min(64, len // 2), then pieces of 64",
+   "rows_1x": 15867,
+   "sample": "numpy.random.default_rng(20261212).choice(n_hashes, 1024, replace=False) over the sorted 1x expected hash set",
+   "sample_sha256": "5ae014aa8248236194ae1deab6f749ea979d7ce94bac25502d8bbd122a94fee2",
+   "seed": 20261212,
+   "start": "loadgate.wait_for_gate as for a build (1m <= 3.0, 5m <= 4.0, no exclusive process)",
+   "texts_from": "raas_q8_b_1x_1",
+   "threads": "onnxruntime's default for TextEmbedding(model) with no threads argument, both arms",
+   "validity": "every sample foreign_cpu <= 100; max 1-minute load <= 3.0 + (1 + os.cpu_count()); no exclusive process appeared; the host did not sleep"
+  },
+  "evidence": "docs/evidence/embedder-ab.json",
+  "expected_hash_sets": {
+   "10x": {
+    "database": "raas_q8_b_10x_1",
+    "n": 155106,
+    "sha256": "3b0b061b3694558695024945a2a26d2e0286e4b2a132e2766d3da4d87d6a29b3"
+   },
+   "1x": {
+    "database": "raas_q8_b_1x_1",
+    "n": 15867,
+    "sha256": "3b552a835fc6cff9f84002fa37be9aeb3eb2f5b717ca4077a2acd95adc2977bb"
+   }
+  },
+  "f4_tolerance": {
+   "derivation": "spread of Q8 arm B's 10x window p95s, 91.349 - 81.699 (docs/evidence/s4-ship.json .latency 10x_1..3 .B.p95_ms = 86.121, 91.349, 81.699); same code, machine and method as today's arm A; no arm B result used",
+   "tau_ms": 9.65
+  },
+  "free_bar": {
+   "F1": "paraphrase: gain1 = med Q(B,1x) - med Q(A,1x) > spread Q(A,1x), and med Q(B,10x) - med Q(A,10x) >= 0",
+   "F2": "recall: med R(B,s) >= med R(A,s) for s = 1x and 10x",
+   "F3": "tiers_1x: med H(B,1x) >= med H(A,1x) and med N(B,1x) >= med N(A,1x)",
+   "F4": "p95_10x: med_n P95(B,10x,n) <= med_n P95(A,10x,n) + tau (f4_tolerance.tau_ms); undecided if any 10x pair ended unconfirmed; per-n differences reported",
+   "F5": "leaks: leak_rate 0 in all 12 recall passes and both exact cells at each scale; served_leaks 0 in every window",
+   "F6": "ci_fit, never undecided: L_arm = median 1x indexer.run seconds of the arm's builds; r = I_pr / L_A; k_e = (I_cold - r x (cold indexer_seconds - cold embedding_seconds)) / cold embedding_seconds; E_arm = 15,867 x s_arm; X_B = r x L_B + k_e x E_B; w_arm = mean probe embed_ms / 1000; Qd(n) = k_e x n x (w_B - w_A); projected_pr = J_pr - I_pr + X_B + Qd(n_ci); projected_push = J_push - I_push + X_B + Qd(n_push); projected_baseline = J_bl - I_bl + X_B + 2 x r x (L_B - L_A) + Qd(n_bl); pass iff projected_pr and projected_push <= 0.9 x 2,400 s and projected_baseline <= 0.9 x 4,500 s; records embed-rate's status",
+   "result": "pass iff F1-F6 pass; undecided iff none fails and F4 is undecided; else fail"
+  },
+  "h_paths": [
+   "scripts/r3_ab.py",
+   "tests/test_r3_ab.py",
+   "scripts/r3_embed_corpus.py",
+   "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+   "scripts/loadgate.py"
+  ],
+  "hash_set_rule": "sha256 of the sorted distinct hashes, one per line, each ending in a newline.",
+  "infra_failure_list": {
+   "a_runner": "the GitHub runner was cancelled or lost before the gate step ran; a job timeout is never an infrastructure failure in round 3",
+   "b_download": "a uv, model or embedding-cache download failed",
+   "c_anthropic_api": "the paid step ended `complete: false` or `judge_errors > 0` because of Anthropic API errors (HTTP 429 or 5xx, or timeouts) left after the provider's own retries"
+  },
+  "integrity": {
+   "embed": "arm B's FastEmbedder.embed in arm B's worktree",
+   "min_cosine": 0.99999,
+   "n": 512,
+   "on_failure": "exit 3 for a ruling; no B build starts",
+   "piece": 64,
+   "sample": "numpy.random.default_rng(20261211).choice(rows, 512, replace=False) over the file's sorted hashes",
+   "sample_sha256": {
+    "10x": "ba6b989e76a37fdfb8d96359e9588c07bdce6296e6462b89780aff08db961ca2",
+    "1x": "6bd1c91a1c7cb14011021440848b3cf16b39e7286752aadf21674c992d763f0d"
+   },
+   "seed": 20261211,
+   "texts_from": {
+    "10x": "raas_q8_b_10x_1",
+    "1x": "raas_q8_b_1x_1"
+   }
+  },
+  "load_allowance": {
+   "cap": 5.0,
+   "factor": 1.1,
+   "floor": 2.1,
+   "rule": "Own load = the calibration window's max 1-minute load sample minus the 1-minute load at open (Q1's definition). Allowance = max(2.1, 1.1 x the larger arm's own load, rounded up to 0.1), capped at 5.0 (limit 8.0), the same for both arms and for every measured window. A calibration window must pass the start gate and is redone if the host slept or any sample has foreign_cpu > 100; it stores load samples only, no latency figure.",
+   "step": 0.1
+  },
+  "load_gate": {
+   "build": {
+    "max_wait_s": 3600,
+    "rule": "Q8's: 1 + max_parallel_maintenance_workers; one gated window, its own budget, max wait 3600 s, unconfirmed fallback"
+   },
+   "driver_lock": "r3-driver",
+   "embed_rate": {
+    "limit_1m": 12.0,
+    "own_allowance": 9.0
+   },
+   "limit_query_1m": 5.1,
+   "pytest_lock": "r3-pytest",
+   "query_allowance": 2.1,
+   "thresholds": {
+    "attempts": 10,
+    "base_1m": 3.0,
+    "exclusive_patterns": [
+     "latency_recheck",
+     "scripts.scale_run",
+     "eval.retrieval10x",
+     "scripts.attrib_10x",
+     "scripts.second_hop_ab",
+     "indexer.run",
+     "eval.leak_sweep",
+     "eval.run",
+     "agent.live_eval",
+     "biz.seed",
+     "scripts.r3_embed_corpus",
+     "scripts.s4_ab",
+     "scripts.r3_ab"
+    ],
+    "max_wait_s": 28800,
+    "own_allowance_build": "1 + max_parallel_maintenance_workers, read per build (Q8)",
+    "own_allowance_query": 2.1,
+    "poll_s": 30,
+    "sample_s": 5,
+    "sleep_tolerance_s": 2,
+    "start_max_1m": 3.0,
+    "start_max_5m": 4.0,
+    "total_wait_budget_s": 86400
+   }
+  },
+  "model_env": {
+   "FASTEMBED_CACHE_PATH": "raas-wt/r3/.cache/fastembed",
+   "HF_HUB_OFFLINE": "1",
+   "removed": "RAAS_EMBEDDING_MODEL"
+  },
+  "models": {
+   "bge": {
+    "embedder": "fastembed:BAAI/bge-base-en-v1.5",
+    "file": "model_optimized.onnx",
+    "hf_dir": "models--Qdrant--bge-base-en-v1.5-onnx-Q",
+    "model": "BAAI/bge-base-en-v1.5",
+    "model_onnx_sha256": "4e556722bc4f65716c544c8a931f1e90fb3f866e5741fd93a96f051d673339c7",
+    "snapshot": "199291fdd1aa89faf9c20b722dc72ad5e17aa0d0"
+   },
+   "minilm": {
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "file": "model.onnx",
+    "hf_dir": "models--Qdrant--all-MiniLM-L6-v2-onnx",
+    "model": "sentence-transformers/all-MiniLM-L6-v2",
+    "model_onnx_sha256": "bbd7b466f6d58e646fdc2bd5fd67b2f5e93c0b687011bd4548c420f7bd46f0c5",
+    "snapshot": "d13954661f83248295ba75c1ed411eef3b7b936e"
+   }
+  },
+  "n_ci_queries": {
+   "derived": {
+    "n_bl": 900,
+    "n_ci": 10300,
+    "n_push": 10060
+   },
+   "embed_query_per_answer": 2,
+   "floors": {
+    "n_bl": 6000,
+    "n_ci": 2000,
+    "n_push": 1000
+   },
+   "n_bl": 6000,
+   "n_ci": 10300,
+   "n_push": 10060,
+   "params": {
+    "agent_cases": 10,
+    "agent_max_steps": 6,
+    "ask_probes": 50,
+    "baseline_runs": 3,
+    "leak_sample": 300,
+    "probe_kinds": 2,
+    "questions": 90,
+    "second_hop": true,
+    "users_per_doc": 8
+   },
+   "rule": "leak sweep (sample x users_per_doc x probe_kinds + ask_probes) x hops; eval.retrieval, the fingerprint's prompt capture and eval.run questions x hops; agent.live_eval cases x max_steps; push runs skip the paid steps; each count is max(floor, derived)",
+   "steps": {
+    "n_bl": [
+     {
+      "embed_query": 180,
+      "step": "eval.retrieval"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.run #1"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.run #2"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.run #3"
+     },
+     {
+      "embed_query": 60,
+      "step": "agent.live_eval #1"
+     },
+     {
+      "embed_query": 60,
+      "step": "agent.live_eval #2"
+     },
+     {
+      "embed_query": 60,
+      "step": "agent.live_eval #3"
+     }
+    ],
+    "n_ci": [
+     {
+      "embed_query": 9700,
+      "step": "eval.leak_sweep --sample"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.retrieval"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.fingerprint prompt capture"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.run"
+     },
+     {
+      "embed_query": 60,
+      "step": "agent.live_eval"
+     }
+    ],
+    "n_push": [
+     {
+      "embed_query": 9700,
+      "step": "eval.leak_sweep --sample"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.retrieval"
+     },
+     {
+      "embed_query": 180,
+      "step": "eval.fingerprint prompt capture"
+     }
+    ]
+   }
+  },
+  "orders": {
+   "builds": [
+    "raas_r3_a_1x_1",
+    "raas_r3_b_1x_1",
+    "raas_r3_b_1x_2",
+    "raas_r3_a_1x_2",
+    "raas_r3_a_1x_3",
+    "raas_r3_b_1x_3",
+    "raas_r3_a_10x_1",
+    "raas_r3_b_10x_1",
+    "raas_r3_b_10x_2",
+    "raas_r3_a_10x_2",
+    "raas_r3_a_10x_3",
+    "raas_r3_b_10x_3"
+   ],
+   "paid": [
+    "a1",
+    "b1",
+    "b2",
+    "a2",
+    "a3",
+    "b3"
+   ],
+   "pairs": [
+    "10x_1",
+    "10x_2",
+    "10x_3",
+    "1x_1",
+    "1x_2",
+    "1x_3"
+   ],
+   "pass_order": {
+    "1": "ABBAABBAAB",
+    "2": "BAABBAABBA",
+    "3": "ABBAABBAAB"
+   }
+  },
+  "paid": {
+   "also": "paraphrase judge-correct failures over the hard:paraphrase rows per arm",
+   "as_q8": "seeding with the role-secret check, one repeat rule, agent.live_eval, the full leak sweep on raas_r3_b_1x_1 from raas-wt/r3-b, M1-M4, D1-D3 with A's spread, gate_preview_paid, every run's spend from its ledger byte span within SPAN_USD_TOL",
+   "condition": "free_bar.result == pass, including when F6 is the only failing clause",
+   "order": [
+    "a1",
+    "b1",
+    "b2",
+    "a2",
+    "a3",
+    "b3"
+   ]
+  },
+  "prices": {
+   "aws": {
+    "checked_on": "2026-12-11",
+    "region": "us-east-1",
+    "sku": "c7g.large",
+    "source": "AWS EC2 on-demand, Linux, us-east-1, c7g.large USD 0.0725/h",
+    "usd_per_hour": 0.0725,
+    "vcpus": 2
+   },
+   "azure": {
+    "checked_on": "2026-12-11",
+    "region": "eastus",
+    "sku": "D2pls v6 Linux pay-as-you-go",
+    "source": "https://prices.azure.com/api/retail/prices with $filter=armSkuName eq 'Standard_D2pls_v6' and priceType eq 'Consumption' and armRegionName eq 'eastus', Linux consumption row (skuName 'D2pls v6', not Spot), USD 0.062/h, re-checked 2026-12-11 22:29 MST; alternatives checked 2026-12-11: D2ps v5 eastus USD 0.077/h, canadacentral 0.0856; D2pls v5 eastus 0.068",
+    "usd_per_hour": 0.062,
+    "vcpus": 2
+   }
+  },
+  "q7_rule": {
+   "sentence": "If the ship PR's or the post-merge push's `gate` run fails or times out because of the embed or cache handling, F6 is recorded as failed in practice, the PR is not merged, the result is 'doesn't ship as is', and a CI embedding cache is named as a follow-up.",
+   "steps": [
+    "restore embedding caches",
+    "app.db migrate",
+    "embedding_cache import",
+    "indexer.run",
+    "embedding_cache export",
+    "save embedding caches"
+   ],
+   "timeout": "a job timeout counts"
+  },
+  "query_prefix": {
+   "applied_to": "every embed_query input of arm B (the question in the first hop, the joined term string in the second hop), never to passages",
+   "embedder": "fastembed:BAAI/bge-base-en-v1.5",
+   "literal": "Represent this sentence for searching relevant passages: ",
+   "source": "BAAI/bge-base-en-v1.5 model card (README), footnote [1], lines 2674 and 2686"
+  },
+  "questions_sha256": "425257cd5807f8486930e30d7e8cca0ff74a6fe13df5af48c11d92e3d4b85487",
+  "readonly_manifest": {
+   "databases": {
+    "raas": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_10x": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_ctrl_10x": {
+     "chunks": 135136,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_ctrl_1x": {
+     "chunks": 15202,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_dedup_10x": {
+     "chunks": 135136,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_dedup_1x": {
+     "chunks": 15202,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_s0r_10x": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_s0r_1x": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_s2_10x": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q1_s2_1x": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit"
+     ]
+    },
+    "raas_q8_a_10x_1": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost"
+     ]
+    },
+    "raas_q8_a_10x_2": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost"
+     ]
+    },
+    "raas_q8_a_10x_3": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost"
+     ]
+    },
+    "raas_q8_a_1x_1": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost"
+     ]
+    },
+    "raas_q8_a_1x_2": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost"
+     ]
+    },
+    "raas_q8_a_1x_3": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost"
+     ]
+    },
+    "raas_q8_b_10x_1": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost",
+      "004_s4_hnsw_m32_lexeme_df"
+     ]
+    },
+    "raas_q8_b_10x_2": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost",
+      "004_s4_hnsw_m32_lexeme_df"
+     ]
+    },
+    "raas_q8_b_10x_3": {
+     "chunks": 155161,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost",
+      "004_s4_hnsw_m32_lexeme_df"
+     ]
+    },
+    "raas_q8_b_1x_1": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost",
+      "004_s4_hnsw_m32_lexeme_df"
+     ]
+    },
+    "raas_q8_b_1x_2": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost",
+      "004_s4_hnsw_m32_lexeme_df"
+     ]
+    },
+    "raas_q8_b_1x_3": {
+     "chunks": 15881,
+     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+     "schema_migrations": [
+      "001_index",
+      "002_audit",
+      "003_audit_cost",
+      "004_s4_hnsw_m32_lexeme_df"
+     ]
+    }
+   },
+   "files": {
+    "raas-wt/q8/runs/q8-embeddings-1x.npz": {
+     "bytes": 23351522,
+     "sha256": "2fe81d9046025d1e34eb0c05add07715cf0329c8d667a18c1a9465272c9d325b"
+    },
+    "raas/.cache/embeddings-10x.npz": {
+     "bytes": 228220379,
+     "sha256": "0219510fa2c918834f998ec9775e90b02487d1b3638b99109cf4d7cc745297e7"
+    },
+    "raas/.cache/embeddings.npz": {
+     "bytes": 23104082,
+     "sha256": "9131b64b55c3464d2afd248754ec293f3f568c848d82343e276adfe9ac53cbde"
+    },
+    "raas/runs/10x-marker.json": {
+     "bytes": 427,
+     "sha256": "95ea4758c26538e871a6b2d4cba65f69407c6e676d61c9e56d9eeb3ed4489dd8"
+    }
+   },
+   "trees": {
+    "raas/runs/source-10x": {
+     "files": 104338,
+     "listing": "runs/r3/manifest/raas__runs__source-10x.txt",
+     "sha256": "0a04a7740906748c0e4d147d0842d828c9b48293f303aee009f7b544d85439ec"
+    },
+    "raas/source": {
+     "files": 10738,
+     "listing": "runs/r3/manifest/raas__source.txt",
+     "sha256": "1102294015187ba94b8d63426e2ae1376f630eb50f679bcd43daab9daee14d40"
+    }
+   }
+  },
+  "round": 3,
+  "s_allowlist": [
+   "app/embed.py",
+   "app/db.py",
+   "app/retrieval.py",
+   "app/migrations/005_embedding_dim.sql",
+   "indexer/run.py",
+   "scripts/embedding_cache.py",
+   "config/deployment.yaml",
+   ".github/workflows/ci.yml",
+   ".github/workflows/baseline.yml",
+   "tests/conftest.py",
+   "agent/tests/conftest.py",
+   "tests/test_bootstrap.py",
+   "tests/test_embedding_cache.py",
+   "tests/test_fingerprint.py",
+   "tests/test_s4_keyword.py",
+   "tests/test_workflows.py",
+   "agent/tests/test_cost_guard.py",
+   "tests/test_embedding_dim.py"
+  ],
+  "spend": {
+   "budget_usd": 15,
+   "ledger": "runs/costs.jsonl",
+   "ledger_at_prereg": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "note": "on a free-bar pass only: 6 x (eval.run about 0.69 + agent.live_eval about 0.30); with every eval.run repeated the provider's USD 15 stop on the shared ledger ends the stage first, which fails M1",
+   "planned_usd": 5.94,
+   "worst_case_usd": 15.0
+  },
+  "suites": {
+   "H": {
+    "commit": "80e4097c536f793f60f418a67a267257b3dad455",
+    "exit_code": 0,
+    "failed": 0,
+    "login_probe": {
+     "ok": true,
+     "role": "u_u001"
+    },
+    "no_other_pytest": true,
+    "offline_models": false,
+    "passed": 1880,
+    "secret_match": true,
+    "skipped": 2,
+    "summary_parsed": true,
+    "worktree": "r3-a"
+   },
+   "S": {
+    "commit": "0e2e3ca280367e93e0210185d2063ecde4eb4202",
+    "exit_code": 0,
+    "failed": 0,
+    "fastembed_cache_empty": true,
+    "login_probe": {
+     "ok": true,
+     "role": "u_u001"
+    },
+    "no_other_pytest": true,
+    "offline_models": true,
+    "passed": 1911,
+    "secret_match": true,
+    "skipped": 2,
+    "summary_parsed": true,
+    "test_db_dims": {
+     "raas_agent_test_r3b": 384,
+     "raas_test_app_r3b": 384,
+     "raas_test_r3b": 384
+    },
+    "worktree": "r3-b"
+   }
+  },
+  "tag": "r3-embed-prereg",
+  "v1_copy": {
+   "path": "docs/evidence/r3_embed_corpus-v1-hash-order.py",
+   "runs_copy": "runs/r3/r3_embed_corpus-v1-hash-order.py",
+   "sha256": "dc45015ce849dc083be41ab3f7fc85d8950c5eb99a8596b869f4589181cb1a09"
+  },
+  "written_at": "2026-12-12T05:49:49+00:00"
+ },
+ "preregistration_sha256": "5ef7748daacb1a52df7aaae1c4ae6ad7b81cd8bf4118244b038dc6684e30389b"
+}
