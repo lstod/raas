@@ -574,9 +574,9 @@ def login_probe(ctx: Ctx) -> dict:
 
 
 def child_env(ctx: Ctx, extra: dict | None = None) -> dict:
-    """The environment without the keys the driver loaded from its own `.env` (so each child reads its worktree's)
-    and without `RAAS_EMBEDDING_MODEL`."""
-    drop = env_file_keys(ctx.root / ".env") | {EMBEDDING_ENV}
+    """The environment without the keys the driver loaded from its own `.env` (so each child reads its worktree's),
+    without `RAAS_EMBEDDING_MODEL` and without an inherited `RAAS_TOKEN_SECRET`; `extra` applies after the drop."""
+    drop = env_file_keys(ctx.root / ".env") | {EMBEDDING_ENV, "RAAS_TOKEN_SECRET"}
     env = {k: v for k, v in ctx.env.items() if k not in drop}
     env.update(extra or {})
     return env
