@@ -80,7 +80,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: |
           if [ -f .cache/embeddings.npz ]; then
-            uv run python -m scripts.embedding_cache import
+            uv run python -m scripts.embedding_cache import --skip-mismatched
           fi
 
       - name: indexer.run

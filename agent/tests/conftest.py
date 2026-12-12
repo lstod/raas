@@ -18,6 +18,11 @@ if not os.environ.get("RAAS_SQL_SECRET"):
     os.environ["RAAS_SQL_SECRET"] = secrets.token_hex(32)
 
 
+def pytest_configure():
+    """As in tests/conftest.py: the agent test database migrates at the hash embedder's dimension."""
+    os.environ.setdefault("RAAS_EMBEDDING_MODEL", "hash")
+
+
 @pytest.fixture(scope="session")
 def directory_data() -> dict:
     return dirmod.build_directory(7)

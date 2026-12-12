@@ -5,7 +5,7 @@ corpus:
   seed: 7
 
 retrieval:
-  embedding_model: "fastembed:sentence-transformers/all-MiniLM-L6-v2"   # env RAAS_EMBEDDING_MODEL overrides
+  embedding_model: "fastembed:BAAI/bge-base-en-v1.5"   # env RAAS_EMBEDDING_MODEL overrides
   search: hybrid            # hybrid | vector | keyword
   top_k: 8                  # hits shown to the answer model
   candidates: 40            # per ranker, before RRF

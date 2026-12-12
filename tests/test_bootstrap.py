@@ -4,7 +4,7 @@ import subprocess
 import numpy as np
 
 from app import config, db
-from app.embed import DIM, HashEmbedder
+from app.embed import HASH_DIM, HashEmbedder
 
 
 def test_migrations_create_index_tables(clean_db):
@@ -56,6 +56,6 @@ def test_every_evidence_file_records_provenance(tmp_path, monkeypatch):
 
 def test_hash_embedder_is_deterministic_and_normalised():
     a, b = HashEmbedder().embed(["freight invoice approved", "freight invoice approved"])
-    assert a.shape == (DIM,)
+    assert a.shape == (HASH_DIM,)
     assert np.allclose(a, b)
     assert abs(float(np.linalg.norm(a)) - 1.0) < 1e-5

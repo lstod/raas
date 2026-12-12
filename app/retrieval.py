@@ -140,7 +140,7 @@ def _vector_settings(conn, candidates: int) -> None:
 
 def _vector_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter) -> list[str]:
     where, params = _where(principals, exclude_superseded, acl_filter)
-    qvec = embed.get_embedder().embed([query])[0]
+    qvec = embed.embed_query(query, embed.get_embedder())
     params = {**params, "qvec": _vector_literal(qvec), "candidates": int(candidates)}
     with conn.transaction():
         _vector_settings(conn, candidates)

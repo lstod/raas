@@ -83,7 +83,7 @@ def assert_migrated(url):
 
 def test_migration_004_on_empty_db(scratch_url):
     applied = db.migrate(scratch_url)
-    assert applied[-1] == M004 and applied[0] == "001_index"
+    assert applied[0] == "001_index" and M004 in applied and applied[-1] == "005_embedding_dim"
     assert_migrated(scratch_url)
     with db.connect(scratch_url) as conn:
         assert conn.execute("SELECT count(*) FROM chunks").fetchone()[0] == 0

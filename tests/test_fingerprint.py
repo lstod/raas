@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from app import db
+from app.embed import HASH_DIM
 from indexer.fingerprint import index_fingerprint
 from indexer.run import run
 from tests.sourcegen import make_source
@@ -76,7 +77,7 @@ def test_cursors_can_be_excluded(built):
 def test_embedding_mismatch_with_cache_is_detected(built):
     before = fp(built)
     with db.connect(built) as conn:
-        conn.execute("UPDATE chunks SET embedding = %s WHERE chunk_id = 'FIN-00001#0'", (np.ones(384, dtype=np.float32),))
+        conn.execute("UPDATE chunks SET embedding = %s WHERE chunk_id = 'FIN-00001#0'", (np.ones(HASH_DIM, dtype=np.float32),))
         conn.commit()
     after = fp(built)
     assert after["parts"]["embedding_mismatches"] == 1

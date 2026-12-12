@@ -23,6 +23,12 @@ ANTHROPIC_FACTORY = "_anthropic_client"
 APP_SOURCE = {"n_sharepoint": 40, "n_gcs": 20, "seed": 3}
 
 
+def pytest_configure():
+    """Before any session fixture migrates a test database, so every test database is at the hash embedder's
+    dimension and no test loads a model; tests that need the configured model clear this locally."""
+    os.environ.setdefault("RAAS_EMBEDDING_MODEL", "hash")
+
+
 @pytest.fixture(scope="session")
 def db_url() -> str:
     url = db.create_database(TEST_DB, drop=True)

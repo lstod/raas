@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
-from app import db
+from app import db, embed
 from indexer.fingerprint import index_fingerprint
-from indexer.run import recorded_embedder, run
+from indexer.run import record_embedder, recorded_embedder, run
 from scripts.embedding_cache import as_array, export_cache, import_cache
 from tests.conftest import INDEX_TABLES
 from tests.sourcegen import make_source
@@ -33,7 +33,7 @@ def test_export_import_then_full_build_embeds_zero(clean_db, empty_db, tmp_path)
     path = tmp_path / "embeddings.npz"
     assert export_cache(path, clean_db) == first["chunks_embedded"] > 0
     data = np.load(path)
-    assert data["embedding"].shape == (first["chunks_embedded"], 384)
+    assert data["embedding"].shape == (first["chunks_embedded"], embed.embedding_dim("hash"))
     assert str(data["embedder"]) == "hash"
 
     assert import_cache(path, empty_db) == first["chunks_embedded"]
@@ -76,15 +76,20 @@ def test_import_records_the_embedder_and_refuses_a_different_one(clean_db, empty
     other = relabel(tmp_path / "e.npz", tmp_path / "other.npz", "other-test")
 
     rows = count(clean_db)
-    with pytest.raises(SystemExit, match="'other-test'.*records embedder 'hash'"):
-        import_cache(other, clean_db)
-    assert count(clean_db) == rows
+    for url in (clean_db, empty_db):  # 'hash' recorded, or nothing: the configured embedder refuses it first
+        with pytest.raises(SystemExit, match="'other-test'.*configured embedder is 'hash'"):
+            import_cache(other, url)
+    assert count(clean_db) == rows and count(empty_db) == 0
     with db.connect(clean_db) as conn:
         assert recorded_embedder(conn) == "hash"
-
-    assert import_cache(other, empty_db) == rows
     with db.connect(empty_db) as conn:
-        assert recorded_embedder(conn) == "other-test"
+        assert recorded_embedder(conn) is None
+        record_embedder(conn, "other-test")
+        conn.commit()
+
+    with pytest.raises(SystemExit, match="'hash'.*records embedder 'other-test'"):
+        import_cache(tmp_path / "e.npz", empty_db)
+    assert count(empty_db) == 0
     with pytest.raises(SystemExit, match="'other-test'.*--rebuild-embeddings"):
         run(src, empty_db, embedder="hash", runs_dir=tmp_path / "runs")
     assert count(empty_db, "SELECT count(*) FROM documents") == 0
@@ -101,7 +106,7 @@ def test_unnamed_file_needs_an_explicit_embedder(clean_db, empty_db, tmp_path):
     for url in (empty_db, clean_db):  # nothing recorded, or 'hash' recorded
         with pytest.raises(SystemExit, match="does not name its embedder.*--embedder"):
             import_cache(legacy, url)
-    with pytest.raises(SystemExit, match="'other-test'.*records embedder 'hash'"):
+    with pytest.raises(SystemExit, match="'other-test'.*configured embedder is 'hash'"):
         import_cache(legacy, clean_db, embedder="other-test")
     with pytest.raises(SystemExit, match="'hash' vectors, not --embedder 'other-test'"):
         import_cache(tmp_path / "e.npz", empty_db, embedder="other-test")

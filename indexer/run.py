@@ -15,7 +15,8 @@ in the same transaction as its vectors. The write is a compare-and-set: a batch 
 the stored name (a concurrent run with another embedder) aborts without committing. The run refuses to start
 when that record (or, on an index built before the record existed, the last completed run) names a different
 embedder, even if the run that wrote it was killed; `--rebuild-embeddings` empties the index and the cache
-and replaces the record with this run's embedder, for a full rebuild instead.
+and replaces the record with this run's embedder, for a full rebuild instead. Before that, the run refuses an
+embedder whose vector width is not `chunks.embedding`'s dimension (set by migration 005); no flag changes the column.
 Every run ends by rebuilding `lexeme_df` in the transaction that inserts its `index_runs` row, so a killed run
 leaves the previous document frequencies.
 Env `RAAS_KILL_AT=after_classify|mid_embed|after_upsert_before_cursor` exits with 137 at that point of the
@@ -37,7 +38,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app import config, db
-from app.embed import Embedder, get_embedder
+from app.embed import Embedder, embedding_dim, get_embedder
 from connectors.base import FileConnector, ItemMissing, ItemUnreadable
 from connectors.directory import DirectoryConnector
 from connectors.gcs import GCSConnector
@@ -148,6 +149,21 @@ def refresh_lexeme_df(conn: psycopg.Connection) -> dict:
     n_lexemes = conn.execute(FILL_LEXEME_DF).rowcount
     n_chunks = conn.execute(SET_LEXEME_DF_TOTAL).fetchone()[0]
     return {"n_lexemes": n_lexemes, "n_chunks": int(n_chunks), "seconds": round(time.perf_counter() - t0, 3)}
+
+
+def check_dimension(conn: psycopg.Connection, emb: Embedder) -> None:
+    """Refuse an embedder whose vectors don't fit `chunks.embedding`; `--rebuild-embeddings` keeps the column."""
+    # Wrappers such as scripts/timed_indexer.py's carry only `name`.
+    dim = getattr(emb, "dim", None) or embedding_dim(emb.name)
+    column = db.embedding_column_dim(conn)
+    conn.commit()
+    if column != dim:
+        raise SystemExit(
+            f"indexer: chunks.embedding is vector({column}) but embedder {emb.name!r} makes {dim}-dimension vectors, "
+            "and --rebuild-embeddings does not change the column. Index into a fresh database migrated for this "
+            "embedder instead: python -m scripts.fresh_db with it configured (env RAAS_EMBEDDING_MODEL or "
+            "retrieval.embedding_model), then python -m indexer.run."
+        )
 
 
 def check_embedder(conn: psycopg.Connection, current: str, rebuild: bool) -> None:
@@ -432,6 +448,7 @@ def run(
         raise SystemExit(f"no source tree at {source} (run python -m corpus.generate)")
     emb = get_embedder(embedder)
     with db.connect(url) as conn:
+        check_dimension(conn, emb)
         check_embedder(conn, emb.name, rebuild_embeddings)
         ix = Indexer(conn, source, emb, batch=batch, full_hash=full_hash)
         if mode == "auto":

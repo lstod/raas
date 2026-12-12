@@ -64,7 +64,7 @@ jobs:
       - name: embedding_cache import
         run: |
           if [ -f .cache/embeddings.npz ]; then
-            uv run python -m scripts.embedding_cache import
+            uv run python -m scripts.embedding_cache import --skip-mismatched
           fi
 
       - name: indexer.run

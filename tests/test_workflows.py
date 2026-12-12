@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 PATHS = ["**", "!**/*.md", "!docs/**", "!.tollpoint/**", "config/**", "eval/**"]
 CACHE_KEY = "emb-${{ hashFiles('corpus/**', 'config/deployment.yaml', 'indexer/chunking.py') }}"
-BUILD = ["corpus.generate --check", "corpus.generate", "app.db migrate", "scripts.embedding_cache import",
-         "indexer.run", "scripts.embedding_cache export"]
+SKIP_IMPORT = "scripts.embedding_cache import --skip-mismatched"
+BUILD = ["corpus.generate --check", "corpus.generate", "app.db migrate", SKIP_IMPORT, "indexer.run",
+         "scripts.embedding_cache export"]
 LEAK_FULL_EVIDENCE = ROOT / "docs" / "evidence" / "leak-sweep-full.json"
 IN_SCOPE = "steps.scope.outputs.docs_only != 'true'"
 
@@ -126,6 +127,18 @@ def test_build_steps_caches_secrets_ledger_and_seed(name):
 
     costs = upload(wf, "costs")
     assert costs["if"] in ("always()", f"always() && {IN_SCOPE}") and costs["with"]["path"] == "runs/costs.jsonl"
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "baseline.yml"])
+def test_only_the_first_cache_import_skips_a_mismatched_file(name):
+    """A restored cache of another embedder (the `emb-` fallback) is skipped, so CI embeds cold; any other
+    import, like baseline.yml's import of build 1's own export, still refuses a mismatch."""
+    wf = load(name)
+    lines = [line.strip() for s in steps(wf) for line in s.get("run", "").splitlines()]
+    imports = [line for line in lines if line.startswith("uv run python -m scripts.embedding_cache import")]
+    assert imports[0] == f"uv run python -m {SKIP_IMPORT}"
+    assert all("--skip-mismatched" not in line for line in imports[1:])
+    assert (WORKFLOWS / name).read_text().count("--skip-mismatched") == 1
 
 
 # --- ci.yml ----------------------------------------------------------------------------------------------------
