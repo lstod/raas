@@ -32786,7 +32786,8 @@
      "number": 20
     }
    ]
-  }
+  },
+  "outcome": "pending"
  },
  "result": "fail",
  "runs": [
@@ -33272,6 +33273,26 @@
    "prereg_sha": "7d725856b14e78a3b55a3523c29eb321abc2c45d",
    "script_sha256": "8d7d62019b346cff76ddf515b8f559769f1c0f1b3a47ce5a8b3c3dfffb99615e",
    "started_at": "2026-12-12T10:13:27+00:00"
+  },
+  {
+   "args": {
+    "run_ids": [
+     48957706199,
+     48961098179,
+     48961921527
+    ],
+    "step": "ci-costs"
+   },
+   "arm_shas": {
+    "A": "80e4097c536f793f60f418a67a267257b3dad455",
+    "B": "0e2e3ca280367e93e0210185d2063ecde4eb4202"
+   },
+   "cmd": "release-gate",
+   "driver_sha": "f6cbaaf21ce47df735ccbd73ce11f39d871cda3b",
+   "prereg_block_sha256": "5ef7748daacb1a52df7aaae1c4ae6ad7b81cd8bf4118244b038dc6684e30389b",
+   "prereg_sha": "7d725856b14e78a3b55a3523c29eb321abc2c45d",
+   "script_sha256": "8d7d62019b346cff76ddf515b8f559769f1c0f1b3a47ce5a8b3c3dfffb99615e",
+   "started_at": "2026-12-12T10:21:07+00:00"
   }
  ],
  "spend": {
@@ -33295,6 +33316,17 @@
   "planned_usd": 5.94,
   "total_usd": 0,
   "worst_case_usd": 15.0
+ },
+ "spend_ci": {
+  "at": "2026-12-12T10:21:15+00:00",
+  "path": "runs/r3/ci-costs-r3.json",
+  "runs": [
+   48957706199,
+   48961098179,
+   48961921527
+  ],
+  "source": "eval.ci_costs",
+  "usd": 0.686212
  },
  "statements": [],
  "windows": [
