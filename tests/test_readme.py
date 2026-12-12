@@ -270,6 +270,9 @@ def test_embedder_row_matches_evidence():
             f"{p['A_10x']:.3f} ms, B {p['B_10x']:.3f} ms (limit for B {f4['limit_ms']:.3f} ms).") in row
     assert all(ev["latency"][f"1x_{n}"]["B"]["search_used"] == "exact_by_planner" for n in (1, 2, 3))
     assert "In every 1x latency window Postgres chose an exact scan over B's HNSW index" in row
+    dx = {k: v["recall_at_k"] for k, v in ev["diagnostic_exact"].items()}
+    assert (f"Under exact search, recall@8 is 1x A {dx['a_1x']:.3f}, B {dx['b_1x']:.3f} and 10x A {dx['a_10x']:.3f}, "
+            f"B {dx['b_10x']:.3f}") in row
     ex = fb["reported"]["exact"]
     assert (f"fully recall {ex['a_1x']['Q']} paraphrase questions for both A and B at 1x, and {ex['a_10x']['Q']} for "
             f"A and {ex['b_10x']['Q']} for B at 10x") in row and ex["a_1x"]["Q"] == ex["b_1x"]["Q"]
