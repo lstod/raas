@@ -299,3 +299,5 @@ def test_embedder_row_matches_evidence():
         assert ev["disclosures"][key] in row, key
     assert set(EMBEDDER_DISCLOSURES) == set(ev["disclosures"])
     assert ("No numbered deviations." in row) == (not ev["deviations"])
+    deviations = [s for s in ev["answer"]["sentences"] if s.startswith("Deviations: ")]
+    assert len(deviations) == bool(ev["deviations"]) and all(s in row for s in deviations)
