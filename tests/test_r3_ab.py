@@ -591,6 +591,12 @@ def test_refuses_embedding_model_env(monkeypatch, capsys, lock_dir):
     assert env == {"PATH": "/bin"}
 
 
+def test_child_env_drops_an_inherited_token_secret():
+    ctx = r3.Ctx(environ={"PATH": "/bin", "RAAS_TOKEN_SECRET": "x"})
+    assert r3.child_env(ctx) == {"PATH": "/bin"}
+    assert r3.child_env(ctx, {"RAAS_TOKEN_SECRET": "t"}) == {"PATH": "/bin", "RAAS_TOKEN_SECRET": "t"}
+
+
 # --- the lab for T9-T13: Brain dir, main checkout, driver at S, arms at H and S ------------------------------
 TINY_ROWS = {"1x": 1100, "10x": 1150}
 TINY_DIMS = {"a": 4, "b": 8}
