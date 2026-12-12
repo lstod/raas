@@ -17,7 +17,9 @@
      "query_embedding_azure": 0.00065733
     }
    },
-   "deviations": [],
+   "deviations": [
+    1
+   ],
    "free_bar": {
     "F1": false,
     "F2": true,
@@ -66,6 +68,7 @@
    "p95 ms (median of 3 windows): 1x A 21.824, B 89.618; 10x A 82.497, B 107.675.",
    "Cost per 1,000 questions, query embedding (AWS, M2 CPU seconds unscaled): A USD 0.000094; B USD 0.000769.",
    "Paraphrase failures: 44 then (3 baseline runs before the second hop); 38 today (committed baseline, CI, 3 runs); B not measured: paid stage not run (free bar fail); B's fully recalled paraphrase questions (of 20, median) 12 at 1x and 2 at 10x (retrieval, not judge).",
+   "Deviations: 1. child_env drops an inherited RAAS_TOKEN_SECRET; an explicit per-run token still applies (ruling 1f17f1f8-f715-4b38-873e-799363d538de).",
    "Cache files hold distinct chunk hashes (15,867 at 1x, 155,106 at 10x); builds hold chunks (15,881 and 155,161).",
    "Arm B's embedder, `BAAI/bge-base-en-v1.5`, was named in Liam's work order before any measurement; no other model was tried.",
    "The BGE corpus embeddings were computed before the intent existed, starting at 16:20 on 2026-12-11: the 1x file in hash order by the first version of the script (`docs/evidence/r3_embed_corpus-v1-hash-order.py`, sha256 `dc45015ce849dc083be41ab3f7fc85d8950c5eb99a8596b869f4589181cb1a09`), the 10x file in length order by `scripts/r3_embed_corpus.py`. Their sha256 and row counts are frozen here, a 512-vector sample of each was re-embedded after the tag, and their timings are not build or query times.",
@@ -73,7 +76,7 @@
    "Arm B's questions and second-hop term strings were embedded with the prefix \"Represent this sentence for searching relevant passages: \" and passages without it, as the BGE v1.5 model card suggests for searching passages relevant to a query; fastembed adds no prefix by default. The card also advises picking what works best on one's task, which would have needed a trial on the 90 questions; none was run.",
    "The 90 eval questions were Q1's tuning set; S4's gain was measured on them, so improvements on them may be biased upward."
   ],
-  "text": "Result: fail (tag r3-embed-prereg, block sha256 5ef7748daacb); doesn't ship as is: free bar fail (failing: F1 paraphrase, F4 p95_10x, F6 ci_fit); a CI embedding cache or a smaller model are the follow-ups, not tried. Why an embedder and not a reranker: the gold document sat outside the top 40 in 12 of 14 paraphrase failures per run, and a reranker over the current candidates could rescue about 2 per run. Free bar: F1 paraphrase fail, F2 recall pass, F3 tiers_1x pass, F4 p95_10x fail, F5 leaks pass, F6 ci_fit fail. Paid bar: not run (paid stage not run (free bar fail)). Recall@8 (median of 3 builds): 1x A 0.757, B 0.838; 10x A 0.649, B 0.662. p95 ms (median of 3 windows): 1x A 21.824, B 89.618; 10x A 82.497, B 107.675. Cost per 1,000 questions, query embedding (AWS, M2 CPU seconds unscaled): A USD 0.000094; B USD 0.000769. Paraphrase failures: 44 then (3 baseline runs before the second hop); 38 today (committed baseline, CI, 3 runs); B not measured: paid stage not run (free bar fail); B's fully recalled paraphrase questions (of 20, median) 12 at 1x and 2 at 10x (retrieval, not judge). Cache files hold distinct chunk hashes (15,867 at 1x, 155,106 at 10x); builds hold chunks (15,881 and 155,161). Arm B's embedder, `BAAI/bge-base-en-v1.5`, was named in Liam's work order before any measurement; no other model was tried. The BGE corpus embeddings were computed before the intent existed, starting at 16:20 on 2026-12-11: the 1x file in hash order by the first version of the script (`docs/evidence/r3_embed_corpus-v1-hash-order.py`, sha256 `dc45015ce849dc083be41ab3f7fc85d8950c5eb99a8596b869f4589181cb1a09`), the 10x file in length order by `scripts/r3_embed_corpus.py`. Their sha256 and row counts are frozen here, a 512-vector sample of each was re-embedded after the tag, and their timings are not build or query times. fastembed serves BGE as a quantized ONNX export (`Qdrant/bge-base-en-v1.5-onnx-Q`, `model_optimized.onnx`) and MiniLM as a float one (`model.onnx`); the CI-build projection's runner factor was measured on MiniLM on a different CPU, so it may not carry over to BGE. Arm B's questions and second-hop term strings were embedded with the prefix \"Represent this sentence for searching relevant passages: \" and passages without it, as the BGE v1.5 model card suggests for searching passages relevant to a query; fastembed adds no prefix by default. The card also advises picking what works best on one's task, which would have needed a trial on the 90 questions; none was run. The 90 eval questions were Q1's tuning set; S4's gain was measured on them, so improvements on them may be biased upward.",
+  "text": "Result: fail (tag r3-embed-prereg, block sha256 5ef7748daacb); doesn't ship as is: free bar fail (failing: F1 paraphrase, F4 p95_10x, F6 ci_fit); a CI embedding cache or a smaller model are the follow-ups, not tried. Why an embedder and not a reranker: the gold document sat outside the top 40 in 12 of 14 paraphrase failures per run, and a reranker over the current candidates could rescue about 2 per run. Free bar: F1 paraphrase fail, F2 recall pass, F3 tiers_1x pass, F4 p95_10x fail, F5 leaks pass, F6 ci_fit fail. Paid bar: not run (paid stage not run (free bar fail)). Recall@8 (median of 3 builds): 1x A 0.757, B 0.838; 10x A 0.649, B 0.662. p95 ms (median of 3 windows): 1x A 21.824, B 89.618; 10x A 82.497, B 107.675. Cost per 1,000 questions, query embedding (AWS, M2 CPU seconds unscaled): A USD 0.000094; B USD 0.000769. Paraphrase failures: 44 then (3 baseline runs before the second hop); 38 today (committed baseline, CI, 3 runs); B not measured: paid stage not run (free bar fail); B's fully recalled paraphrase questions (of 20, median) 12 at 1x and 2 at 10x (retrieval, not judge). Deviations: 1. child_env drops an inherited RAAS_TOKEN_SECRET; an explicit per-run token still applies (ruling 1f17f1f8-f715-4b38-873e-799363d538de). Cache files hold distinct chunk hashes (15,867 at 1x, 155,106 at 10x); builds hold chunks (15,881 and 155,161). Arm B's embedder, `BAAI/bge-base-en-v1.5`, was named in Liam's work order before any measurement; no other model was tried. The BGE corpus embeddings were computed before the intent existed, starting at 16:20 on 2026-12-11: the 1x file in hash order by the first version of the script (`docs/evidence/r3_embed_corpus-v1-hash-order.py`, sha256 `dc45015ce849dc083be41ab3f7fc85d8950c5eb99a8596b869f4589181cb1a09`), the 10x file in length order by `scripts/r3_embed_corpus.py`. Their sha256 and row counts are frozen here, a 512-vector sample of each was re-embedded after the tag, and their timings are not build or query times. fastembed serves BGE as a quantized ONNX export (`Qdrant/bge-base-en-v1.5-onnx-Q`, `model_optimized.onnx`) and MiniLM as a float one (`model.onnx`); the CI-build projection's runner factor was measured on MiniLM on a different CPU, so it may not carry over to BGE. Arm B's questions and second-hop term strings were embedded with the prefix \"Represent this sentence for searching relevant passages: \" and passages without it, as the BGE v1.5 model card suggests for searching passages relevant to a query; fastembed adds no prefix by default. The card also advises picking what works best on one's task, which would have needed a trial on the 90 questions; none was run. The 90 eval questions were Q1's tuning set; S4's gain was measured on them, so improvements on them may be biased upward.",
   "why_embedder": "Why an embedder and not a reranker: the gold document sat outside the top 40 in 12 of 14 paraphrase failures per run, and a reranker over the current candidates could rescue about 2 per run."
  },
  "arms_at_report": {
@@ -1228,7 +1231,7 @@
     "label": "M2 CPU seconds, not scaled to the instance's cores"
    }
   },
-  "answer_judge_at": "2026-12-12T09:03:25+00:00",
+  "answer_judge_at": "2026-12-12T09:42:38+00:00",
   "database": "a fixed monthly cost, not per question",
   "formula": "cpu_s_per_question x 1000 x usd_per_hour / (vcpus x 3600)",
   "prereg_block_sha256": "5ef7748daacb1a52df7aaae1c4ae6ad7b81cd8bf4118244b038dc6684e30389b",
@@ -1258,7 +1261,16 @@
   "reason": "doesn't ship as is: free bar fail (failing: F1 paraphrase, F4 p95_10x, F6 ci_fit); a CI embedding cache or a smaller model are the follow-ups, not tried",
   "shipped": false
  },
- "deviations": [],
+ "deviations": [
+  {
+   "affects": "no records: no recorded launch had RAAS_TOKEN_SECRET in its environment, and paid and leak never ran",
+   "change": "child_env drops an inherited RAAS_TOKEN_SECRET; an explicit per-run token still applies",
+   "commit": "c40578e2897419ae3abfdc3f8501d492ead7e512",
+   "n": 1,
+   "ruling": "1f17f1f8-f715-4b38-873e-799363d538de",
+   "why": "PR #20's gate run 48957706199 failed test_paid_order_and_repeat and test_leak_full_on_b_1x_1 because ci.yml exports RAAS_TOKEN_SECRET job-wide and child_env passed it on to the paid children"
+  }
+ ],
  "diagnostic_exact": {
   "a_10x": {
    "arm": "a",
@@ -15740,7 +15752,7 @@
  },
  "preregistration_sha256": "5ef7748daacb1a52df7aaae1c4ae6ad7b81cd8bf4118244b038dc6684e30389b",
  "readonly_manifest_at_report": {
-  "at": "2026-12-12T09:03:49+00:00",
+  "at": "2026-12-12T09:43:01+00:00",
   "databases": {
    "raas": {
     "chunks": 15881,
@@ -33164,6 +33176,19 @@
    "prereg_sha": "7d725856b14e78a3b55a3523c29eb321abc2c45d",
    "script_sha256": "53f8506966a2a9429d84cf862f9cc61f7c14b0ecafeeadbdfc9b876e18a819fd",
    "started_at": "2026-12-12T09:03:25+00:00"
+  },
+  {
+   "args": {},
+   "arm_shas": {
+    "A": "80e4097c536f793f60f418a67a267257b3dad455",
+    "B": "0e2e3ca280367e93e0210185d2063ecde4eb4202"
+   },
+   "cmd": "report",
+   "driver_sha": "c40578e2897419ae3abfdc3f8501d492ead7e512",
+   "prereg_block_sha256": "5ef7748daacb1a52df7aaae1c4ae6ad7b81cd8bf4118244b038dc6684e30389b",
+   "prereg_sha": "7d725856b14e78a3b55a3523c29eb321abc2c45d",
+   "script_sha256": "8d7d62019b346cff76ddf515b8f559769f1c0f1b3a47ce5a8b3c3dfffb99615e",
+   "started_at": "2026-12-12T09:42:38+00:00"
   }
  ],
  "spend": {
