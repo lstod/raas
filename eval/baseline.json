@@ -1,36 +1,36 @@
 {
-  "git_sha": "ca6dc3aa227b4c7e74f89df1a4bcc9459ab11439",
-  "config_hash": "52f5551f4f1d1c5c",
+  "git_sha": "7f2a1e5f61c921cc84e172dc81d4199812871f51",
+  "config_hash": "dabc6e005ec1fc7d",
   "judge_prompt_sha": "6b94de46f79b8839734a0045e102e2038819bb8131763d5c9595f6aab49b4242",
   "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
-  "prompt_fingerprint": "d68490f4c63f3bd9fe06bb94b902c3f916847243937d383e24a943739bca97d8",
-  "code_fingerprint": "0077bb41bb23f4a7b367acac19833035c0eb2d35b8ee07b27b07e3eb76b2bb51",
+  "prompt_fingerprint": "7ff15c45942966e928f20b40abc566716d93658ced85b0570910e5e8a5af9411",
+  "code_fingerprint": "ca25ceaabbcd16485de26f94a1986ecec83a2c35573819219eab10c8b2297ef2",
   "platform": "linux",
   "prompt_fingerprints": [
-    "d68490f4c63f3bd9fe06bb94b902c3f916847243937d383e24a943739bca97d8",
-    "6cc85be24425032ff859f59fb2e14b1446dcbe94ce81854714fa72871bff6f75",
-    "6864a00a1ae674afd485f4550c3746c98b67dde38963a326e9f33a06244d8851"
+    "7ff15c45942966e928f20b40abc566716d93658ced85b0570910e5e8a5af9411",
+    "a1cf7a26dd5f13322efd8a4f01d1eaa1c9e363561b2646cf2622296299c3c41f",
+    "e246685f8403b44f88adbdf6241831d7cc5e37c634b6a3812c5abda554ea4b55"
   ],
   "runs": 3,
   "fresh_builds": true,
   "run_ids": [
-    "baseline-20261210T014040Z-1",
-    "baseline-20261210T014040Z-2",
-    "baseline-20261210T014040Z-3"
+    "baseline-20261214T190234Z-1",
+    "baseline-20261214T190234Z-2",
+    "baseline-20261214T190234Z-3"
   ],
   "metrics": {
     "string_correct": {
-      "mean": 0.762963,
-      "min": 0.755556,
-      "max": 0.777778,
-      "spread": 0.022222,
+      "mean": 0.766667,
+      "min": 0.766667,
+      "max": 0.766667,
+      "spread": 0.0,
       "n": 90
     },
     "judge_correct": {
       "mean": 0.762963,
       "min": 0.755556,
-      "max": 0.777778,
-      "spread": 0.022222,
+      "max": 0.766667,
+      "spread": 0.011111,
       "n": 90
     },
     "judge_faithful": {
@@ -41,17 +41,17 @@
       "n": 90
     },
     "refusal_accuracy": {
-      "mean": 0.818518,
-      "min": 0.8,
-      "max": 0.833333,
-      "spread": 0.033333,
+      "mean": 0.814815,
+      "min": 0.811111,
+      "max": 0.822222,
+      "spread": 0.011111,
       "n": 90
     },
     "false_refusal_rate": {
-      "mean": 0.220721,
-      "min": 0.202703,
-      "max": 0.243243,
-      "spread": 0.04054,
+      "mean": 0.225225,
+      "min": 0.216216,
+      "max": 0.22973,
+      "spread": 0.013514,
       "n": 74
     },
     "wrong_version_rate": {
@@ -66,20 +66,20 @@
       "min": 1.0,
       "max": 1.0,
       "spread": 0.0,
-      "n": 70
+      "n": 72
     },
     "citation_precision": {
-      "mean": 0.976455,
+      "mean": 0.980883,
       "min": 0.957143,
       "max": 1.0,
       "spread": 0.042857,
-      "n": 67
+      "n": 69
     },
     "citation_recall": {
-      "mean": 0.739131,
-      "min": 0.728261,
-      "max": 0.76087,
-      "spread": 0.032609,
+      "mean": 0.728261,
+      "min": 0.717391,
+      "max": 0.73913,
+      "spread": 0.021739,
       "n": 92
     }
   },
@@ -87,14 +87,14 @@
     "mode": "hybrid",
     "k": 8,
     "second_hop": true,
-    "git_sha": "ca6dc3aa227b4c7e74f89df1a4bcc9459ab11439",
-    "config_hash": "52f5551f4f1d1c5c",
+    "git_sha": "7f2a1e5f61c921cc84e172dc81d4199812871f51",
+    "config_hash": "dabc6e005ec1fc7d",
     "host": {
-      "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+      "cpu_model": "Intel(R) Xeon(R) 6975P-C",
       "cores_logical": 4,
       "cores_physical": 2,
-      "memory_gb": 15.6,
-      "os": "Linux 7.0.0-1020-azure",
+      "memory_gb": 15.3,
+      "os": "Linux 7.0.0-1018-aws",
       "python": "3.12.16"
     },
     "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
@@ -104,7 +104,7 @@
     "vector_generic_plans": 0,
     "corpus_fingerprint": "8f7d352e14967abb6e50f39882b5aea15e028e9632f6a178f7c2848366d497af",
     "questions_path": "/home/runner/work/raas/raas/eval/questions.yaml",
-    "created_at": "2026-12-10T01:40:39+00:00",
+    "created_at": "2026-12-14T19:02:34+00:00",
     "complete": true,
     "n_questions": 90,
     "metrics": {
@@ -112,15 +112,15 @@
         "n_questions": 90,
         "n_answerable": 74,
         "n_superseded": 8,
-        "recall_at_k": 0.7432432432432432,
-        "any_gold_at_k": 0.7972972972972973,
-        "mrr": 0.6994530244530245,
-        "fully_recalled": 55,
+        "recall_at_k": 0.7567567567567568,
+        "any_gold_at_k": 0.8108108108108109,
+        "mrr": 0.7062097812097813,
+        "fully_recalled": 56,
         "stale_rate": 0.0,
         "leak_rate": 0.0,
         "leaks": 0,
-        "p50_ms": 30.83,
-        "p95_ms": 57.74
+        "p50_ms": 33.45,
+        "p95_ms": 53.96
       },
       "by_category": {
         "hard": {
@@ -129,13 +129,13 @@
           "n_superseded": 0,
           "recall_at_k": 0.675,
           "any_gold_at_k": 0.675,
-          "mrr": 0.5439880952380952,
+          "mrr": 0.5314880952380953,
           "fully_recalled": 27,
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 30.05,
-          "p95_ms": 59.44
+          "p50_ms": 33.16,
+          "p95_ms": 54.5
         },
         "multi_doc": {
           "n_questions": 8,
@@ -148,8 +148,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 32.06,
-          "p95_ms": 40.66
+          "p50_ms": 33.11,
+          "p95_ms": 37.22
         },
         "near_duplicate": {
           "n_questions": 8,
@@ -162,8 +162,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 45.58,
-          "p95_ms": 62.95
+          "p50_ms": 34.23,
+          "p95_ms": 37.23
         },
         "permission_denied": {
           "n_questions": 8,
@@ -176,8 +176,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 29.77,
-          "p95_ms": 32.53
+          "p50_ms": 35.19,
+          "p95_ms": 41.53
         },
         "single_doc": {
           "n_questions": 10,
@@ -190,22 +190,22 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 26.97,
-          "p95_ms": 235.95
+          "p50_ms": 24.41,
+          "p95_ms": 202.87
         },
         "superseded": {
           "n_questions": 8,
           "n_answerable": 8,
           "n_superseded": 8,
-          "recall_at_k": 0.75,
-          "any_gold_at_k": 0.75,
-          "mrr": 0.75,
-          "fully_recalled": 6,
+          "recall_at_k": 0.875,
+          "any_gold_at_k": 0.875,
+          "mrr": 0.875,
+          "fully_recalled": 7,
           "stale_rate": 0.0,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 32.16,
-          "p95_ms": 36.1
+          "p50_ms": 33.39,
+          "p95_ms": 37.93
         },
         "unanswerable": {
           "n_questions": 8,
@@ -218,8 +218,8 @@
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 37.35,
-          "p95_ms": 46.63
+          "p50_ms": 35.72,
+          "p95_ms": 37.43
         }
       },
       "by_tier": {
@@ -229,27 +229,27 @@
           "n_superseded": 0,
           "recall_at_k": 0.675,
           "any_gold_at_k": 0.675,
-          "mrr": 0.5439880952380952,
+          "mrr": 0.5314880952380953,
           "fully_recalled": 27,
           "stale_rate": null,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 30.05,
-          "p95_ms": 59.44
+          "p50_ms": 33.16,
+          "p95_ms": 54.5
         },
         "normal": {
           "n_questions": 50,
           "n_answerable": 34,
           "n_superseded": 8,
-          "recall_at_k": 0.8235294117647058,
-          "any_gold_at_k": 0.9411764705882353,
-          "mrr": 0.8823529411764706,
-          "fully_recalled": 28,
+          "recall_at_k": 0.8529411764705882,
+          "any_gold_at_k": 0.9705882352941176,
+          "mrr": 0.9117647058823529,
+          "fully_recalled": 29,
           "stale_rate": 0.0,
           "leak_rate": 0.0,
           "leaks": 0,
-          "p50_ms": 33.15,
-          "p95_ms": 52.44
+          "p50_ms": 33.52,
+          "p95_ms": 38.82
         }
       }
     }
@@ -322,6 +322,6 @@
       "agent_must_hold": true
     }
   ],
-  "usd": 2.064523,
-  "created_at": "2026-12-10T01:45:26+00:00"
+  "usd": 2.059681,
+  "created_at": "2026-12-14T19:07:12+00:00"
 }
