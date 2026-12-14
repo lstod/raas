@@ -1733,6 +1733,18 @@
   "design": "A",
   "rule": "One gated window on raas_r3_a_10x_1 running the measured window's workload (five workers, warm-up and WINDOW_ORDER[1]); load samples only. Own load = the window's max 1-minute load sample minus the 1-minute load at open. Allowance = max(2.1, 1.1 x own, rounded up to 0.1), capped at 5.0. Redone (up to 10 attempts) if the host slept or any sample's foreign CPU is above 100 or unread. Design B (pre-registered): if 1.1 x own exceeds 5.0, `calibrate --design B` re-calibrates on the four-setting workload (WINDOW_ORDER_B[1]); the six windows run A to D only, and six more gated windows per build and scale time exact against 100 (EXACT_ORDER), reported, not barred, at the same allowance. The design follows from the calibration's own load only."
  },
+ "deviations": [
+  {
+   "at": "2026-12-14T18:39:29+00:00",
+   "ruling": "60ce6ceb-b720-41ec-8412-a6c8b8189f87",
+   "text": "After bar (free result fail, no winner), paid refused with exit 2 free_bar_not_pass inside require() before writing anything, so the evidence has no paid key and no runs entry for it (runs/r4/bar.log, 2026-12-14T18:28:06Z). runs/costs.jsonl was absent (0 bytes, 0 lines) before and after, equal to ledger_usd_at_prereg; spend USD 0.00. Plan T15's Verify was amended to read this entry and the unchanged ledger."
+  },
+  {
+   "at": "2026-12-14T18:39:29+00:00",
+   "ruling": "60ce6ceb-b720-41ec-8412-a6c8b8189f87",
+   "text": "Three harness findings from the T18 review, found after the tag and not fixed because the script is frozen: (i) ReadOnlyConnection.admit returns early for SET and transaction statements before the multiple-statement check, and FORBIDDEN_CALLS misses lo_export, lo_from_bytea, lo_put and pg_create_logical_replication_slot; the manifests after_recall and after_windows show no write on any of the six builds. (ii) Server settings are re-read before every recall pass but only once per latency window command, not before each gated attempt; only 1x_1 had a second attempt, between same-settings reads at 18:19:41Z and 18:24:09Z. (iii) Latency workers don't record their effective hnsw.ef_search; they set the cell through the same set_cell as the recall children, whose effective_settings were checked in all 30 records, and T1 and T6 fail from recall alone, so no latency figure can change the result."
+  }
+ ],
  "gate_budget": {
   "budget_s": 86400.0,
   "exhausted": false,

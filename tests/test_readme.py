@@ -345,6 +345,18 @@ def test_efsearch_row_matches_evidence():
     leaks = bar["clauses"]["200"]["T5"]
     assert f"{leaks['recall_rows']} leaked rows and {leaks['served']} served leaks" in row
     assert f"Spend USD {ev['spend']['total_usd']:.2f}." in row
+    disclosures = ev["preregistration"]["disclosures"]
+    assert f"Pre-registered disclosures: {disclosures[EFSEARCH_DISCLOSURES[0]]}" in row
     for key in EFSEARCH_DISCLOSURES:
-        assert ev["preregistration"]["disclosures"][key] in row, key
-    assert set(EFSEARCH_DISCLOSURES) == set(ev["preregistration"]["disclosures"])
+        assert disclosures[key] in row, key
+    assert set(EFSEARCH_DISCLOSURES) == set(disclosures)
+    power |= {a["power"][k]["source"] for a in ev["calibration"]["A"]["attempts"] for k in ("open", "close")}
+    not_applied = "The battery and agent-eval disclosures did not apply: every window and calibration attempt ran on AC power"
+    assert (not_applied in row) == (power == {"AC Power"} and bar["winner"] is None)
+
+    deviations = ev.get("deviations") or []
+    assert ("No numbered deviations." in row) == (not deviations)
+    if deviations:
+        assert "Deviations: 1. " in row
+        assert all(f"{i}. " in row.split("Deviations: ", 1)[1] for i in range(1, len(deviations) + 1))
+        assert all(f"(ruling {d['ruling']})" in row for d in deviations)
