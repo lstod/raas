@@ -131,11 +131,12 @@ def _vector_settings(conn, candidates: int) -> None:
     which (query vector, principals and LIMIT unknown) sorts the permitted chunks by exact distance instead of
     scanning HNSW, so hits would depend on the connection's history. On a non-autocommit connection all three
     SET LOCALs last until the caller's outer transaction ends, which only forces re-planning of later statements
-    in it.
+    in it. `hnsw.ef_search` is `retrieval.vector.ef_search`, raised to `candidates` when that is larger.
     """
+    ef_search = max(int(config.get("retrieval.vector.ef_search", 100)), int(candidates))
     conn.execute("SET LOCAL plan_cache_mode = force_custom_plan")
     conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
-    conn.execute(f"SET LOCAL hnsw.ef_search = {max(100, int(candidates)):d}")
+    conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search:d}")
 
 
 def _vector_ranker(conn, principals, query, candidates, exclude_superseded, acl_filter) -> list[str]:

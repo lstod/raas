@@ -394,10 +394,42 @@ def test_search_permitted_always_rechecks(app_index, conn, tmp_path):
         assert kept == [] and dropped and all(isinstance(c, str) for c in dropped)
 
 
+class RecordingConn:
+    def __init__(self):
+        self.sql = []
+
+    def execute(self, sql, *args):
+        self.sql.append(sql)
+
+
+def vector_settings_sql(monkeypatch, ef_search=None, candidates=40) -> list[str]:
+    if ef_search is not None:
+        cfg = json.loads(json.dumps(config.load()))
+        cfg["retrieval"]["vector"]["ef_search"] = ef_search
+        monkeypatch.setattr(config, "load", lambda: cfg)
+    fake = RecordingConn()
+    retrieval._vector_settings(fake, candidates)
+    return fake.sql
+
+
+def test_ef_search_shipped_default_is_100():
+    assert config.load()["retrieval"]["vector"] == {"ef_search": 100}
+
+
+@pytest.mark.parametrize("ef_search, expected", [(None, 100), (400, 400), (30, 40)])
+def test_ef_search_is_the_config_key_floored_at_candidates(monkeypatch, ef_search, expected):
+    assert vector_settings_sql(monkeypatch, ef_search) == [
+        "SET LOCAL plan_cache_mode = force_custom_plan",
+        "SET LOCAL hnsw.iterative_scan = relaxed_order",
+        f"SET LOCAL hnsw.ef_search = {expected}",
+    ]
+
+
 def test_retrieval_config_has_exactly_the_spec_keys():
     data = yaml.safe_load((config.ROOT / "config" / "deployment.yaml").read_text())
     assert set(data["retrieval"]) == {"embedding_model", "search", "top_k", "candidates", "rrf_k", "exclude_superseded",
-                                      "second_hop", "keyword"}
+                                      "vector", "second_hop", "keyword"}
+    assert set(data["retrieval"]["vector"]) == {"ef_search"}
     assert set(data["retrieval"]["second_hop"]) == {"enabled", "max_terms", "max_df", "slots"}
     assert set(data["retrieval"]["keyword"]) == {"bounded"}
     assert set(data["retrieval"]["keyword"]["bounded"]) == {"enabled", "max_df_share", "fallback_n"}

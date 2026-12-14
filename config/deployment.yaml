@@ -11,6 +11,8 @@ retrieval:
   candidates: 40            # per ranker, before RRF
   rrf_k: 60
   exclude_superseded: true
+  vector:
+    ef_search: 100          # hnsw.ef_search; the query runs max(ef_search, candidates)
   second_hop:
     enabled: true           # commit A; commit B flips only this line to true
     max_terms: 6
