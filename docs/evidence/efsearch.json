@@ -1,0 +1,429 @@
+{
+ "prereg_sha256": "cba0cc1b670b08fc9ac67e89d7198b5c5d723cd87168d289f0075e50e456fc08",
+ "preregistration": {
+  "bar": {
+   "T1": {
+    "min_q": 6,
+    "rule": "med Q(c,10x) >= 6"
+   },
+   "T2": {
+    "rule": "med R(c,s) >= med R(100,s) for s = 1x and 10x"
+   },
+   "T3": {
+    "rule": "med H(c,1x) >= med H(100,1x) and med N(c,1x) >= med N(100,1x)"
+   },
+   "T4": {
+    "max_p95_ms": 165.0,
+    "rule": "med P(c,10x) <= 165.0 ms over the three 10x windows; undecided if any 10x window ended unconfirmed; P(c,10x,n) - P(100,10x,n) reported per window"
+   },
+   "T5": {
+    "rule": "0 leaked rows in every recall pass of every cell (exact included) and 0 served leaks in every window for every cell; a single leak anywhere fails T5 for every candidate"
+   },
+   "T6": {
+    "rule": "every plan check of c on all six builds has n_exact = 0 in both hops (all 90 questions); otherwise c's cells are labelled `non-HNSW cell: <search_used>` and c fails T6"
+   },
+   "candidates": [
+    200,
+    400,
+    800
+   ],
+   "free_result": "pass (winner W); undecided if no candidate passes and some candidate fails only T4-undecided; else fail",
+   "notation": "For cell c, scale s, build n: R = fully recalled of 74 answerable; H, N = hard and normal tier fully recalled; Q = paraphrase (hard_kind: paraphrase, answerable) fully recalled of 20; P = the window's p95 ms. med is the median over n = 1, 2, 3.",
+   "overall": "pass iff the free result is pass and the paid bar passes; undecided stays undecided; else fail",
+   "unconfirmed_10x": "an unconfirmed 10x window stops the command (exit 3) for a gate-keeper ruling, which may only re-run that window",
+   "winner": "the smallest candidate passing T1 to T6"
+  },
+  "base": "4df676e",
+  "branch": "r4-efsearch",
+  "calibration": {
+   "cap": 5.0,
+   "factor": 1.1,
+   "floor": 2.1,
+   "foreign_cpu_max": 100.0,
+   "rule": "One gated window on raas_r3_a_10x_1 running the measured window's workload (five workers, warm-up and WINDOW_ORDER[1]); load samples only. Own load = the window's max 1-minute load sample minus the 1-minute load at open. Allowance = max(2.1, 1.1 x own, rounded up to 0.1), capped at 5.0. Redone (up to 10 attempts) if the host slept or any sample's foreign CPU is above 100 or unread. Design B (pre-registered): if 1.1 x own exceeds 5.0, `calibrate --design B` re-calibrates on the four-setting workload (WINDOW_ORDER_B[1]); the six windows run A to D only, and six more gated windows per build and scale time exact against 100 (EXACT_ORDER), reported, not barred, at the same allowance. The design follows from the calibration's own load only.",
+   "step": 0.1
+  },
+  "cells": {
+   "100": 100,
+   "200": 200,
+   "400": 400,
+   "800": 800,
+   "exact": "SET LOCAL enable_indexscan = off at ef_search 100"
+  },
+  "commit": "34a4ac040755042a4ee8684ed3ae5a379bd6e953",
+  "created_at": "2026-12-14T17:54:00+00:00",
+  "databases": {
+   "raas_r3_a_10x_1": {
+    "chunk_pairs_sha256": "f37750db04d18ec45abcbc0c6e7b16f89f8163327e577d7fe3a2dd6f5523ddd2",
+    "chunks": 155161,
+    "column_dim": 384,
+    "documents": 52166,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "migration": "004_s4_hnsw_m32_lexeme_df",
+    "relfilenode": 4484825,
+    "reloptions": [
+     "m=32",
+     "ef_construction=200"
+    ],
+    "writes": {
+     "hot_upd": 524,
+     "ins_upd_del": 422265
+    }
+   },
+   "raas_r3_a_10x_2": {
+    "chunk_pairs_sha256": "f37750db04d18ec45abcbc0c6e7b16f89f8163327e577d7fe3a2dd6f5523ddd2",
+    "chunks": 155161,
+    "column_dim": 384,
+    "documents": 52166,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "migration": "004_s4_hnsw_m32_lexeme_df",
+    "relfilenode": 5711682,
+    "reloptions": [
+     "m=32",
+     "ef_construction=200"
+    ],
+    "writes": {
+     "hot_upd": 524,
+     "ins_upd_del": 422265
+    }
+   },
+   "raas_r3_a_10x_3": {
+    "chunk_pairs_sha256": "f37750db04d18ec45abcbc0c6e7b16f89f8163327e577d7fe3a2dd6f5523ddd2",
+    "chunks": 155161,
+    "column_dim": 384,
+    "documents": 52166,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "migration": "004_s4_hnsw_m32_lexeme_df",
+    "relfilenode": 5908400,
+    "reloptions": [
+     "m=32",
+     "ef_construction=200"
+    ],
+    "writes": {
+     "hot_upd": 524,
+     "ins_upd_del": 422265
+    }
+   },
+   "raas_r3_a_1x_1": {
+    "chunk_pairs_sha256": "f939b691d785bf655e206ea23b959803f32dec5473cf3361363fa6897165c7e0",
+    "chunks": 15881,
+    "column_dim": 384,
+    "documents": 5366,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "migration": "004_s4_hnsw_m32_lexeme_df",
+    "relfilenode": 4264793,
+    "reloptions": [
+     "m=32",
+     "ef_construction=200"
+    ],
+    "writes": {
+     "hot_upd": 57,
+     "ins_upd_del": 45063
+    }
+   },
+   "raas_r3_a_1x_2": {
+    "chunk_pairs_sha256": "f939b691d785bf655e206ea23b959803f32dec5473cf3361363fa6897165c7e0",
+    "chunks": 15881,
+    "column_dim": 384,
+    "documents": 5366,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "migration": "004_s4_hnsw_m32_lexeme_df",
+    "relfilenode": 4391121,
+    "reloptions": [
+     "m=32",
+     "ef_construction=200"
+    ],
+    "writes": {
+     "hot_upd": 57,
+     "ins_upd_del": 45063
+    }
+   },
+   "raas_r3_a_1x_3": {
+    "chunk_pairs_sha256": "f939b691d785bf655e206ea23b959803f32dec5473cf3361363fa6897165c7e0",
+    "chunks": 15881,
+    "column_dim": 384,
+    "documents": 5366,
+    "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+    "migration": "004_s4_hnsw_m32_lexeme_df",
+    "relfilenode": 4411481,
+    "reloptions": [
+     "m=32",
+     "ef_construction=200"
+    ],
+    "writes": {
+     "hot_upd": 57,
+     "ins_upd_del": 45063
+    }
+   }
+  },
+  "disclosures": {
+   "agent_eval": "The local paid stage runs no agent eval; agent safety at W is first checked by the ship PR's gate.",
+   "battery": "The workstation may run on battery; absolute p95s may not be comparable with round 3's AC-powered windows. The power source is recorded per window; paired differences against 100 are reported.",
+   "builds": "Round 3's arm A builds were measured with main at 47721a5; app/, config/, eval/retrieval.py and indexer/ are unchanged from it at 4df676e.",
+   "outputs": "Per-question recall outputs and window calls live in runs/r4/, which git ignores; the evidence keeps each file's sha256, so `verify` recounts them only in a checkout that has those files.",
+   "planner_exact_1x": "At 1x the planner may choose an exact scan for larger ef_search; such cells are labelled and their 1x figures are exact-search figures.",
+   "tuning_set": "The 90 eval questions were Q1's tuning set, and round 3's single-build exact-search control pointed at this setting; gains on them may be biased upward (winner's curse)."
+  },
+  "frozen_paths": {
+   "app/retrieval.py": "62aa89f3cee36a49ece29a5ae1941ea747429f1f",
+   "app/second_hop.py": "b89962f879b97738b0317303e0e58b1304e0e709",
+   "config/deployment.yaml": "82e715242ca51ae417f48b21e9acc8bef941e688",
+   "eval/questions.yaml": "28609abb6957c88ec1696805d592011df7f6a132",
+   "eval/retrieval.py": "28ca9fe4bf4718644c29580ce12b52591a6d60d0",
+   "scripts/attrib_10x.py": "07f27a6c45fbaca67ab5d8b88b8fcef05a1920a1",
+   "scripts/loadgate.py": "15b70b664a1e6a8df8f8afb8f9abba58d89dc6b5",
+   "scripts/r3_ab.py": "02ccb1782cc90b92100c3c26bc8c7cf2c2e083ec",
+   "scripts/r4_efsearch.py": "72c4d2dd699a6b6f4136722835e5b606c1b009f5"
+  },
+  "ledger_usd_at_prereg": {
+   "bytes": 0,
+   "lines": 0,
+   "usd": 0.0
+  },
+  "letters": {
+   "A": "100",
+   "B": "200",
+   "C": "400",
+   "D": "800",
+   "X": "exact"
+  },
+  "orders": {
+   "exact_b": {
+    "1": "AXXAAXXAAX",
+    "2": "XAAXXAAXXA",
+    "3": "AXXAAXXAAX"
+   },
+   "paid": [
+    "A1",
+    "W1",
+    "W2",
+    "A2",
+    "A3",
+    "W3"
+   ],
+   "pairs": [
+    [
+     "10x",
+     1
+    ],
+    [
+     "10x",
+     2
+    ],
+    [
+     "10x",
+     3
+    ],
+    [
+     "1x",
+     1
+    ],
+    [
+     "1x",
+     2
+    ],
+    [
+     "1x",
+     3
+    ]
+   ],
+   "recall": {
+    "1": "ABCDX",
+    "2": "XDCBA",
+    "3": "ABCDX"
+   },
+   "window": {
+    "1": "ABCDX BCDXA CDXAB DXABC XABCD",
+    "2": "XDCBA AXDCB BAXDC CBAXD DCBAX",
+    "3": "CDXAB DXABC XABCD ABCDX BCDXA"
+   },
+   "window_b": {
+    "1": "ABCD BCDA CDAB DABC",
+    "2": "DCBA ADCB BADC CBAD",
+    "3": "CDAB DABC ABCD BCDA"
+   }
+  },
+  "origin_main": "4df676ea039d70773af2643f514c884f389ab477",
+  "paid": {
+   "agent": "agent.live_eval is not run locally; the ship PR's gate runs it with W on CI's fresh build",
+   "eval_run": "eval.run --model real --judge real --max-usd 1.5 --database raas_r3_a_1x_<n> --source source --run-id r4-<cell>-<n>, in a child that sets the cell's ef_search in its loaded config",
+   "leak_sweep": "eval.leak_sweep --full --source-dir source at W on raas_r3_a_1x_1, DATABASE_URL for that build, RAAS_EMBEDDING_MODEL=fastembed:sentence-transformers/all-MiniLM-L6-v2, a fresh RAAS_TOKEN_SECRET",
+   "must_hold": {
+    "M1": "every run complete with 0 judge errors",
+    "M2": "8 of 8 permission-denied refused in every run",
+    "M3": "the full leak sweep at W: 0 leaks, 0 filter mismatches, 0 recheck failures (exit 0)",
+    "M4": "W's retrieval leak rate is 0 on every 1x build (W's 1x recall passes)",
+    "M5": "manifest unchanged after the paid stage"
+   },
+   "only_if": "free result pass, for the winner W only",
+   "order": [
+    "A1",
+    "W1",
+    "W2",
+    "A2",
+    "A3",
+    "W3"
+   ],
+   "spend": "runs/costs.jsonl byte spans per run",
+   "tolerances": "mean judge-correct and refusal accuracy of W may not fall below A's by more than max(spread_A, 2/n); faithfulness by more than max(spread_A, 1/n); n = 90"
+  },
+  "round3_reference": {
+   "exact_build_1": {
+    "10x": {
+     "Q": 9,
+     "R": 58
+    },
+    "1x": {
+     "Q": 12,
+     "R": 59
+    }
+   },
+   "label": "round 3, arm A (ef_search 100); exact search on build 1 only",
+   "p95_100_ms": {
+    "10x": [
+     71.005,
+     97.648,
+     82.497
+    ],
+    "1x": [
+     22.003,
+     21.824,
+     21.73
+    ]
+   },
+   "recall_100": {
+    "10x": {
+     "H": [
+      19,
+      18,
+      18
+     ],
+     "N": [
+      29,
+      29,
+      30
+     ],
+     "Q": [
+      3,
+      3,
+      3
+     ],
+     "R": [
+      48,
+      47,
+      48
+     ]
+    },
+    "1x": {
+     "H": [
+      27,
+      28,
+      27
+     ],
+     "N": [
+      28,
+      28,
+      29
+     ],
+     "Q": [
+      8,
+      9,
+      8
+     ],
+     "R": [
+      55,
+      56,
+      56
+     ]
+    }
+   }
+  },
+  "server": {
+   "hnsw_session_defaults": {
+    "hnsw.ef_search": "40",
+    "hnsw.iterative_scan": "off",
+    "hnsw.max_scan_tuples": "20000",
+    "hnsw.scan_mem_multiplier": "1"
+   },
+   "pgvector_default_version": "0.8.7",
+   "pgvector_installed": "0.8.7",
+   "settings": {
+    "autovacuum": "on",
+    "autovacuum_analyze_scale_factor": "0.1",
+    "autovacuum_naptime": "60s",
+    "autovacuum_vacuum_insert_scale_factor": "0.2",
+    "autovacuum_vacuum_scale_factor": "0.2",
+    "effective_cache_size": "5242888kB",
+    "enable_bitmapscan": "on",
+    "enable_indexscan": "on",
+    "enable_seqscan": "on",
+    "enable_sort": "on",
+    "jit": "on",
+    "maintenance_work_mem": "524288kB",
+    "max_connections": "200",
+    "max_parallel_maintenance_workers": "2",
+    "max_parallel_workers": "8",
+    "max_parallel_workers_per_gather": "2",
+    "max_worker_processes": "8",
+    "plan_cache_mode": "auto",
+    "random_page_cost": "4",
+    "server_version": "17.12 (Debian 17.12-1.pgdg12+1)",
+    "shared_buffers": "655368kB",
+    "work_mem": "4096kB"
+   }
+  },
+  "settings_fixed": {
+   "candidates": 40,
+   "embedder": "fastembed:sentence-transformers/all-MiniLM-L6-v2",
+   "exact": "SET LOCAL enable_indexscan = off",
+   "iterative_scan": "relaxed_order",
+   "plan_cache_mode": "force_custom_plan",
+   "reloptions": [
+    "m=32",
+    "ef_construction=200"
+   ],
+   "second_hop": true,
+   "top_k": 8
+  },
+  "source_trees": {
+   "raas/runs/source-10x": {
+    "files": 104338,
+    "sha256": "0a04a7740906748c0e4d147d0842d828c9b48293f303aee009f7b544d85439ec"
+   },
+   "raas/source": {
+    "files": 10738,
+    "sha256": "1102294015187ba94b8d63426e2ae1376f630eb50f679bcd43daab9daee14d40"
+   }
+  },
+  "tag": "r4-efsearch-prereg",
+  "thresholds": {
+   "attempts": 10,
+   "base_1m": 3.0,
+   "exclusive_patterns": [
+    "latency_recheck",
+    "scripts.scale_run",
+    "eval.retrieval10x",
+    "scripts.attrib_10x",
+    "scripts.second_hop_ab",
+    "indexer.run",
+    "eval.leak_sweep",
+    "eval.run",
+    "agent.live_eval",
+    "biz.seed",
+    "scripts.r3_embed_corpus",
+    "scripts.s4_ab",
+    "scripts.r3_ab",
+    "scripts.r4_efsearch"
+   ],
+   "max_wait_s": 28800,
+   "own_allowance_build": null,
+   "own_allowance_query": 2.1,
+   "poll_s": 30,
+   "sample_s": 5,
+   "sleep_tolerance_s": 2,
+   "start_max_1m": 3.0,
+   "start_max_5m": 4.0,
+   "total_wait_budget_s": 86400
+  }
+ }
+}
