@@ -1,7 +1,7 @@
 """The README's answer-quality figures are the committed baseline's means; the Q2 rows match their evidence, the
 10x attribution row is formatted from `docs/evidence/attrib-10x.json`, and the S4 ship row (with, while S4 ships,
 the `docs/design.md` paragraph) from `docs/evidence/s4-ship.json`; the embedder A/B row matches
-`docs/evidence/embedder-ab.json`."""
+`docs/evidence/embedder-ab.json` and the `ef_search` row `docs/evidence/efsearch.json`."""
 
 from __future__ import annotations
 
@@ -301,3 +301,50 @@ def test_embedder_row_matches_evidence():
     assert ("No numbered deviations." in row) == (not ev["deviations"])
     deviations = [s for s in ev["answer"]["sentences"] if s.startswith("Deviations: ")]
     assert len(deviations) == bool(ev["deviations"]) and all(s in row for s in deviations)
+
+
+EFSEARCH_CELLS = ("100", "200", "400", "800", "exact")
+EFSEARCH_DISCLOSURES = ("tuning_set", "planner_exact_1x", "battery", "agent_eval", "builds", "outputs")
+
+
+def test_efsearch_row_matches_evidence():
+    ev = json.loads((ROOT / "docs" / "evidence" / "efsearch.json").read_text())
+    lines = (ROOT / "README.md").read_text().splitlines()
+    row = readme_row("`ef_search` tuning (pre-registered)")
+    assert lines.index(row) == lines.index(readme_row("Embedder A/B (pre-registered)")) + 1
+    assert row.endswith("| [efsearch.json](docs/evidence/efsearch.json) |")
+    bar, rep = ev["bar"], ev["bar"]["reported"]
+    name = {c: "exact search" if c == "exact" else c for c in EFSEARCH_CELLS}
+
+    assert (f"Result `{ev['overall']['result']}` on the bar tagged `r4-efsearch-prereg` (block sha256 "
+            f"{ev['prereg_sha256'][:12]})") in row
+    if bar["winner"] is None:
+        assert ev["overall"]["result"] == bar["result"] and "paid" not in ev
+        assert "No setting passed, so `ef_search` stays 100" in row and "no paid run happened" in row
+    word = {True: "pass", False: "fail", None: "undecided"}
+    clauses = "; ".join(f"{c}: " + ", ".join(f"{t} {word[bar['clauses'][c][t]['pass']]}"
+                                             for t in ("T1", "T2", "T3", "T4", "T5", "T6")) for c in ("200", "400", "800"))
+    assert f"Bar: {clauses}." in row
+    q = ", ".join(f"{name[c]} {rep[c]['10x']['med_Q']}" for c in EFSEARCH_CELLS)
+    assert (f"Paraphrase questions fully recalled at 10x (of 20, median of 3 builds): {q}; T1 needs "
+            f"{ev['preregistration']['bar']['T1']['min_q']}.") in row
+    r = ", ".join(f"{name[c]} {rep[c]['1x']['recall_at_8']:.3f}/{rep[c]['10x']['recall_at_8']:.3f}"
+                  for c in EFSEARCH_CELLS)
+    assert f"Recall@8 (median of 3 builds), 1x/10x: {r}." in row
+    p = ", ".join(f"{name[c]} {rep[c]['1x']['med_p95_ms']:.3f}/{rep[c]['10x']['med_p95_ms']:.3f} ms"
+                  for c in EFSEARCH_CELLS)
+    assert (f"p95 latency (median of 3 load-gated windows), 1x/10x: {p}; T4's limit is "
+            f"{bar['clauses']['200']['T4']['max_ms']:.1f} ms at 10x.") in row
+
+    ex = bar["clauses"]["200"]["T6"]["n_exact"]
+    assert f"(first hop {ex['1x_1'][0]}, {ex['1x_2'][0]} and {ex['1x_3'][0]} of 90 on the three builds)" in row
+    assert all(rep[c]["1x"]["search_used"] == ["exact_by_planner"] * 3 for c in ("400", "800"))
+    assert "and for every question at 400 and 800, which fails T6" in row
+    power = {w["power"][k]["source"] for w in ev["latency"].values() for k in ("open", "close")}
+    assert ("Every window ran on AC power." in row) == (power == {"AC Power"})
+    leaks = bar["clauses"]["200"]["T5"]
+    assert f"{leaks['recall_rows']} leaked rows and {leaks['served']} served leaks" in row
+    assert f"Spend USD {ev['spend']['total_usd']:.2f}." in row
+    for key in EFSEARCH_DISCLOSURES:
+        assert ev["preregistration"]["disclosures"][key] in row, key
+    assert set(EFSEARCH_DISCLOSURES) == set(ev["preregistration"]["disclosures"])
