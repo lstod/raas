@@ -48271,6 +48271,58 @@
    "started_at": "2026-12-14T18:28:04+00:00"
   }
  ],
+ "ship": {
+  "baseline_run": {
+   "conclusion": "success",
+   "databaseId": 49367257688,
+   "event": "workflow_dispatch",
+   "headSha": "7f2a1e5f61c921cc84e172dc81d4199812871f51",
+   "status": "completed",
+   "url": "https://github.com/lstod/raas/actions/runs/49367257688",
+   "workflowName": "baseline"
+  },
+  "gate_run": {
+   "conclusion": "success",
+   "databaseId": 49365285193,
+   "event": "pull_request",
+   "headSha": "8ad73f9ab9a281cd19fdf7e030d176f8c34ebd6b",
+   "status": "completed",
+   "url": "https://github.com/lstod/raas/actions/runs/49365285193",
+   "workflowName": "ci"
+  },
+  "pr": {
+   "baseRefName": "main",
+   "headRefName": "r4-efsearch-ship",
+   "mergeCommit": {
+    "oid": "7f2a1e5f61c921cc84e172dc81d4199812871f51"
+   },
+   "mergedAt": "2026-12-14T19:00:32Z",
+   "number": 21,
+   "state": "MERGED",
+   "url": "https://github.com/lstod/raas/pull/21"
+  },
+  "rebaseline_gate_run": {
+   "conclusion": "success",
+   "databaseId": 49371065750,
+   "event": "pull_request",
+   "headSha": "33caec4fc0f2aa426a9adb05a4072c0199ca0165",
+   "status": "completed",
+   "url": "https://github.com/lstod/raas/actions/runs/49371065750",
+   "workflowName": "ci"
+  },
+  "rebaseline_pr": {
+   "baseRefName": "main",
+   "headRefName": "r4-rebaseline",
+   "mergeCommit": {
+    "oid": "d0cfc3124caae648b42a153efa12a8bf2cd1f4f9"
+   },
+   "mergedAt": "2026-12-14T19:27:16Z",
+   "number": 22,
+   "state": "MERGED",
+   "url": "https://github.com/lstod/raas/pull/22"
+  },
+  "recorded_at": "2026-12-14T19:33:43+00:00"
+ },
  "spend": {
   "ledger_since_prereg": {
    "lines": 0,
