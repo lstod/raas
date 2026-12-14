@@ -412,12 +412,23 @@ def vector_settings_sql(monkeypatch, ef_search=None, candidates=40) -> list[str]
     return fake.sql
 
 
+def allowed_shipped_ef_search() -> set[int]:
+    """100, plus the pre-registered winner once docs/evidence/efsearch.json records an overall pass."""
+    path = config.ROOT / "docs" / "evidence" / "efsearch.json"
+    data = json.loads(path.read_text()) if path.exists() else {}
+    if (data.get("overall") or {}).get("result") == "pass":
+        return {100, int(data["bar"]["winner"])}
+    return {100}
+
+
 def test_ef_search_shipped_default_is_100():
-    assert config.load()["retrieval"]["vector"] == {"ef_search": 100}
+    vector = config.load()["retrieval"]["vector"]
+    assert set(vector) == {"ef_search"} and vector["ef_search"] in allowed_shipped_ef_search()
 
 
-@pytest.mark.parametrize("ef_search, expected", [(None, 100), (400, 400), (30, 40)])
+@pytest.mark.parametrize("ef_search, expected", [(None, None), (100, 100), (400, 400), (30, 40)])
 def test_ef_search_is_the_config_key_floored_at_candidates(monkeypatch, ef_search, expected):
+    expected = config.load()["retrieval"]["vector"]["ef_search"] if expected is None else expected
     assert vector_settings_sql(monkeypatch, ef_search) == [
         "SET LOCAL plan_cache_mode = force_custom_plan",
         "SET LOCAL hnsw.iterative_scan = relaxed_order",

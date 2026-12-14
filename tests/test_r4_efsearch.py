@@ -102,7 +102,7 @@ def test_preregister_writes_the_block_and_verify_passes_after_the_tag(repo):
     block = data["preregistration"]
     assert data["prereg_sha256"] == r4.block_sha256(block)
     for key in ("cells", "databases", "source_trees", "server", "bar", "paid", "orders", "calibration", "thresholds",
-                "frozen_paths", "disclosures", "round3_reference", "ledger_at_prereg"):
+                "frozen_paths", "disclosures", "round3_reference", "ledger_usd_at_prereg"):
         assert key in block, key
     assert set(block["databases"]) == {r4.build_name(s, n) for s, n in r4.all_builds()}
     assert block["bar"]["T1"]["min_q"] == 6 and block["bar"]["T4"]["max_p95_ms"] == 165.0
@@ -147,8 +147,9 @@ def test_verify_refuses_measuring_before_the_tag_is_pushed(repo):
     assert r4.main(["recall", "10x", "1"], repo) == 1 and "push the tag" in said(repo)
 
 
-def test_verify_config_exception_allows_only_the_winner_value_after_an_overall_pass(repo):
+def test_verify_config_exception_allows_only_the_winner_value_after_an_overall_pass(repo, monkeypatch):
     tag_prereg(repo)
+    monkeypatch.setattr(r4, "record_problems", lambda data: [])
     path = repo.root / r4.EVIDENCE_REL
     data = json.loads(path.read_text())
     data.update(bar={"winner": 400}, overall={"result": "pass"})
@@ -156,6 +157,8 @@ def test_verify_config_exception_allows_only_the_winner_value_after_an_overall_p
     cfg = repo.root / "config/deployment.yaml"
     cfg.write_text(CONFIG_TEXT.replace("ef_search: 100", "ef_search: 400"))
     git(repo.root, "commit", "-q", "-am", "ship 400")
+    assert any("config/deployment.yaml" in p for p in r4.verify_problems(repo, json.loads(path.read_text()), False))
+    git(repo.root, "checkout", "-q", "-b", r4.SHIP_BRANCH)
     assert r4.verify_problems(repo, json.loads(path.read_text()), remote=False) == []
     cfg.write_text(CONFIG_TEXT.replace("ef_search: 100", "ef_search: 800"))
     git(repo.root, "commit", "-q", "-am", "ship 800")
@@ -191,7 +194,8 @@ class RawConn:
     "ANALYZE chunks", "REINDEX INDEX chunks_embedding", "LOAD 'vector'", "COPY chunks TO STDOUT",
     "EXPLAIN ANALYZE DELETE FROM chunks", "WITH d AS (DELETE FROM chunks RETURNING 1) SELECT * FROM d",
     "SELECT * INTO newtable FROM chunks", "SELECT pg_terminate_backend(1)", "SELECT set_config('a.b', '1', false)",
-    "SELECT nextval('s')", "GRANT SELECT ON chunks TO public",
+    "SELECT nextval('s')", "GRANT SELECT ON chunks TO public", "SELECT 1; DELETE FROM chunks",
+    "SELECT * FROM chunks FOR UPDATE", "SELECT * FROM chunks FOR NO KEY UPDATE", "SELECT id FROM chunks FOR SHARE",
 ])
 def test_readonly_connection_refuses_every_change_on_every_database(database, sql):
     raw = RawConn()
@@ -205,6 +209,7 @@ def test_readonly_connection_refuses_every_change_on_every_database(database, sq
     "SELECT count(*) FROM chunks", "VALUES (1)", "SHOW hnsw.ef_search", "SET plan_cache_mode = force_custom_plan",
     "SET LOCAL hnsw.ef_search = 400", "SET LOCAL enable_indexscan = off", "BEGIN", "COMMIT",
     "EXPLAIN (FORMAT JSON) SELECT 1", "SELECT NULL::vector", "SELECT 'insert into x' AS s",
+    "SELECT 1;", "SELECT 'a;b' AS s", "SELECT 'for update' AS s",
 ])
 def test_readonly_connection_admits_reads_settings_and_transactions(sql):
     raw = RawConn()
@@ -270,6 +275,41 @@ def test_worker_serves_passes_on_a_readonly_connection(app_index, hash_query_emb
     assert own_config["retrieval"]["vector"]["ef_search"] == 200
 
 
+def child_process_env() -> dict:
+    import os
+
+    return {**os.environ, "RAAS_EMBEDDING_MODEL": "hash", "HF_HUB_OFFLINE": "1"}
+
+
+def test_worker_child_process_serves_the_line_protocol(app_index):
+    import sys
+
+    name = urlsplit(app_index.url).path.lstrip("/")
+    w = r3.ProcWorker([sys.executable, "-m", "scripts.r4_efsearch", "_worker", "--cell", "exact", "--database", name,
+                       "--scale", "1x"], config.ROOT, child_process_env())
+    try:
+        assert "relfilenode" in w.request({"cmd": "open"})
+        assert len(w.request({"cmd": "pass"})["calls"]) == r4.QUESTIONS_N
+        assert w.request({"cmd": "stats"})["generic_plans"] == 0
+    finally:
+        w.close()
+    assert w.proc.returncode == 0
+
+
+def test_recall_child_process_writes_its_output(app_index, tmp_path):
+    import sys
+
+    name = urlsplit(app_index.url).path.lstrip("/")
+    out = tmp_path / "recall.json"
+    res = subprocess.run([sys.executable, "-m", "scripts.r4_efsearch", "_recall", "--cell", "800", "--database", name,
+                          "--scale", "1x", "--out", str(out)], cwd=config.ROOT, env=child_process_env(),
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr[-2000:]
+    line = r3.last_json(res.stdout)
+    assert line["cell"] == "800" and line["effective_settings"][0]["hnsw.ef_search"] == "800"
+    assert json.loads(out.read_text())["n_explained"] > 0
+
+
 # --- recall driver ---------------------------------------------------------------------------------------------
 def fake_rows(hit_ids: set[str], leak: bool = False) -> list[dict]:
     rows = []
@@ -325,7 +365,7 @@ def test_recall_runs_the_cells_in_order_and_records_every_field(repo):
                 "sha256", "per_question", "vector_generic_plans"):
         assert key in rec, key
     assert rec["of"]["R"] == 74 and rec["paraphrase"]["n"] == 20 and rec["fully_recalled"] == 50
-    assert r4.main(["verify"], repo) == 0
+    assert r4.main(["verify"], repo) == 0, said(repo)
     (repo.root / rec["path"]).write_text("{}")
     assert r4.main(["verify"], repo) == 1
 
@@ -336,6 +376,33 @@ def test_recall_stops_on_a_wrong_effective_setting_or_a_generic_plan(repo):
     assert r4.main(["recall", "1x", "1"], repo) == 3 and "hnsw.ef_search 100 != 200" in said(repo)
     repo.runner = recall_runner([], **{"400": {"generic": 2}})
     assert r4.main(["recall", "1x", "2"], repo) == 3 and "vector_generic_plans" in said(repo)
+
+
+def test_a_stopped_recall_record_is_kept_apart_and_the_cell_reruns(repo):
+    tag_prereg(repo)
+    repo.runner = recall_runner([], **{"200": {"ef": "100"}})
+    assert r4.main(["recall", "1x", "1"], repo) == 3
+    data = json.loads((repo.root / r4.EVIDENCE_REL).read_text())
+    assert set(data["recall"]["1x_1"]) == {"100"}
+    assert [(s["key"], s["cell"]) for s in data["recall_stopped"]] == [("1x_1", "200")]
+    seen: list = []
+    repo.runner = recall_runner(seen)
+    assert r4.main(["recall", "1x", "1"], repo) == 0
+    assert [c for c, _ in seen] == ["200", "400", "800", "exact"]
+    assert r4.main(["verify"], repo) == 0, said(repo)
+
+
+def test_verify_checks_effective_settings_and_recall_order(repo):
+    tag_prereg(repo)
+    repo.runner = recall_runner([])
+    assert r4.main(["recall", "10x", "1"], repo) == 0
+    path = repo.root / r4.EVIDENCE_REL
+    data = json.loads(path.read_text())
+    data["recall"]["10x_1"]["400"]["effective_settings"][0]["hnsw.ef_search"] = "100"
+    assert "recall.10x_1.400: effective hnsw.ef_search 100 != 400" in r4.record_problems(data)
+    data = json.loads(path.read_text())
+    data["recall"]["10x_1"]["400"]["started_ns"] = 1
+    assert "recall.10x_1 ran in order CABDX, not RECALL_ORDER" in r4.record_problems(data)
 
 
 def test_recall_stops_when_a_server_setting_changed(repo):
@@ -404,6 +471,12 @@ def window_ctx(repo, log: list, loads, ms: dict | None = None, generic: int = 0)
     return repo
 
 
+def recall_meta(cell: str, n: int) -> dict:
+    letter = r4.LETTER_OF[cell]
+    return {"letter": letter, "started_ns": r4.RECALL_ORDER[n].index(letter) + 1,
+            "effective_settings": fake_recall_output(cell)["effective_settings"]}
+
+
 def done_recall(repo, **cells_overrides):
     ev = r4.load_evidence(repo)
     for s, n in r4.all_builds():
@@ -411,7 +484,7 @@ def done_recall(repo, **cells_overrides):
             rec = r4.recall_record_figures(fake_recall_output(cell, **cells_overrides.get(cell, {})), QUESTIONS)
             ev.data.setdefault("recall", {}).setdefault(r4.key_of(s, n), {})[cell] = {
                 **rec, "plan_check": fake_recall_output(cell)["plan_check"], "cell_label": None,
-                "search_used": "hnsw"}
+                "search_used": "hnsw", **recall_meta(cell, n)}
     ev.data["manifest"] = [{"label": "after_recall", "ok": True}]
     ev.save()
 
@@ -473,6 +546,34 @@ def test_an_unconfirmed_10x_window_stops_for_a_ruling(repo, monkeypatch):
     assert rec["status"] == "unconfirmed" and rec["attempts"] == r4.THRESHOLDS.attempts
 
 
+def test_exact_order_is_round_3s_pass_order_with_exact_for_b():
+    assert r4.EXACT_ORDER == {1: "AXXAAXXAAX", 2: "XAAXXAAXXA", 3: "AXXAAXXAAX"}
+
+
+def test_design_b_exact_windows_time_100_against_exact(repo, monkeypatch):
+    tag_prereg(repo)
+    monkeypatch.setattr(r4, "recall_recount", lambda ctx, data: [])
+    monkeypatch.setattr(r4, "latency_recount", lambda ctx, data: [])
+    done_recall(repo)
+    ev = r4.load_evidence(repo)
+    ev.data["calibration"] = {"design": "B", "B": {"allowance": 2.1}}
+    ev.data["latency"] = {r4.key_of(s, n): {"build": n, "order": r4.WINDOW_ORDER_B[n], "status": "valid",
+                                            "cells": {}} for s, n in r4.PAIR_ORDER}
+    ev.save()
+    log: list = []
+    window_ctx(repo, log, [1.0])
+    assert r4.main(["latency", "10x", "1", "--exact"], repo) == 0, said(repo)
+    rec = json.loads((repo.root / r4.EVIDENCE_REL).read_text())["latency"]["exact-10x_1"]
+    assert [L for L, c in log if c == "open"] == ["A", "X"]
+    assert [L for L, c in log if c == "pass"] == list(r4.EXACT_ORDER[1])
+    assert set(rec["cells"]) == {"100", "exact"} and rec["order"] == "AXXAAXXAAX"
+    assert "statement_counts" in rec["cells"]["exact"]
+    assert r4.main(["verify"], repo) == 0, said(repo)
+    data = json.loads((repo.root / r4.EVIDENCE_REL).read_text())
+    data["latency"]["exact-10x_1"]["order"] = r3.PASS_ORDER[1]
+    assert "latency.exact-10x_1 order 'ABBAABBAAB' != 'AXXAAXXAAX'" in r4.record_problems(data)
+
+
 def test_window_invalid_reasons():
     st = {"relfilenode": 7, "table_stats": {k: 0 for k in r3.AUTOVACUUM_FIELDS}}
     ok = {"start": {"A": st, "X": st}, "end": {"A": {**st, "generic_plans": 0}, "X": {**st, "generic_plans": 0}}}
@@ -492,13 +593,16 @@ def bar_data(q10: dict, p10: dict, r=None, leaks=0, n_exact=None, unconfirmed=Fa
         data["recall"][key] = {}
         for cell in r4.CELLS:
             ne = n_exact.get(cell, 0) if s == "1x" else 0
-            data["recall"][key][cell] = {
+            plan = ({h: {"n_hnsw": 0, "n_exact": 90} for h in ("first", "second")} if cell == "exact" else
+                    {h: {"n_hnsw": 90 - ne, "n_exact": ne} for h in ("first", "second")})
+            data["recall"][key][cell] = {**recall_meta(cell, n),
                 "fully_recalled": r.get(cell, 50), "hard": 20, "normal": 30,
                 "paraphrase": {"fully_recalled": q10.get(cell, 3) if s == "10x" else 8},
                 "leaks": leaks if (cell, key) == ("exact", "1x_1") else 0,
-                "plan_check": {h: {"n_hnsw": 90 - ne, "n_exact": ne} for h in ("first", "second")},
+                "plan_check": plan,
                 "cell_label": "non-HNSW cell: mixed" if ne else None}
-        data["latency"][key] = {"status": "unconfirmed" if unconfirmed and key == "10x_2" else "valid",
+        data["latency"][key] = {"build": n, "order": r4.WINDOW_ORDER[n],
+                                "status": "unconfirmed" if unconfirmed and key == "10x_2" else "valid",
                                 "cells": {c: {"p95_ms": p10.get(c, 60.0), "served_leaks": 0} for c in r4.CELLS},
                                 "p95_diff_ms": {c: p10.get(c, 60.0) - p10.get("100", 60.0) for c in r4.CELLS}}
     return data
@@ -530,6 +634,13 @@ def test_bar_t6_labels_a_non_hnsw_candidate_and_the_next_one_wins():
     assert bar["clauses"]["400"]["T6"]["labels"] == ["non-HNSW cell: mixed"] and bar["winner"] == 800
 
 
+def test_bar_t6_needs_every_first_hop_on_hnsw():
+    data = bar_data({"400": 6, "800": 7}, {})
+    data["recall"]["1x_1"]["400"]["plan_check"]["first"] = {"n_hnsw": 0, "n_exact": 0}
+    bar = r4.decide_bar(data)
+    assert bar["clauses"]["400"]["T6"]["pass"] is False and bar["winner"] == 800
+
+
 def test_bar_check_recomputes_the_stored_bar(repo, monkeypatch):
     tag_prereg(repo)
     monkeypatch.setattr(r4, "recall_recount", lambda ctx, data: [])
@@ -552,11 +663,13 @@ def test_bar_check_recomputes_the_stored_bar(repo, monkeypatch):
     data["bar"]["winner"] = 200
     (repo.root / r4.EVIDENCE_REL).write_text(json.dumps(data))
     assert r4.main(["bar", "--check"], repo) == 1
+    assert r4.main(["verify"], repo) == 1 and "the stored bar does not recompute" in said(repo)
 
 
 # --- paid --------------------------------------------------------------------------------------------------------
-def test_paid_is_refused_unless_the_free_bar_passed(repo):
+def test_paid_is_refused_unless_the_free_bar_passed(repo, monkeypatch):
     tag_prereg(repo)
+    monkeypatch.setattr(r4, "record_problems", lambda data: [])
     ev = r4.load_evidence(repo)
     ev.data["bar"] = {"result": "fail", "winner": None}
     ev.save()
@@ -587,10 +700,13 @@ def test_paid_bar_passes_within_tolerance_and_fails_on_a_must_hold():
     m2 = runs[:-1] + [paid_run("400", 3, refused=7)]
     assert "M2" in r4.decide_paid(paid_data(m2))["failing"]
     assert "M3" in r4.decide_paid(paid_data(runs, {"exit_code": 1, "leaks": 1}))["failing"]
+    bare = [{**r, "metrics": {}} for r in runs]
+    assert set(r4.TOLERANCES) <= set(r4.decide_paid(paid_data(bare))["failing"])
 
 
 def test_paid_runs_in_order_with_spans_and_the_leak_sweep_env(repo, monkeypatch):
     tag_prereg(repo)
+    monkeypatch.setattr(r4, "record_problems", lambda data: [])
     monkeypatch.setattr(r4, "recall_recount", lambda ctx, data: [])
     monkeypatch.setattr(r4, "latency_recount", lambda ctx, data: [])
     ev = r4.load_evidence(repo)

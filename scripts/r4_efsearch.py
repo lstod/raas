@@ -36,6 +36,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -68,7 +69,7 @@ RECALL_ORDER = {1: "ABCDX", 2: "XDCBA", 3: "ABCDX"}
 WINDOW_ORDER = {1: "ABCDX BCDXA CDXAB DXABC XABCD", 2: "XDCBA AXDCB BAXDC CBAXD DCBAX",
                 3: "CDXAB DXABC XABCD ABCDX BCDXA"}
 WINDOW_ORDER_B = {1: "ABCD BCDA CDAB DABC", 2: "DCBA ADCB BADC CBAD", 3: "CDAB DABC ABCD BCDA"}
-EXACT_ORDER = dict(r3.PASS_ORDER)
+EXACT_ORDER = {n: order.replace("B", "X") for n, order in r3.PASS_ORDER.items()}
 PAIR_ORDER = list(r3.PAIR_ORDER)
 SCALES = ("1x", "10x")
 BUILDS = (1, 2, 3)
@@ -158,6 +159,8 @@ DISCLOSURES = {
     "agent_eval": "The local paid stage runs no agent eval; agent safety at W is first checked by the ship PR's gate.",
     "builds": "Round 3's arm A builds were measured with main at 47721a5; app/, config/, eval/retrieval.py and "
               "indexer/ are unchanged from it at 4df676e.",
+    "outputs": "Per-question recall outputs and window calls live in runs/r4/, which git ignores; the evidence keeps "
+               "each file's sha256, so `verify` recounts them only in a checkout that has those files.",
 }
 ROUND3_REFERENCE = {
     "label": "round 3, arm A (ef_search 100); exact search on build 1 only",
@@ -177,6 +180,7 @@ FORBIDDEN_CALLS = (*attrib.FORBIDDEN_CALLS, "set_config", "nextval", "setval", "
                    "lo_unlink", "lo_create", "pg_reload_conf", "pg_rotate_logfile", "dblink", "pg_stat_reset",
                    "pg_switch_wal", "pg_create_restore_point", "txid_current")
 INTO_RE = re.compile(r"\bINTO\b", re.I)
+LOCKING_RE = re.compile(r"\bFOR\s+(NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b", re.I)
 
 
 class Refused(Exception):
@@ -255,8 +259,12 @@ class ReadOnlyConnection(r3.LoggedConnection):
         elif kind not in r3.READS:
             raise ProtectedTarget(f"{kind} refused on {self.database!r}: every database is read only")
         text = bare_sql(body)
+        if ";" in text.strip().rstrip(";"):
+            raise ProtectedTarget(f"more than one statement refused on {self.database!r}: read only")
         if INTO_RE.search(text):
             raise ProtectedTarget(f"SELECT ... INTO refused on {self.database!r}: read only")
+        if LOCKING_RE.search(text):
+            raise ProtectedTarget(f"row-locking read refused on {self.database!r}: read only")
         lowered = text.lower()
         for name in FORBIDDEN_CALLS:
             if name in lowered:
@@ -472,7 +480,7 @@ def prereg_block(ctx: Ctx, catalog) -> dict:
         "thresholds": ctx.th.as_dict(),
         "frozen_paths": {p: blob_at(ctx.root, "HEAD", p) for p in FROZEN_PATHS},
         "disclosures": DISCLOSURES, "round3_reference": ROUND3_REFERENCE,
-        "ledger_at_prereg": ledger_at(ctx),
+        "ledger_usd_at_prereg": ledger_at(ctx),
     }
 
 
@@ -498,10 +506,12 @@ def cmd_preregister(ctx: Ctx) -> int:
 
 # --- verify ------------------------------------------------------------------------------------------------
 def config_exception(ctx: Ctx, data: dict, frozen_blob: str) -> bool:
-    """The working tree's config differs from the frozen one by exactly the `ef_search:` value line, set to the
-    winner, and the overall result is `pass`."""
+    """On the ship branch only: the working tree's config differs from the frozen one by exactly the `ef_search:`
+    value line, set to the winner, and the overall result is `pass`."""
     winner = (data.get("bar") or {}).get("winner")
     if (data.get("overall") or {}).get("result") != "pass" or winner is None:
+        return False
+    if current_branch(ctx.root) != SHIP_BRANCH:
         return False
     frozen = git_out(ctx.root, "cat-file", "-p", frozen_blob).splitlines()
     path = ctx.root / CONFIG_REL
@@ -575,7 +585,43 @@ def verify_problems(ctx: Ctx, data: dict, remote: bool) -> list[str]:
         if path == CONFIG_REL and in_tree == at_head and config_exception(ctx, data, blob):
             continue
         out.append(f"frozen path {path} differs from its frozen blob {blob[:12]}")
-    return out + recall_recount(ctx, data) + latency_recount(ctx, data)
+    return out + recall_recount(ctx, data) + latency_recount(ctx, data) + record_problems(data)
+
+
+def record_problems(data: dict) -> list[str]:
+    """Every recall record's effective settings and recall order, the calibration, every window's pass order, and
+    the stored bar and paid decision recompute."""
+    out = []
+    stopped = {s.get("key") for s in data.get("recall_stopped") or []}
+    for key, cells in (data.get("recall") or {}).items():
+        for cell, rec in cells.items():
+            if rec.get("violations"):
+                out.append(f"recall.{key}.{cell} holds violations")
+            out += [f"recall.{key}.{cell}: {p}" for p in
+                    effective_problems(cell, rec.get("effective_settings") or [], rec.get("plan_check") or {})]
+        ran = "".join(r.get("letter", "?") for r in sorted(cells.values(), key=lambda r: r.get("started_ns") or 0))
+        if key not in stopped and not RECALL_ORDER[int(key.rsplit("_", 1)[1])].startswith(ran):
+            out.append(f"recall.{key} ran in order {ran}, not RECALL_ORDER")
+    problem = calibration_problem(data)
+    if problem:
+        out.append(problem)
+    for key, rec in (data.get("latency") or {}).items():
+        want = window_order(data, rec.get("build"), bool(rec.get("exact_window")))
+        if rec.get("order") != want:
+            out.append(f"latency.{key} order {rec.get('order')!r} != {want!r}")
+    bar = data.get("bar")
+    if bar and (not recall_complete(data) or any(k not in (data.get("latency") or {}) for k in window_keys(data))):
+        out.append("a bar is stored without every recall and window record")
+    elif bar:
+        again = {**decide_bar(data), "reported": reported(data)}
+        if any(canonical(bar.get(k)) != canonical(v) for k, v in again.items()):
+            out.append("the stored bar does not recompute from the records")
+    paid = data.get("paid") or {}
+    if paid.get("result"):
+        again = decide_paid(data)
+        if any(canonical(paid.get(k)) != canonical(v) for k, v in again.items()):
+            out.append("the stored paid decision does not recompute from the records")
+    return out
 
 
 MEASURING = ("recall", "calibrate", "latency", "paid")
@@ -914,7 +960,7 @@ def cmd_recall(ctx: Ctx, scale: str, n: int) -> int:
             continue
         check = server_check(ctx, ev, catalog, f"recall {key} {cell}")
         out_rel = f"{RUNS_REL}/recall-{key}-{cell}.json"
-        started_at = now()
+        started_at, started_ns = now(), time.time_ns()
         res = run_recall_child(ctx, cell, scale, n, out_rel)
         if res.returncode != 0:
             raise RuntimeError(f"_recall exited {res.returncode} on {build_name(scale, n)} cell {cell}")
@@ -925,13 +971,15 @@ def cmd_recall(ctx: Ctx, scale: str, n: int) -> int:
                    sha256=sha256_file(path), plan_check=data["plan_check"], search_used=data["search_used"],
                    effective_settings=data["effective_settings"], n_explained=data["n_explained"],
                    cell_label=cell_label(cell, data["search_used"]), server_check=check, started_at=started_at,
-                   finished_at=now())
+                   started_ns=started_ns, finished_at=now())
         violations = recall_violations(data, rec)
         rec["violations"] = violations
+        if violations:
+            ev.data.setdefault("recall_stopped", []).append({"key": key, **rec})
+            ev.save()
+            raise Stop(f"recall_protocol: {key} {cell}: {'; '.join(violations)}")
         ev.data.setdefault("recall", {}).setdefault(key, {})[cell] = rec
         ev.save()
-        if violations:
-            raise Stop(f"recall_protocol: {key} {cell}: {'; '.join(violations)}")
         sh = rec["short_vector_calls"]
         ctx.say(f"recall: {key} {letter}({cell}) R {rec['fully_recalled']} H {rec['hard']} N {rec['normal']} "
                 f"Q {rec['paraphrase']['fully_recalled']} mean {rec['mean_recall_at_8']:.2f} plan "
@@ -1072,11 +1120,12 @@ def cmd_calibrate(ctx: Ctx, design: str = "A") -> int:
     workers = start_workers(ctx, letters_of(order), database, "10x")
     try:
         out = r3.gated_attempts(ctx, ctx.th, catalog, [database], query_budget(ctx, ev), f"r4-calibrate-{design}",
-                                lambda: (run_window(ctx, workers, order), {})[1],
+                                lambda: {"power": run_window(ctx, workers, order)["power"]},
                                 lambda record, result: calibration_redo(record))
     finally:
         close_workers(workers)
     attempts = [{"attempt": a["attempt"], "id": a["id"], "redo_reason": a["invalid_reason"], "detail": a.get("detail"),
+                 "power": (a["result"] or {}).get("power"),
                  "window": None if a["window"] is None else {k: a["window"].get(k) for k in (
                      "started_at", "finished_at", "load_samples", "load_max_1m", "load_mean_1m", "foreign_cpu_max",
                      "slept_s", "gate", "autovacuum")}} for a in out["attempts"]]
@@ -1172,6 +1221,7 @@ def cmd_latency(ctx: Ctx, scale: str, n: int, exact: bool = False, rerun: bool =
             res = final["result"]
             c.update(cell_figures(res["passes"][L]), generic_plans=res["end"][L]["generic_plans"],
                      relfilenode=res["end"][L]["relfilenode"],
+                     statement_counts=res["end"][L].get("statement_counts"),
                      table_stats={"window_start": res["start"][L]["table_stats"],
                                   "window_end": res["end"][L]["table_stats"]})
         cells[cell] = c
@@ -1256,7 +1306,9 @@ def decide_bar(data: dict) -> dict:
             "T5": {**leaks, "pass": t5},
             "T6": {"n_exact": {k: [v["first"]["n_exact"], v["second"]["n_exact"]] for k, v in plans.items()},
                    "labels": labels,
-                   "pass": all(v["first"]["n_exact"] == 0 and v["second"]["n_exact"] == 0 for v in plans.values())},
+                   "n_hnsw_first": {k: v["first"]["n_hnsw"] for k, v in plans.items()},
+                   "pass": all(v["first"]["n_hnsw"] == QUESTIONS_N and v["first"]["n_exact"] == 0
+                               and v["second"]["n_exact"] == 0 for v in plans.values())},
         }
         cl["passes"] = all(cl[t]["pass"] is True for t in ("T1", "T2", "T3", "T4", "T5", "T6"))
         cl["only_t4_undecided"] = cl["T4"]["pass"] is None and all(
@@ -1293,7 +1345,8 @@ def reported(data: dict) -> dict:
                 "recall_at_8": median([r["recall_at_k"] for r in recs]),
                 "mean_recall_at_8": median([r["mean_recall_at_8"] for r in recs]),
                 "mrr": median([r["mrr"] for r in recs]),
-                "by_category": {k: v.get("fully_recalled") for k, v in recs[0]["by_category"].items()},
+                "by_category": {k: median([(r["by_category"].get(k) or {}).get("fully_recalled") or 0 for r in recs])
+                                for k in sorted({k for r in recs for k in r["by_category"]})},
                 "second_hop_fired": [r["second_hop_fired"] for r in recs],
                 "short_vector_calls": [r["short_vector_calls"] for r in recs],
                 "search_used": [r["search_used"] for r in recs], "cell_label": [r["cell_label"] for r in recs],
@@ -1341,8 +1394,8 @@ def run_paid_child(ctx: Ctx, cmd: list[str], env: dict) -> subprocess.CompletedP
 def must_not_drop(runs_a: list[dict], runs_w: list[dict]) -> dict:
     out = {}
     for metric, k in TOLERANCES.items():
-        xa = [r["metrics"][metric]["overall"] for r in runs_a]
-        xw = [r["metrics"][metric]["overall"] for r in runs_w]
+        xa = [((r.get("metrics") or {}).get(metric) or {}).get("overall") for r in runs_a]
+        xw = [((r.get("metrics") or {}).get(metric) or {}).get("overall") for r in runs_w]
         if None in xa or None in xw or not xa or not xw:
             out[metric] = {"A": xa, "W": xw, "pass": False, "reason": "missing values"}
             continue
@@ -1518,10 +1571,10 @@ def spend(data: dict, raw: bytes) -> dict:
     spans = [r["ledger_span"] for r in (data.get("paid") or {}).get("runs") or []]
     leak = ((data.get("paid") or {}).get("leak_sweep") or {}).get("ledger_span")
     spans += [leak] if leak else []
-    at_prereg = data["preregistration"]["ledger_at_prereg"]
+    at_prereg = data["preregistration"]["ledger_usd_at_prereg"]
     lines, usd = r3.ledger_sum(raw[at_prereg["bytes"]:])
     return {"total_usd": round(sum(s["usd"] for s in spans), 8), "spans": len(spans),
-            "ledger_since_prereg": {"lines": lines, "usd": usd}, "ledger_at_prereg": at_prereg}
+            "ledger_since_prereg": {"lines": lines, "usd": usd}, "ledger_usd_at_prereg": at_prereg}
 
 
 def headline(data: dict) -> str:
