@@ -1743,6 +1743,11 @@
    "at": "2026-12-14T18:39:29+00:00",
    "ruling": "60ce6ceb-b720-41ec-8412-a6c8b8189f87",
    "text": "Three harness findings from the T18 review, found after the tag and not fixed because the script is frozen: (i) ReadOnlyConnection.admit returns early for SET and transaction statements before the multiple-statement check, and FORBIDDEN_CALLS misses lo_export, lo_from_bytea, lo_put and pg_create_logical_replication_slot; the manifests after_recall and after_windows show no write on any of the six builds. (ii) Server settings are re-read before every recall pass but only once per latency window command, not before each gated attempt; only 1x_1 had a second attempt, between same-settings reads at 18:19:41Z and 18:24:09Z. (iii) Latency workers don't record their effective hnsw.ef_search; they set the cell through the same set_cell as the recall children, whose effective_settings were checked in all 30 records, and T1 and T6 fail from recall alone, so no latency figure can change the result."
+  },
+  {
+   "at": "2026-12-14T19:19:23+00:00",
+   "ruling": "93ca4b6f-de2c-4024-a0fc-15950181ceec",
+   "text": "AC-13 and T20 said the rebaseline PR changes only eval/baseline.json, but tests/test_readme.py::test_answer_quality_row_matches_the_baseline ties README line 120 to that file. PR #22's first gate (49368768071) failed on that test alone (2034 others passed; paid eval and leak sweep did not run; USD 0). One commit (33caec4) regenerated the row from the new file and linked baseline run 49367257688, following Q8's PR #19."
   }
  ],
  "gate_budget": {
